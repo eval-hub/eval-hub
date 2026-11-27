@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -25,6 +26,43 @@ func isModelCredentialKey(k string) bool {
 		strings.HasSuffix(k, modelAPIKeySuffix) ||
 		strings.HasSuffix(k, modelSATokenSuffix) ||
 		strings.HasSuffix(k, modelURLSuffix)
+}
+
+// hasModelRoleURL reports whether the Secret declares a role endpoint.
+func hasModelRoleURL(data map[string][]byte) bool {
+	for key, value := range data {
+		if strings.HasSuffix(key, modelURLSuffix) && strings.TrimSpace(string(value)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// incompleteModelRoleURLKeys returns the sorted <role>_url keys in the secret
+// data that declare a non-empty endpoint but have no usable credential
+// reference for that role. A role is usable when it pairs a <role>_url with
+// either a non-empty <role>_api-key or a <role>_sa_token entry of any value:
+// an empty _sa_token is a valid configuration (it tells the sidecar to inject
+// the job's service-account token), while an empty _api-key is not (the sidecar
+// rejects empty api-key credentials at request time). Without the pairing the
+// sidecar proxy cannot route or authenticate the role when no model URL
+// configures a default target, so callers fail these setups loudly instead of
+// rewriting an endpoint the adapter cannot use.
+func incompleteModelRoleURLKeys(data map[string][]byte) []string {
+	var incomplete []string
+	for key, value := range data {
+		if !strings.HasSuffix(key, modelURLSuffix) || strings.TrimSpace(string(value)) == "" {
+			continue
+		}
+		role := strings.TrimSuffix(key, modelURLSuffix)
+		_, hasSAToken := data[role+modelSATokenSuffix]
+		if hasSAToken || strings.TrimSpace(string(data[role+modelAPIKeySuffix])) != "" {
+			continue
+		}
+		incomplete = append(incomplete, key)
+	}
+	slices.Sort(incomplete)
+	return incomplete
 }
 
 // modelSecretInfo holds the result of inspecting the model credential secret.
