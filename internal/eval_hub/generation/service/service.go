@@ -65,6 +65,16 @@ func NewService(storage abstractions.Storage, runtime abstractions.Runtime, cfg 
 	return &Service{storage: storage, runtime: runtime, config: cfg, logger: logger, now: time.Now, newID: uuid.NewString}
 }
 
+// SupportsAdmission reports whether deployment has a generation worker runtime and image.
+// The HTTP service checks guardrail readiness separately before calling Admit.
+func (s *Service) SupportsAdmission() bool {
+	if s == nil || s.storage == nil || s.config == nil || strings.TrimSpace(s.config.RunnerImage) == "" {
+		return false
+	}
+	runtime, ok := s.runtime.(generationRuntime)
+	return ok && runtime.SupportsCollectionGeneration()
+}
+
 // Admit normalizes the request, resolves all server-owned controls, validates any
 // tenant Secret reference, persists one generation workload row, and starts its worker.
 func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, request api.CollectionGenerationRequest) (*api.EvaluationJobResource, error) {

@@ -14,6 +14,7 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/constants"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/evalcards"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/executioncontext"
+	generationservice "github.com/eval-hub/eval-hub/internal/eval_hub/generation/service"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/handlers"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/httpwrappers"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
@@ -29,18 +30,19 @@ import (
 )
 
 type Server struct {
-	httpServer             *http.Server
-	port                   int
-	logger                 *slog.Logger
-	serviceConfig          *config.Config
-	storage                abstractions.Storage
-	validate               *validator.Validate
-	runtime                abstractions.Runtime
-	mlflowClient           *mlflowclient.Client
-	mlflowWorkspace        *mlflow.WorkspaceSupport
-	resultsExporter        evalcards.ResultsExporter
-	bundlePublisherFactory oci.BundlePublisherFactory
-	ociCleanup             func()
+	httpServer                *http.Server
+	port                      int
+	logger                    *slog.Logger
+	serviceConfig             *config.Config
+	storage                   abstractions.Storage
+	validate                  *validator.Validate
+	runtime                   abstractions.Runtime
+	mlflowClient              *mlflowclient.Client
+	mlflowWorkspace           *mlflow.WorkspaceSupport
+	resultsExporter           evalcards.ResultsExporter
+	bundlePublisherFactory    oci.BundlePublisherFactory
+	ociCleanup                func()
+	generationGuardrailsReady func() bool // nil until the deployment-owned guardrail integration is wired
 }
 
 func (s *Server) isOTELEnabled() bool {
@@ -207,7 +209,7 @@ func (s *Server) handleFunc(router *http.ServeMux, pattern string, handler func(
 }
 
 func spanNameFormatter(operation string, r *http.Request) string {
-	if route, ok := collectionSubresourceRoute(r.Method, r.URL.Path); ok {
+	if route, ok := collectionSubresourceRoute(r.URL.Path); ok {
 		operation = route
 	}
 	return fmt.Sprintf("%s %s", r.Method, operation)
@@ -469,12 +471,12 @@ func (s *Server) setupCollectionSubresourceRoutes(h *handlers.Handlers, router *
 		}
 		switch r.Method {
 		case http.MethodPost:
-			if subresourceID == "clones" {
-				h.HandleCloneCollection(ctx, req, resp)
-				return
-			}
 			if collectionID == "generation" {
 				methodNotAllowed()
+				return
+			}
+			if subresourceID == "clones" {
+				h.HandleCloneCollection(ctx, req, resp)
 				return
 			}
 			http.NotFound(w, r)
@@ -597,6 +599,7 @@ func (s *Server) canContinueRequest(ctx *executioncontext.ExecutionContext, resp
 func (s *Server) setupRoutes() (http.Handler, error) {
 	router := http.NewServeMux()
 	h := handlers.New(s.storage, s.validate, s.runtime, s.mlflowClient, s.mlflowWorkspace, s.serviceConfig, s.resultsExporter, s.bundlePublisherFactory)
+	h.ConfigureCollectionGeneration(generationservice.NewService(s.storage, s.runtime, s.serviceConfig.Generation, s.logger), s.generationGuardrailsReady)
 
 	// Health
 	s.setupHealthRoutes(h, router)

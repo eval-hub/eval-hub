@@ -60,7 +60,9 @@ get:
                   created_at: '2026-10-29T12:00:00Z'
                   updated_at: '2026-10-29T12:00:00Z'
                 request:
-                  evaluation_goal: Assess agent safety and tool-use risks
+                  evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                  collection_name: Model safety checks
+                  collection_description: Evaluate text model safety and resistance to prompt injection.
                   provider_filter: inspect
                   max_benchmarks: 12
                   strictness: moderate
@@ -82,7 +84,9 @@ get:
                   created_at: '2026-10-29T12:00:00Z'
                   updated_at: '2026-10-29T12:00:15Z'
                 request:
-                  evaluation_goal: Assess agent safety and tool-use risks
+                  evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                  collection_name: Model safety checks
+                  collection_description: Evaluate text model safety and resistance to prompt injection.
                   provider_filter: inspect
                   max_benchmarks: 12
                   strictness: moderate
@@ -317,6 +321,8 @@ delete:
     Any authorized user in the same tenant may delete the resource. Cluster
     requests require the existing authenticated/authorized X-Tenant context.
     Kubernetes Job TTL and API-result retention are separate.
+    If runtime cleanup fails, the retained record remains available for retry
+    within its original retention window.
   operationId: delete_collection_generation
   parameters:
     - name: id
@@ -334,3 +340,9 @@ delete:
       $ref: ../components/responses/Forbidden.yaml
     '404':
       $ref: ../components/responses/NotFound.yaml
+    '500':
+      description: Cleanup or removal failed. The generation record remains retryable while retained.
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/Error.yaml
