@@ -224,6 +224,29 @@ func TestGenerationServiceAdmitPersistsAndStartsWorker(t *testing.T) {
 	}
 }
 
+func TestGenerationServiceAdmitReturnsPersistedJobWhenRefreshFails(t *testing.T) {
+	storage := &generationTestStorage{getErr: errors.New("temporary read failure")}
+	runtime := &generationTestRuntime{}
+	service := newGenerationTestService(storage, runtime)
+
+	job, err := service.Admit(context.Background(), "tenant-a", "user-a", validRequest())
+	if err != nil {
+		t.Fatalf("Admit() after persisting and launching the job: %v", err)
+	}
+	if !storage.created || runtime.runCalls != 1 || job == nil || job.Resource.ID == "" || job.Resource.ID != storage.job.Resource.ID {
+		t.Fatalf("expected the persisted job after one launch: created=%v calls=%d job=%+v", storage.created, runtime.runCalls, job)
+	}
+	resource, err := generation.ResourceFromJob(job)
+	if err != nil {
+		t.Fatalf("build admission response from persisted job: %v", err)
+	}
+	storage.getErr = nil
+	refreshed, err := service.Get(context.Background(), "tenant-a", "user-a", job.Resource.ID)
+	if err != nil || refreshed.Resource.ID != resource.Resource.ID {
+		t.Fatalf("polling the admitted job: got %+v, err=%v", refreshed, err)
+	}
+}
+
 func TestGenerationServiceAdmitSecretValidationAndSafeLaunchFailure(t *testing.T) {
 	request := validRequest()
 	storage := &generationTestStorage{}

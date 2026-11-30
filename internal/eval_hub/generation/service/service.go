@@ -131,7 +131,14 @@ func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, 
 			return nil, fmt.Errorf("persist collection-generation launch failure: %w", failErr)
 		}
 	}
-	return store.GetEvaluationJob(job.Resource.ID)
+	current, err := store.GetEvaluationJob(job.Resource.ID)
+	if err != nil {
+		// The job is already persisted and its worker may be running. Return the
+		// admitted ID so the caller can poll the same job for current status.
+		s.logger.Warn("Could not refresh admitted collection-generation job", "job_id", job.Resource.ID)
+		return job, nil
+	}
+	return current, nil
 }
 
 // Get returns an unexpired generation job within the caller's tenant.
