@@ -4,21 +4,20 @@ import (
 	"context"
 	"time"
 
+	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/metrics"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
-func recordEvaluationJobTerminalStateAfterUpdate(
+// recordEvaluationJobStateAfterUpdate records metrics for a committed job update.
+// Both job and job.Status must be non-nil.
+func recordEvaluationJobStateAfterUpdate(
 	ctx context.Context,
-	getJob func() (*api.EvaluationJobResource, error),
-	previousState api.OverallState,
+	job *api.EvaluationJobResource,
+	outcome abstractions.EvaluationJobUpdateOutcome,
 ) {
-	job, err := getJob()
-	if err != nil || job == nil || job.Status == nil {
-		return
-	}
 	tenant := job.Resource.Tenant.String()
-	newState := job.Status.State
+	previousState, newState := outcome.PreviousState, outcome.NewState
 	metrics.RecordEvaluationJobTerminalState(ctx, previousState, newState, tenant)
 
 	if previousState == newState {
@@ -27,7 +26,7 @@ func recordEvaluationJobTerminalStateAfterUpdate(
 
 	collectionID := jobCollectionID(&job.EvaluationJobConfig)
 	providerIDs := jobProviderIDs(nil, &job.EvaluationJobConfig)
-	if len(providerIDs) == 0 && job.Status != nil {
+	if len(providerIDs) == 0 {
 		seen := make(map[string]struct{})
 		for _, bs := range job.Status.Benchmarks {
 			if _, ok := seen[bs.ProviderID]; !ok {
@@ -45,7 +44,7 @@ func recordEvaluationJobTerminalStateAfterUpdate(
 		metrics.DecQueueDepth(ctx, tenant)
 	}
 
-	if newState.IsTerminalState() && !previousState.IsTerminalState() {
+	if outcome.BecameTerminal() {
 		metrics.DecActiveJobs(ctx, tenant)
 		if previousState == api.OverallStatePending {
 			metrics.DecQueueDepth(ctx, tenant)
@@ -68,9 +67,7 @@ func recordEvaluationJobTerminalStateAfterUpdate(
 
 // recordEvaluationJobTerminalTransition records the per-provider state transition and job
 // duration histogram for a job moving directly into a terminal state (used by the
-// runtime-start-failure and cancellation paths, where the terminal state is known up front
-// rather than discovered by re-fetching the job — see recordEvaluationJobTerminalStateAfterUpdate
-// for the update-triggered case), then decrements the active-jobs (and, if the job was still
+// runtime-start-failure and cancellation paths), then decrements the active-jobs (and, if the job was still
 // queued, queue-depth) gauges.
 func recordEvaluationJobTerminalTransition(
 	ctx context.Context,

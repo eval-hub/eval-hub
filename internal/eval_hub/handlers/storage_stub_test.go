@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -37,6 +38,10 @@ func (noopStorage) DeleteEvaluationJob(_ string) error { return nil }
 func (noopStorage) UpdateEvaluationJob(_ string, _ *api.StatusEvent) error {
 	return nil
 }
+func (noopStorage) UpdateEvaluationJobWithOutcome(_ string, _ *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected benchmark update")
+}
+
 func (noopStorage) UpdateEvaluationJobStatus(_ string, _ api.OverallState, _ *api.MessageInfo) error {
 	return nil
 }

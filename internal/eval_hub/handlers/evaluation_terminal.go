@@ -13,15 +13,18 @@ func (h *Handlers) onEvaluationJobUpdated(
 	ctx context.Context,
 	storage abstractions.Storage,
 	getJob func(context.Context) (*api.EvaluationJobResource, error),
-	previousState api.OverallState,
+	outcome abstractions.EvaluationJobUpdateOutcome,
 	logger *slog.Logger,
 ) {
+	if outcome.PreviousState == outcome.NewState {
+		return
+	}
+
 	// The update is committed. Cancellation of the event request must not cancel
 	// the handoff read; retain identity and tracing values with a separate bound.
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exportStorageTimeout)
 	job, err := getJob(readCtx)
 	cancel()
-	recordEvaluationJobTerminalStateAfterUpdate(ctx, func() (*api.EvaluationJobResource, error) { return job, err }, previousState)
 	if err != nil {
 		if logger != nil {
 			logger.Error("Failed to read evaluation job after update", "error", err)
@@ -31,7 +34,8 @@ func (h *Handlers) onEvaluationJobUpdated(
 	if job == nil || job.Status == nil {
 		return
 	}
-	if !job.Status.State.IsTerminalState() || previousState == job.Status.State {
+	recordEvaluationJobStateAfterUpdate(ctx, job, outcome)
+	if !outcome.BecameTerminal() {
 		return
 	}
 

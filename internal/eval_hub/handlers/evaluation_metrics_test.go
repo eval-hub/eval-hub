@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/metrics"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	"go.opentelemetry.io/otel"
@@ -58,16 +59,14 @@ func TestRecordEvaluationJobTerminalStateAfterUpdate(t *testing.T) {
 		t.Fatalf("metrics.Init: %v", err)
 	}
 
-	recordEvaluationJobTerminalStateAfterUpdate(
+	recordEvaluationJobStateAfterUpdate(
 		context.Background(),
-		func() (*api.EvaluationJobResource, error) {
-			return &api.EvaluationJobResource{
-				Status: &api.EvaluationJobStatus{
-					EvaluationJobState: api.EvaluationJobState{State: api.OverallStateCompleted},
-				},
-			}, nil
+		&api.EvaluationJobResource{
+			Status: &api.EvaluationJobStatus{
+				EvaluationJobState: api.EvaluationJobState{State: api.OverallStateCompleted},
+			},
 		},
-		api.OverallStateRunning,
+		abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStateRunning, NewState: api.OverallStateCompleted},
 	)
 
 	var rm metricdata.ResourceMetrics
@@ -90,7 +89,7 @@ func TestRecordEvaluationJobTerminalStateAfterUpdate(t *testing.T) {
 
 // TestRecordEvaluationJobTerminalTransition covers the runtime-start-failure and
 // cancellation paths in evaluations.go, which (unlike job-update-triggered terminal
-// transitions handled by recordEvaluationJobTerminalStateAfterUpdate) know the terminal
+// transitions handled by recordEvaluationJobStateAfterUpdate) know the terminal
 // state up front and must still observe the job duration histogram — previously a gap.
 func TestRecordEvaluationJobTerminalTransition(t *testing.T) {
 	reader := setupMetricsForTest(t)

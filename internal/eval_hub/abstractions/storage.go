@@ -63,6 +63,8 @@ func (filter *QueryFilter) String() string {
 	return fmt.Sprintf(`{"limit":%d,"offset":%d,"params":%v,"sort_by":%q}`, filter.Limit, filter.Offset, filter.Params, filter.SortBy)
 }
 
+// Storage provides persistence operations independently of the service HTTP layer.
+// Keep ExecutionContext and HTTP request and response wrappers out of this interface.
 type Storage interface {
 	WithLogger(logger *slog.Logger) Storage
 	WithContext(ctx context.Context) Storage
@@ -81,6 +83,11 @@ type Storage interface {
 	GetEvaluationJobs(filter *QueryFilter) (*QueryResults[api.EvaluationJobResource], error)
 	DeleteEvaluationJob(id string) error
 	UpdateEvaluationJob(id string, runStatus *api.StatusEvent) error
+	// UpdateEvaluationJobWithOutcome applies the status event in a transaction and
+	// returns the overall job states before and after the update from that same
+	// transaction. It returns the outcome after a successful commit and a zero
+	// outcome on error.
+	UpdateEvaluationJobWithOutcome(id string, event *api.StatusEvent) (EvaluationJobUpdateOutcome, error)
 	// UpdateEvaluationJobStatus is used to update the status of an evaluation job and is internal - do we need it here?
 	UpdateEvaluationJobStatus(id string, state api.OverallState, message *api.MessageInfo) error
 	// UpdateEvaluationJobOCI merges service-owned OCI progress and optional published card/bundle references
@@ -123,5 +130,13 @@ type Storage interface {
 	Close() error
 }
 
-// This interface must be decoupled from the service HTTP layer.
-// Do not pass ExecutionContext, Request or Response wrappers either.
+// EvaluationJobUpdateOutcome describes the overall job state before and after a committed status event.
+type EvaluationJobUpdateOutcome struct {
+	PreviousState api.OverallState
+	NewState      api.OverallState
+}
+
+// BecameTerminal reports whether the update moved the job from a non-terminal state to a terminal state.
+func (o EvaluationJobUpdateOutcome) BecameTerminal() bool {
+	return !o.PreviousState.IsTerminalState() && o.NewState.IsTerminalState()
+}

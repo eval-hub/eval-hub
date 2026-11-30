@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/constants"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/handlers"
@@ -292,15 +293,24 @@ func (s *sqlStorage) updateBenchmarkStatus(job *api.EvaluationJobResource, runSt
 	job.Status.Benchmarks = append(job.Status.Benchmarks, *benchmarkStatus)
 }
 
-// UpdateEvaluationJobWithRunStatus runs in a transaction: fetches the job, merges RunStatusInternal into the entity, and persists.
 func (s *sqlStorage) UpdateEvaluationJob(id string, runStatus *api.StatusEvent) error {
+	_, err := s.UpdateEvaluationJobWithOutcome(id, runStatus)
+	return err
+}
+
+// UpdateEvaluationJobWithOutcome locks and reads the job, applies the status
+// event, and persists the update in a single transaction.
+func (s *sqlStorage) UpdateEvaluationJobWithOutcome(id string, runStatus *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
 	if runStatus == nil || runStatus.BenchmarkStatusEvent == nil {
-		return se.NewServiceError(messages.RequestValidationFailed, "Error", "benchmark status event is required")
+		return abstractions.EvaluationJobUpdateOutcome{}, se.NewServiceError(messages.RequestValidationFailed, "Error", "benchmark status event is required")
 	}
 	// Capture once for internal runtime callers that bypass the events handler.
 	receivedAt := time.Now()
+	var candidate abstractions.EvaluationJobUpdateOutcome
 	var committedGenerationState api.State
 	err := s.withTransaction("update evaluation job", id, func(txn *sql.Tx) error {
+		candidate = abstractions.EvaluationJobUpdateOutcome{}
+		committedGenerationState = ""
 		s.logger.Info("Updating evaluation job", "id", id, "status", runStatus.BenchmarkStatusEvent.Status)
 
 		job, err := s.getEvaluationJobTransactionalForUpdate(txn, id)
@@ -309,13 +319,23 @@ func (s *sqlStorage) UpdateEvaluationJob(id string, runStatus *api.StatusEvent) 
 		}
 		// Test hook: no-op unless a test installs a callback (see test_hooks.go).
 		invokeEvaluationJobUpdateAfterLockedReadHook(id, runStatus.BenchmarkStatusEvent.ID)
+		if job.Status == nil {
+			return se.NewServiceError(messages.InternalServerError, "Error", "evaluation job has no status")
+		}
+		previousState, err := api.GetOverallState(job.Status.State.String())
+		if err != nil {
+			return se.NewServiceError(messages.InternalServerError, "Error", err.Error())
+		}
 		if workloads.TypeForJob(&job.EvaluationJobConfig) == workloads.CollectionGeneration {
 			// Normalization may turn an invalid completion into a failure. Each
 			// transaction retry must evaluate the original proposal again.
 			event := *runStatus.BenchmarkStatusEvent
-			err := s.updateCollectionGenerationJob(txn, job, &api.StatusEvent{BenchmarkStatusEvent: &event}, receivedAt)
+			if err := s.updateCollectionGenerationJob(txn, job, &api.StatusEvent{BenchmarkStatusEvent: &event}, receivedAt); err != nil {
+				return err
+			}
+			candidate = abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: job.Status.State}
 			committedGenerationState = event.Status
-			return err
+			return nil
 		}
 		if runStatus.BenchmarkStatusEvent.CollectionGenerationProgress != nil {
 			return se.NewServiceError(messages.RequestValidationFailed, "Error", "collection-generation progress is only valid for generation jobs")
@@ -380,6 +400,9 @@ func (s *sqlStorage) UpdateEvaluationJob(id string, runStatus *api.StatusEvent) 
 		if err != nil {
 			return err
 		}
+		if _, err := api.GetOverallState(overallState.String()); err != nil {
+			return se.WithRollback(err)
+		}
 		job.Status.State = overallState
 		job.Status.Message = message
 
@@ -405,22 +428,23 @@ func (s *sqlStorage) UpdateEvaluationJob(id string, runStatus *api.StatusEvent) 
 			}
 		}
 
+		candidate = abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: overallState}
 		return nil
 	})
-	if err == nil && committedGenerationState != "" {
+	if err != nil {
+		return abstractions.EvaluationJobUpdateOutcome{}, err
+	}
+	if committedGenerationState != "" {
 		// The caller uses the persisted state for runtime phase notifications.
 		runStatus.BenchmarkStatusEvent.Status = committedGenerationState
 	}
-	return err
+	return candidate, nil
 }
 
 // updateCollectionGenerationJob persists the typed generation result/progress without
 // entering evaluation score, collection, or MLflow processing paths.
 func (s *sqlStorage) updateCollectionGenerationJob(txn *sql.Tx, job *api.EvaluationJobResource, runStatus *api.StatusEvent, receivedAt time.Time) error {
 	event := runStatus.BenchmarkStatusEvent
-	if job.Status == nil {
-		return se.NewServiceError(messages.RequestValidationFailed, "Error", "collection-generation job has no status")
-	}
 	if job.Status.State.IsTerminalState() {
 		return se.NewServiceError(messages.JobCanNotBeUpdated, "Id", job.Resource.ID, "NewStatus", event.Status, "Status", job.Status.State)
 	}
@@ -467,6 +491,9 @@ func (s *sqlStorage) updateCollectionGenerationJob(txn *sql.Tx, job *api.Evaluat
 		if event.ErrorMessage != nil {
 			message = api.WithMessageOrigin(&api.MessageInfo{Message: event.ErrorMessage.Message, MessageCode: event.ErrorMessage.MessageCode}, api.MessageOriginServer)
 		}
+	}
+	if _, err := api.GetOverallState(state.String()); err != nil {
+		return se.WithRollback(err)
 	}
 	job.Status.State = state
 	job.Status.Message = message
