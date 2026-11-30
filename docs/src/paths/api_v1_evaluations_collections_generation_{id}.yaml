@@ -167,7 +167,7 @@ get:
                     unresolved_requirements:
                       - provider_id: inspect
                         id: inspect/cyberseceval-2-pi
-                        kind: judge_model
+                        kind: model_dependency
                         action: configure
                         parameter: judge_model
                         message: supply a judge model name and configure its connection before running.

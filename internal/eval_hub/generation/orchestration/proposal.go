@@ -180,18 +180,13 @@ func applyCatalogDefaults(proposal *api.CollectionConfig, snapshot catalogSnapsh
 			requirement.Message = generation.RuntimeRequirementMessage(requirement)
 			requirements = append(requirements, requirement)
 		}
-		for _, need := range []struct{ parameter, kind string }{
-			{"judge_model", api.GenerationRequirementJudgeModel},
-			{"scorer_model", api.GenerationRequirementScorerModel},
-			{"tokenizer", api.GenerationRequirementTokenizer},
-			{"tokenizer_path", api.GenerationRequirementTokenizer},
-		} {
-			if reference.inputs[need.parameter] {
+		for _, parameter := range []string{"judge_model", "scorer_model", "tokenizer", "tokenizer_path"} {
+			if reference.inputs[parameter] {
 				action := api.GenerationRequirementVerify
-				if need.kind == api.GenerationRequirementJudgeModel && benchmark.Parameters[need.parameter] == "" {
+				if parameter == "judge_model" && benchmark.Parameters[parameter] == "" {
 					action = api.GenerationRequirementConfigure
 				}
-				addRequirement(need.kind, need.parameter, action)
+				addRequirement(api.GenerationRequirementModelDependency, parameter, action)
 			}
 		}
 		if reference.inputs["test_data_ref"] {

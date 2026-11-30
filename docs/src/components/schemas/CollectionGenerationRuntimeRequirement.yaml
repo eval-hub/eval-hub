@@ -13,20 +13,22 @@ properties:
     description: Benchmark ID within the provider.
   kind:
     type: string
-    enum: [judge_model, scorer_model, tokenizer, test_data, gpu, resource_claim_template]
-    description: Category of the runtime input or deployment requirement.
+    enum: [model_dependency, test_data, gpu, resource_claim_template]
+    description: >
+      Category of the runtime input or deployment requirement. The model_dependency
+      category covers inputs such as judge models, scorer models, and tokenizers.
   action:
     type: string
     enum: [configure, verify]
     description: >
       Configure a known missing input or verify a requirement that may already be
-      satisfied. In this version configure is used for a declared blank judge_model.
+      satisfied.
   parameter:
     type: string
-    enum: [judge_model, scorer_model, tokenizer, tokenizer_path]
+    minLength: 1
     description: >
-      Name of the affected benchmark parameter when applicable. Omitted for dataset
-      and deployment requirements.
+      Name of the affected benchmark parameter when applicable, such as judge_model
+      or tokenizer_path. Omitted for dataset and deployment requirements.
   message:
     type: string
     minLength: 1

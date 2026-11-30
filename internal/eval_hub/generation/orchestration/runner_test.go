@@ -214,7 +214,7 @@ func TestRunnerCompletesPostableProposalWithoutModelToolCalls(t *testing.T) {
 		t.Fatalf("unexpected contents: %+v", result.Rationale)
 	}
 	checkEqual(t, []api.CollectionGenerationRuntimeRequirement{{
-		ProviderID: "safety", ID: "toxicity-a", Kind: "judge_model",
+		ProviderID: "safety", ID: "toxicity-a", Kind: "model_dependency",
 		Action: "configure", Parameter: "judge_model",
 		Message: "supply a judge model name and configure its connection before running.",
 	}}, result.Explanation.UnresolvedRequirements)
@@ -802,13 +802,13 @@ func TestApplyCatalogDefaultsOmitsConflictingAndEnvironmentSpecificValues(t *tes
 		t.Fatal("the curated collection's data location must not be copied")
 	}
 	checkEqual(t, []api.CollectionGenerationRuntimeRequirement{
-		{ProviderID: "safety", ID: "toxicity-a", Kind: "judge_model", Action: "configure", Parameter: "judge_model",
+		{ProviderID: "safety", ID: "toxicity-a", Kind: "model_dependency", Action: "configure", Parameter: "judge_model",
 			Message: "supply a judge model name and configure its connection before running."},
-		{ProviderID: "safety", ID: "toxicity-a", Kind: "scorer_model", Action: "verify", Parameter: "scorer_model",
+		{ProviderID: "safety", ID: "toxicity-a", Kind: "model_dependency", Action: "verify", Parameter: "scorer_model",
 			Message: "verify the scorer configuration and supply a scorer model name if needed."},
-		{ProviderID: "safety", ID: "toxicity-a", Kind: "tokenizer", Action: "verify", Parameter: "tokenizer",
+		{ProviderID: "safety", ID: "toxicity-a", Kind: "model_dependency", Action: "verify", Parameter: "tokenizer",
 			Message: "verify the default tokenizer and supply a compatible tokenizer if needed."},
-		{ProviderID: "safety", ID: "toxicity-a", Kind: "tokenizer", Action: "verify", Parameter: "tokenizer_path",
+		{ProviderID: "safety", ID: "toxicity-a", Kind: "model_dependency", Action: "verify", Parameter: "tokenizer_path",
 			Message: "verify the default tokenizer and supply a compatible tokenizer if needed."},
 		{ProviderID: "safety", ID: "toxicity-a", Kind: "test_data", Action: "verify",
 			Message: "check the referenced dataset requirements and configure a reachable data source if needed."},
@@ -832,7 +832,7 @@ func TestRuntimeRequirementsFollowCollectionOrderAndDoNotDiscloseConfiguredValue
 	checkEqual(t, "toxicity-b", requirements[0].ID)
 	checkEqual(t, "resource_claim_template", requirements[0].Kind)
 	checkEqual(t, "toxicity-a", requirements[1].ID)
-	checkEqual(t, "judge_model", requirements[1].Kind)
+	checkEqual(t, "model_dependency", requirements[1].Kind)
 	checkEqual(t, "verify", requirements[1].Action)
 	checkEqual(t, "resource_claim_template", requirements[2].Kind)
 	result, err := draft.result(draft.Collection, api.CollectionGenerationExplanation{}, requirements)

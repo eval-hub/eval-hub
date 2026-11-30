@@ -107,7 +107,7 @@ func TestUnresolvedRuntimeRequirementsValidateAndRoundTrip(t *testing.T) {
 		}},
 		{"configure without placeholder", func(p *api.CollectionGenerationResult) {
 			p.Explanation.UnresolvedRequirements[0] = api.CollectionGenerationRuntimeRequirement{
-				ProviderID: "provider-a", ID: "bench-a", Kind: "judge_model", Action: "configure", Parameter: "judge_model",
+				ProviderID: "provider-a", ID: "bench-a", Kind: "model_dependency", Action: "configure", Parameter: "judge_model",
 				Message: "supply a judge model name and configure its connection before running.",
 			}
 		}},

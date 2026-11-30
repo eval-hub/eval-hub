@@ -89,9 +89,7 @@ type CollectionGenerationBenchmarkReason struct {
 }
 
 const (
-	GenerationRequirementJudgeModel            = "judge_model"
-	GenerationRequirementScorerModel           = "scorer_model"
-	GenerationRequirementTokenizer             = "tokenizer"
+	GenerationRequirementModelDependency       = "model_dependency"
 	GenerationRequirementTestData              = "test_data"
 	GenerationRequirementGPU                   = "gpu"
 	GenerationRequirementResourceClaimTemplate = "resource_claim_template"

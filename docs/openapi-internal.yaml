@@ -2337,7 +2337,7 @@ paths:
                         unresolved_requirements:
                           - provider_id: inspect
                             id: inspect/cyberseceval-2-pi
-                            kind: judge_model
+                            kind: model_dependency
                             action: configure
                             parameter: judge_model
                             message: supply a judge model name and configure its connection before running.
@@ -5800,29 +5800,24 @@ components:
         kind:
           type: string
           enum:
-            - judge_model
-            - scorer_model
-            - tokenizer
+            - model_dependency
             - test_data
             - gpu
             - resource_claim_template
-          description: Category of the runtime input or deployment requirement.
+          description: |
+            Category of the runtime input or deployment requirement. The model_dependency category covers inputs such as judge models, scorer models, and tokenizers.
         action:
           type: string
           enum:
             - configure
             - verify
           description: |
-            Configure a known missing input or verify a requirement that may already be satisfied. In this version configure is used for a declared blank judge_model.
+            Configure a known missing input or verify a requirement that may already be satisfied.
         parameter:
           type: string
-          enum:
-            - judge_model
-            - scorer_model
-            - tokenizer
-            - tokenizer_path
+          minLength: 1
           description: |
-            Name of the affected benchmark parameter when applicable. Omitted for dataset and deployment requirements.
+            Name of the affected benchmark parameter when applicable, such as judge_model or tokenizer_path. Omitted for dataset and deployment requirements.
         message:
           type: string
           minLength: 1
@@ -5861,8 +5856,7 @@ components:
           maxItems: 100
           description: |
             Known runtime inputs for selected benchmarks, in collection order. These entries
-            are advisory and do not configure the benchmark. Older results may omit the field.
-            An absent entry does not establish readiness. See the rationale for additional guidance.
+            are advisory and do not configure the benchmark. See the rationale for additional guidance.
           items:
             $ref: '#/components/schemas/CollectionGenerationRuntimeRequirement'
       additionalProperties: false
