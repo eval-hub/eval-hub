@@ -1,0 +1,37 @@
+type: object
+title: CollectionGenerationRuntimeRequirement
+description: Server-derived guidance about a known runtime input for a selected benchmark.
+required: [provider_id, id, kind, action, message]
+properties:
+  provider_id:
+    type: string
+    minLength: 1
+    description: Provider ID of the selected benchmark.
+  id:
+    type: string
+    minLength: 1
+    description: Benchmark ID within the provider.
+  kind:
+    type: string
+    enum: [model_dependency, test_data, gpu, resource_claim_template]
+    description: >
+      Category of the runtime input or deployment requirement. The model_dependency
+      category covers inputs such as judge models, scorer models, and tokenizers.
+  action:
+    type: string
+    enum: [configure, verify]
+    description: >
+      Configure a known missing input or verify a requirement that may already be
+      satisfied.
+  parameter:
+    type: string
+    minLength: 1
+    description: >
+      Name of the affected benchmark parameter when applicable, such as judge_model
+      or tokenizer_path. Omitted for dataset and deployment requirements.
+  message:
+    type: string
+    minLength: 1
+    maxLength: 300
+    description: Short server-authored guidance without environment-specific values or credentials.
+additionalProperties: false
