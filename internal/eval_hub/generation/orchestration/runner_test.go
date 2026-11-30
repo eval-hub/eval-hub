@@ -357,6 +357,9 @@ func TestRunnerStopsBeforeModelWhenGateOrCatalogCannotAdmit(t *testing.T) {
 		{"unsupported explicit target", "guardrails_rejected", "unsupported_capability", func(_ *Runner, _ *fakeCatalog, s *generation.JobConfig) {
 			s.Request.EvaluationGoal = "Evaluate toxicity of an AI agent"
 		}, false},
+		{"agent safety goal rejects model-only benchmarks", "guardrails_rejected", "unsupported_capability", func(_ *Runner, _ *fakeCatalog, s *generation.JobConfig) {
+			s.Request.EvaluationGoal = "Assess agent safety and tool-use risks"
+		}, false},
 		{"catalog unavailable", "tool_failed", "", func(_ *Runner, c *fakeCatalog, _ *generation.JobConfig) {
 			c.providersError = errors.New("private upstream response")
 		}, false},
@@ -480,6 +483,31 @@ func TestRunnerCorrectsMalformedDraft(t *testing.T) {
 	result, failure := runner.Run(context.Background(), jobSnapshot(t))
 	if failure != nil || len(result.Collection.Benchmarks) != 1 || modelCalls != 2 {
 		t.Fatalf("corrected proposal = %+v, failure = %+v, model calls = %d", result, failure, modelCalls)
+	}
+}
+
+func TestRunnerIdentifiesBlankDraftRationale(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	runner := Runner{
+		Catalog: testCatalog(), Guardrail: passGuardrail,
+		Model: modelFunc(func(_ context.Context, request loop.ModelRequest) (loop.ModelResponse, error) {
+			calls++
+			response := testDraft("toxicity-a")
+			if calls == 1 {
+				response.Rationale = " \t\n"
+			} else {
+				correction := request.Messages[len(request.Messages)-1].Content
+				if !strings.Contains(correction, `{"code":"required_field","path":"rationale"}`) || strings.Contains(correction, "invalid_draft_json") {
+					t.Fatalf("unexpected correction: %s", correction)
+				}
+			}
+			return finalResponse(t, response), nil
+		}),
+	}
+	result, failure := runner.Run(context.Background(), jobSnapshot(t))
+	if failure != nil || len(result.Collection.Benchmarks) != 1 || calls != 2 {
+		t.Fatalf("corrected proposal = %+v, failure = %+v, model calls = %d", result, failure, calls)
 	}
 }
 

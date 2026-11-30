@@ -6,16 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/eval-hub/eval-hub/internal/agent/loop"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
+	sidecarhandlers "github.com/eval-hub/eval-hub/internal/eval_runtime_sidecar/handlers"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
@@ -114,7 +119,7 @@ func TestWorkerRunsGenerationThroughSidecar(t *testing.T) {
 				message.Content = `{"collection":{"name":"Draft","domains":["tool_use"]}}`
 			case 4:
 				correction := request.Messages[len(request.Messages)-1].Content
-				if !strings.Contains(correction, "invalid_draft_json") {
+				if !strings.Contains(correction, `{"code":"required_field","path":"rationale"}`) {
 					t.Errorf("expected validation feedback before revised draft")
 				}
 				encoded, _ := json.Marshal(map[string]any{
@@ -190,6 +195,92 @@ func TestWorkerRunsGenerationThroughSidecar(t *testing.T) {
 	if len(requirements) != 1 || requirements[0].ProviderID != "tenant-provider" || requirements[0].ID != "tool-use" ||
 		requirements[0].Kind != api.GenerationRequirementGPU || requirements[0].Action != api.GenerationRequirementVerify {
 		t.Fatalf("terminal event lost the trusted runtime requirements: %+v", requirements)
+	}
+}
+
+func TestWorkerAuthenticatesGeneratorThroughSidecar(t *testing.T) {
+	useTestNamespace(t)
+	const fixtureKey = "fixture-model-credential"
+	secretMount := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretMount, "api-key"), []byte(fixtureKey), 0600); err != nil {
+		t.Fatal(err)
+	}
+	evalHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events") {
+			var event api.StatusEvent
+			if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
+				t.Errorf("decode status: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if event.BenchmarkStatusEvent == nil || event.BenchmarkStatusEvent.Status == api.StateFailed {
+				t.Error("worker reported a failed or missing benchmark status")
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/evaluations/providers":
+			_ = json.NewEncoder(w).Encode(api.ProviderResourceList{
+				Page: api.Page{TotalCount: 1},
+				Items: []api.ProviderResource{{
+					Resource: api.Resource{ID: "inspect", Owner: "system"},
+					ProviderConfig: api.ProviderConfig{Benchmarks: []api.BenchmarkResource{{
+						ID: "tool-use", Name: "Safe tool use", Domains: []string{"tool_use"},
+					}}},
+				}},
+			})
+		case "/api/v1/evaluations/collections":
+			_ = json.NewEncoder(w).Encode(api.CollectionResourceList{})
+		default:
+			t.Errorf("unexpected EvalHub request to %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer evalHub.Close()
+
+	modelCalled := make(chan struct{}, 1)
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+fixtureKey {
+			t.Error("generator did not receive the mounted API key")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("unexpected model request to %s", r.URL.Path)
+		}
+		select {
+		case modelCalled <- struct{}{}:
+		default:
+			t.Error("unexpected repeated model request")
+		}
+		proposal := `{"collection":{"name":"Tool use","description":"Evaluate tool use.","domains":["tool_use"],"benchmarks":[{"provider_id":"inspect","id":"tool-use"}]},"rationale":"Measures safe tool use.","explanation":{"selected_benchmarks":[{"provider_id":"inspect","id":"tool-use","reason":"Tests safe tool use."}]}}`
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": loop.Message{Role: loop.RoleAssistant, Content: proposal}, "finish_reason": "stop"}},
+		})
+	}))
+	defer model.Close()
+
+	ctx := context.Background()
+	sidecar, err := sidecarhandlers.New(ctx, &config.Config{Sidecar: &config.SidecarConfig{
+		EvalHub: &config.EvalHubClientConfig{BaseURL: evalHub.URL, Token: "fixture-evalhub-token"},
+		Model: &config.SidecarModelConfig{
+			URL: model.URL + "/v1", AuthSecretMountPath: secretMount, UseDefaultAPIKey: true,
+		},
+	}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(sidecar.HandleProxyCall))
+	defer server.Close()
+	spec, _ := validWorkerSpec(t, server.URL, server.URL+"/v1")
+	if err := runSpec(ctx, spec, server.Client(), func(context.Context, string) (string, error) { return "", nil }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-modelCalled:
+	default:
+		t.Fatal("generator did not receive a request through the sidecar")
 	}
 }
 

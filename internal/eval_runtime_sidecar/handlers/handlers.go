@@ -73,12 +73,9 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*Handler
 		modelProxy = newLocalModelProxy(ctx, cfg.Sidecar.Local, logger)
 		logger.Info("Local model proxy enabled with per-job routing")
 	} else {
-		rp, rpErr := newModelProxy(cfg, logger)
-		if rpErr != nil {
-			return nil, rpErr
-		}
-		if rp != nil {
-			modelProxy = rp
+		modelProxy, err = newModelProxy(cfg, logger)
+		if err != nil {
+			return nil, err
 		}
 	}
 

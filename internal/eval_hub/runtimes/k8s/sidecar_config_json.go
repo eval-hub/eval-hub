@@ -49,8 +49,9 @@ func sidecarForJobPod(cfg *config.Config, jc *jobConfig) (*config.SidecarConfig,
 		}
 		if jc.modelTargetURL != "" {
 			mc := &config.SidecarModelConfig{
-				URL:         jc.modelTargetURL,
-				HTTPTimeout: shared.DefaultModelHTTPTimeout,
+				URL:              jc.modelTargetURL,
+				HTTPTimeout:      shared.DefaultModelHTTPTimeout,
+				UseDefaultAPIKey: jc.modelUseDefaultAPIKey,
 			}
 			// AuthSecretMountPath is only set when a credentials secret is configured;
 			// open models have no secret mount but still use the sidecar proxy.

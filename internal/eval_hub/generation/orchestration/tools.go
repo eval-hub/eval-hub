@@ -97,9 +97,9 @@ func (tools catalogTools) registry() (*loop.Registry, error) {
 	const slug = `{"type":"string","pattern":"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$"}`
 	const query = `{"type":"string","maxLength":160,"pattern":"^[^:/?#%\\\\\\r\\n]*$"}`
 	return loop.NewRegistry(
-		functionTool(searchBenchmarks, "Search benchmark metadata in the visible catalog. Use a focused query or a provider, domain, task, tag, or capability filter. Follow next_offset for more results.",
+		functionTool(searchBenchmarks, "Search goal-eligible benchmarks in the visible catalog. Use a focused query or a provider, domain, task, tag, or capability filter. Follow next_offset for more results.",
 			`{"type":"object","additionalProperties":false,"properties":{`+page+`,`+provider+`,"query":`+query+`,"domain":`+slug+`,"task":`+slug+`,"tag":`+slug+`,"capability":`+slug+`}}`, tools.search),
-		functionTool(getProviderDetails, "Inspect one visible provider by ID. Use for benchmark metrics, score direction, evaluation targets, and interpretation. Follow next_offset for additional benchmarks.",
+		functionTool(getProviderDetails, "Inspect a visible provider's goal-eligible benchmarks by provider ID. Use for metrics, score direction, evaluation targets, and interpretation. Follow next_offset for more results.",
 			`{"type":"object","additionalProperties":false,"required":["provider_id"],"properties":{`+page+`,`+provider+`}}`, tools.provider),
 		functionTool(listCollections, "List visible collections and a few of their benchmark references. Use system collections as calibration examples. Follow next_offset for more results.",
 			`{"type":"object","additionalProperties":false,"properties":{`+page+`}}`, tools.collections),
@@ -129,6 +129,7 @@ func (tools catalogTools) search(ctx context.Context, raw json.RawMessage) (json
 		return nil, err
 	}
 	query := normalizedTerms(args.Query)
+	goal := newCatalogGoal(tools.options.Goal)
 	var candidates []candidate
 	for _, provider := range providers {
 		id := provider.Resource.ID
@@ -136,10 +137,14 @@ func (tools catalogTools) search(ctx context.Context, raw json.RawMessage) (json
 			continue
 		}
 		for _, benchmark := range provider.Benchmarks {
-			if !matchesFilters(benchmark, args) {
+			if score, _ := goal.match(benchmark); score == 0 || !matchesFilters(benchmark, args) {
 				continue
 			}
-			if score, _ := relevance(query, benchmark); score > 0 {
+			score := 1
+			if len(query) > 0 {
+				score, _ = relevance(query, benchmark)
+			}
+			if score > 0 {
 				candidates = append(candidates, candidate{benchmarkKey{id, benchmark.ID}, benchmark, score})
 			}
 		}
@@ -175,8 +180,15 @@ func (tools catalogTools) provider(ctx context.Context, raw json.RawMessage) (js
 	if provider.Agent != nil {
 		overview = clip(provider.Agent.Summary, 160)
 	}
-	return boundedPage(args.toolPage, len(provider.Benchmarks), func(i int) benchmarkSummary {
-		benchmark := provider.Benchmarks[i]
+	goal := newCatalogGoal(tools.options.Goal)
+	var eligible []api.BenchmarkResource
+	for _, benchmark := range provider.Benchmarks {
+		if score, _ := goal.match(benchmark); score > 0 {
+			eligible = append(eligible, benchmark)
+		}
+	}
+	return boundedPage(args.toolPage, len(eligible), func(i int) benchmarkSummary {
+		benchmark := eligible[i]
 		return (candidate{key: benchmarkKey{args.ProviderID, benchmark.ID}, benchmark: benchmark}).summary(true)
 	}, overview, benchmarkSummary.compact, benchmarkSummary.identity)
 }
