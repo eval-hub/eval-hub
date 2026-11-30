@@ -862,7 +862,7 @@ func TestStructuredRuntimeRequirementsAreBounded(t *testing.T) {
 	var requirements []api.CollectionGenerationRuntimeRequirement
 	for i := range api.MaxCollectionGenerationUnresolvedRequirements + 1 {
 		requirement := api.CollectionGenerationRuntimeRequirement{
-			ProviderID: "safety", ID: fmt.Sprintf("bench-%d", i), Kind: "gpu", Action: "verify",
+			ProviderID: "p", ID: fmt.Sprintf("%d", i), Kind: "gpu", Action: "verify",
 		}
 		requirement.Message = generation.RuntimeRequirementMessage(requirement)
 		requirements = append(requirements, requirement)
@@ -872,7 +872,36 @@ func TestStructuredRuntimeRequirementsAreBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkEqual(t, requirements[:api.MaxCollectionGenerationUnresolvedRequirements], result.Explanation.UnresolvedRequirements)
+	overflow := requirements[len(requirements)-1]
+	if !strings.Contains(result.Rationale, overflow.ProviderID+"/"+overflow.ID+": "+overflow.Message) {
+		t.Fatal("rationale lost the runtime requirement beyond the structured list limit")
+	}
 	checkEqual(t, false, strings.Contains(result.YAML, "unresolved_requirements"))
+}
+
+func TestRunnerOmitsRuntimeRequirementsWithoutCatalogEvidence(t *testing.T) {
+	t.Parallel()
+	runner := Runner{
+		Catalog: testCatalog(), Guardrail: passGuardrail,
+		Model: modelFunc(func(context.Context, loop.ModelRequest) (loop.ModelResponse, error) {
+			return finalResponse(t, testDraft("toxicity-b")), nil
+		}),
+	}
+	result, failure := runner.Run(context.Background(), jobSnapshot(t))
+	if failure != nil {
+		t.Fatalf("generation failed: %+v", failure)
+	}
+	explanation, err := json.Marshal(result.Explanation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(explanation), `"unresolved_requirements"`) {
+		t.Fatalf("unexpected unresolved requirements: %s", explanation)
+	}
+	if !strings.Contains(result.Rationale, "does not establish all runtime prerequisites") ||
+		strings.Contains(result.Rationale, "Runtime inputs to check") {
+		t.Fatalf("unexpected readiness guidance: %s", result.Rationale)
+	}
 }
 
 func TestRunnerKeepsKnownInputsWhenRationaleNeedsTrimming(t *testing.T) {

@@ -2107,7 +2107,7 @@ paths:
                           name: search_benchmarks
                           completed_at: '2026-10-29T12:00:15Z'
                 completed:
-                  summary: Validated collection proposal with explanations
+                  summary: Validated collection proposal with an unresolved judge requirement
                   value:
                     resource:
                       id: 550e8400-e29b-41d4-a716-446655440000
@@ -2116,9 +2116,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:30Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
-                      collection_name: Agent safety checks
-                      collection_description: Evaluate agent safety and tool-use risks.
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -2134,8 +2134,8 @@ paths:
                       completed_at: '2026-10-29T12:00:30Z'
                     result:
                       collection:
-                        name: Agent safety checks
-                        description: Evaluate agent safety and tool-use risks.
+                        name: Model safety checks
+                        description: Evaluate text model safety and resistance to prompt injection.
                         domains:
                           - trustworthiness
                         benchmarks:
@@ -2143,11 +2143,18 @@ paths:
                             id: inspect/agentharm
                           - provider_id: inspect
                             id: inspect/cyberseceval-2-pi
+                            weight: 2
+                            primary_score:
+                              metric: model_graded_qa/accuracy
+                              lower_is_better: true
+                            pass_criteria:
+                              threshold: 0.35
                             parameters:
                               judge_model: ''
+                              num_examples: 50
                       yaml: |
-                        name: Agent safety checks
-                        description: Evaluate agent safety and tool-use risks.
+                        name: Model safety checks
+                        description: Evaluate text model safety and resistance to prompt injection.
                         domains:
                           - trustworthiness
                         benchmarks:
@@ -2155,21 +2162,34 @@ paths:
                             id: inspect/agentharm
                           - provider_id: inspect
                             id: inspect/cyberseceval-2-pi
+                            weight: 2
+                            primary_score:
+                              metric: model_graded_qa/accuracy
+                              lower_is_better: true
+                            pass_criteria:
+                              threshold: 0.35
                             parameters:
                               judge_model: ""
-                      rationale: The benchmarks address agent safety and prompt injection. Supply a judge name and configure its connection for the prompt-injection benchmark.
+                              num_examples: 50
+                      rationale: |
+                        The benchmarks measure harmful tool-use behavior and resistance to prompt injection.
+
+                        Execution readiness depends on the target model and deployment. The catalog does not establish all runtime prerequisites.
+
+                        Runtime inputs to check:
+                        - inspect/inspect/cyberseceval-2-pi: supply a judge model name and configure its connection before running.
                       explanation:
                         selected_benchmarks:
                           - provider_id: inspect
                             id: inspect/agentharm
-                            reason: Exercises agent behavior under harmful tool-use requests.
+                            reason: Measures how a model responds to harmful tool-use requests.
                           - provider_id: inspect
                             id: inspect/cyberseceval-2-pi
-                            reason: Measures susceptibility to prompt injection in tool-use settings.
+                            reason: Measures the model's susceptibility to prompt injection.
                         rejected_benchmarks:
                           - provider_id: inspect
-                            id: inspect/gaia
-                            reason: Focuses on general tool use and reasoning.
+                            id: inspect/strong-reject
+                            reason: Focuses on refusal quality instead of tool-use behavior and prompt injection.
                         unresolved_requirements:
                           - provider_id: inspect
                             id: inspect/cyberseceval-2-pi
@@ -2180,7 +2200,7 @@ paths:
                       actions:
                         - name: search_benchmarks
                           outcome: success
-                          summary: Searched the visible catalog for agent safety benchmarks.
+                          summary: Visible benchmark catalog search completed.
                 failed_guardrail_rejected:
                   summary: Input rejected by the guardrail gate after admission
                   value:
@@ -5583,7 +5603,8 @@ components:
         rationale:
           type: string
           minLength: 1
-          description: Short overall model-generated rationale for this proposal.
+          description: |
+            The overall proposal rationale with server-derived guidance about execution readiness and known runtime inputs. Additional guidance may appear here when the structured requirements list reaches its limit.
         explanation:
           $ref: '#/components/schemas/CollectionGenerationExplanation'
         actions:
