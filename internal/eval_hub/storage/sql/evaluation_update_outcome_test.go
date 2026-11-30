@@ -98,6 +98,8 @@ func TestEvaluationJobUpdateOutcome(t *testing.T) {
 		}
 	})
 
+	t.Run("retry returns the committed transition", testEvaluationUpdateOutcomeAfterRetry)
+
 	t.Run("generation", func(t *testing.T) {
 		testGenerationUpdateOutcome(t, scoped.WithWorkloadType(workloads.CollectionGeneration), tenant, databaseName)
 	})
