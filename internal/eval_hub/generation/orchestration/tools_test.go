@@ -34,7 +34,7 @@ func TestCatalogPagesKeepFirstBenchmarkAndAdvance(t *testing.T) {
 				first.EvaluationTargets = metadata
 				first.Metrics = metadata
 			}
-			tools := catalogTools{source: source}
+			tools := catalogTools{source: source, options: collectiondesign.Options{Goal: "Evaluate toxicity"}}
 			for _, call := range []struct {
 				name string
 				run  loop.ToolHandler
@@ -164,6 +164,42 @@ func TestCatalogToolsPropagateReadFailuresWithoutPartialResults(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCatalogToolsPageOnlyGoalEligibleBenchmarks(t *testing.T) {
+	t.Parallel()
+	source := testCatalog()
+	provider := &source.providers[0]
+	provider.Benchmarks = []api.BenchmarkResource{
+		{ID: "algebra", Name: "Algebra", EvaluationTargets: []string{"agent"}},
+		{ID: "model-safety", Name: "Model safety", EvaluationTargets: []string{"model"}},
+		{ID: "agent-safety-a", Name: "Agent safety A", EvaluationTargets: []string{"agent"}},
+		{ID: "agent-safety-b", Name: "Agent safety B", EvaluationTargets: []string{"agent"}},
+	}
+	tools := catalogTools{source: source, options: collectiondesign.Options{Goal: "Assess agent safety and tool-use risks"}}
+	for _, call := range []struct {
+		name string
+		run  loop.ToolHandler
+	}{
+		{searchBenchmarks, tools.search},
+		{getProviderDetails, tools.provider},
+	} {
+		t.Run(call.name, func(t *testing.T) {
+			for offset, id := range []string{"agent-safety-a", "agent-safety-b"} {
+				args := fmt.Sprintf(`{"provider_id":"safety","limit":1,"offset":%d}`, offset)
+				result, err := call.run(context.Background(), json.RawMessage(args))
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertBenchmarkPage(t, result, id, 1-offset, false)
+			}
+		})
+	}
+	result, err := tools.search(context.Background(), json.RawMessage(`{"query":"algebra"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkEqual(t, `{"items":[]}`, string(result))
 }
 
 func TestCatalogPageStopsBeforeSkippingSecondItem(t *testing.T) {

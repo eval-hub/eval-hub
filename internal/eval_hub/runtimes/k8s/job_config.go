@@ -79,6 +79,7 @@ type jobConfig struct {
 	mlflowWorkspace            string
 	ociCredentialsSecret       string
 	modelAuthSecretRef         string // user's real credentials secret mounted only in sidecar
+	modelUseDefaultAPIKey      bool   // generation model requests use the mounted api-key by default
 	generationWorkload         bool   // generation runner receives no real model Secret projection
 	modelInternalRefSecretName string // ephemeral internalModelRef secret mounted in adapter; empty when credential injection is not active
 	modelTargetURL             string // real model URL forwarded by the sidecar model proxy; empty for pre-recorded-data jobs

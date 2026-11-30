@@ -101,35 +101,19 @@ func readProviders(ctx context.Context, source Catalog) ([]api.ProviderResource,
 
 func discover(providers []api.ProviderResource, options collectiondesign.Options) ([]candidate, string) {
 	requested := maps.Clone(options.ProviderIDs)
-	goal := normalizedTerms(options.Goal)
+	goal := newCatalogGoal(options.Goal)
 	var eligible []candidate
 	unavailable, otherTarget := false, false
-	target := explicitTarget(options.Goal)
-	// Target words constrain the kind of system under test. On their own
-	// they provide no evidence for a specific capability requested in the goal.
-	switch target {
-	case "agent":
-		goal = slices.DeleteFunc(goal, func(term string) bool { return term == "agent" })
-	case "inference_server":
-		goal = slices.DeleteFunc(goal, func(term string) bool { return term == "inference" || term == "server" })
-	}
-	explicitEvaluation := hasEvaluationIntent(options.Goal)
 	for _, provider := range providers {
 		id := provider.Resource.ID
 		if !allowedProvider(options, id) {
 			continue
 		}
 		delete(requested, id)
-		if len(goal) == 0 && !explicitEvaluation {
-			continue
-		}
 		for _, benchmark := range provider.Benchmarks {
-			score, matchesTopic := relevance(goal, benchmark)
-			if score == 0 || benchmark.ID == "" || (!explicitEvaluation && !matchesTopic) {
-				continue
-			}
-			if target != "" && len(benchmark.EvaluationTargets) > 0 && !slices.Contains(benchmark.EvaluationTargets, target) {
-				otherTarget = true
+			score, targetMismatch := goal.match(benchmark)
+			otherTarget = otherTarget || targetMismatch
+			if score == 0 {
 				continue
 			}
 			if providerUnavailable(provider) {
@@ -150,6 +134,37 @@ func discover(providers []api.ProviderResource, options collectiondesign.Options
 		slices.SortFunc(eligible, compareCandidates)
 		return eligible, ""
 	}
+}
+
+// catalogGoal applies the same eligibility rules to discovery and model tool results.
+type catalogGoal struct {
+	terms              []string
+	target             string
+	explicitEvaluation bool
+}
+
+func newCatalogGoal(text string) catalogGoal {
+	terms := normalizedTerms(text)
+	target := explicitTarget(text)
+	// Target words constrain the system under test but do not establish topical relevance.
+	switch target {
+	case "agent":
+		terms = slices.DeleteFunc(terms, func(term string) bool { return term == "agent" })
+	case "inference_server":
+		terms = slices.DeleteFunc(terms, func(term string) bool { return term == "inference" || term == "server" })
+	}
+	return catalogGoal{terms: terms, target: target, explicitEvaluation: hasEvaluationIntent(text)}
+}
+
+func (goal catalogGoal) match(benchmark api.BenchmarkResource) (score int, targetMismatch bool) {
+	score, matchesTopic := relevance(goal.terms, benchmark)
+	if score == 0 || benchmark.ID == "" || (!goal.explicitEvaluation && !matchesTopic) {
+		return 0, false
+	}
+	if goal.target != "" && len(benchmark.EvaluationTargets) > 0 && !slices.Contains(benchmark.EvaluationTargets, goal.target) {
+		return 0, true
+	}
+	return score, false
 }
 
 func allowedProvider(options collectiondesign.Options, id string) bool {
@@ -181,7 +196,7 @@ func explicitTarget(goal string) string {
 	switch {
 	case strings.Contains(terms, " inference server "):
 		return "inference_server"
-	case strings.Contains(terms, " ai agent "), strings.Contains(terms, " agent benchmark "):
+	case strings.Contains(terms, " ai agent "), strings.Contains(terms, " agent benchmark "), strings.Contains(terms, " agent safety "):
 		return "agent"
 	default:
 		return ""

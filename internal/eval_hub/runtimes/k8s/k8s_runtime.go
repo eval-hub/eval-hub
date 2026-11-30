@@ -548,9 +548,12 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 				return fmt.Errorf("job %s benchmark %s: reading model auth secret: %w", evaluation.Resource.ID, benchmarkID, err)
 			}
 			// Generation workers use the sidecar proxy without mounting the adapter's derived Secret.
-			if secretInfo.hasCredentialKeys && !jobConfig.generationWorkload {
+			if jobConfig.generationWorkload {
+				_, jobConfig.modelUseDefaultAPIKey = secretInfo.data[modelSingleAPIKey]
+			} else if secretInfo.hasCredentialKeys {
 				jobConfig.modelInternalRefSecretName = buildK8sName(jobConfig.jobID, jobConfig.resourceGUID, "-model-ref")
-			} else if !secretInfo.hasCredentialKeys {
+			}
+			if !secretInfo.hasCredentialKeys {
 				logger.Info("model credential secret has no proxy-injectable keys; sidecar proxy active for SA token")
 			}
 		}

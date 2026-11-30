@@ -216,8 +216,11 @@ func (s *session) review(ctx context.Context, text string) (string, error) {
 		return "", err
 	}
 	draft, ok := parseDraft(text)
-	if !ok || strings.TrimSpace(draft.Rationale) == "" {
+	if !ok {
 		return s.correct(ctx, []finding{{Code: "invalid_draft_json"}})
+	}
+	if strings.TrimSpace(draft.Rationale) == "" {
+		return s.correct(ctx, []finding{{Code: "required_field", Path: "rationale"}})
 	}
 	providers, err := readProviders(ctx, s.runner.Catalog)
 	if err != nil {
