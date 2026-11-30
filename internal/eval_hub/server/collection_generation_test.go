@@ -247,6 +247,16 @@ func TestCollectionGenerationSecretErrorsAndLaunchFailure(t *testing.T) {
 
 	runtime := &generationRESTTestRuntime{supported: true}
 	handler, store, logs := generationRESTServer(t, "runner:v1", runtime, func() bool { return true })
+	runtime.secretValidator = func(_, _ string) error {
+		return errors.New("unexpected Secret lookup")
+	}
+	malformed := strings.Replace(validGenerationRequest, "generator-credentials", "other-namespace/private-value", 1)
+	response := generationRequestInTenant(handler, http.MethodPost, generationRoute, malformed)
+	requireGenerationError(t, response, http.StatusBadRequest, "request_validation_failed")
+	if strings.Contains(response.Body.String(), "private-value") {
+		t.Fatal("invalid Secret reference escaped into the error response")
+	}
+	requireJobCount(t, store, 0)
 	for _, tc := range []struct {
 		code   *messages.MessageCode
 		params []any
@@ -269,7 +279,7 @@ func TestCollectionGenerationSecretErrorsAndLaunchFailure(t *testing.T) {
 	}
 	runtime.secretValidator = nil
 	runtime.launchError = errors.New("private-value")
-	response := generationRequestInTenant(handler, http.MethodPost, generationRoute, validGenerationRequest)
+	response = generationRequestInTenant(handler, http.MethodPost, generationRoute, validGenerationRequest)
 	admitted := decodeGeneration(t, response, 202)
 	location := response.Header().Get("Location")
 	if location != generationRoute+"/"+admitted.Resource.ID {
@@ -282,6 +292,20 @@ func TestCollectionGenerationSecretErrorsAndLaunchFailure(t *testing.T) {
 	requireJobCount(t, store, 1)
 	if strings.Contains(logs.String(), "private-value") || strings.Contains(response.Body.String(), "private-value") {
 		t.Fatal("underlying error escaped")
+	}
+}
+
+func TestCollectionGenerationRejectsOversizedSnapshot(t *testing.T) {
+	t.Parallel()
+
+	runtime := &generationRESTTestRuntime{supported: true}
+	handler, store, _ := generationRESTServer(t, "runner:v1", runtime, func() bool { return true })
+	request := strings.Replace(validGenerationRequest, "Safety checks", strings.Repeat("x", 64*1024), 1)
+	response := generationRequestInTenant(handler, http.MethodPost, generationRoute, request)
+	requireGenerationError(t, response, http.StatusBadRequest, "request_validation_failed")
+	requireJobCount(t, store, 0)
+	if runtime.launches != 0 {
+		t.Fatal("worker started for an oversized generation request")
 	}
 }
 

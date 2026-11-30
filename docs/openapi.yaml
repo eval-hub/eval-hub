@@ -1981,7 +1981,6 @@ paths:
                       updated_at: '2026-10-29T12:00:00Z'
                     request:
                       evaluation_goal: Evaluate text model safety and prompt-injection resistance
-                      provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
                       model:
@@ -1991,7 +1990,7 @@ paths:
                     status:
                       state: pending
         '400':
-          description: Invalid request, model connection, or a missing or invalid Secret reference in the tenant.
+          description: Invalid request or model connection, a missing or invalid tenant Secret reference, or a request that exceeds the workload configuration size limit.
           content:
             application/json:
               schema:
@@ -2000,6 +1999,18 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          description: The request body exceeds the service's configured size limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: EvalHub could not persist or return the generation job.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
           description: Generation is unconfigured, or EvalHub could not verify the tenant's model Secret.
           content:
@@ -2219,7 +2230,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:02Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -2247,7 +2260,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:02Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -2268,7 +2283,7 @@ paths:
                   summary: No tenant-visible benchmarks match the requested evaluation goal
                   value:
                     resource:
-                      id: 550e8400-e29b-41d4-a716-446655440000
+                      id: 550e8400-e29b-41d4-a716-446655440002
                       tenant: team-a
                       owner: user-a
                       created_at: '2026-10-29T12:00:00Z'
@@ -2298,7 +2313,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:03Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -2318,6 +2335,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          description: EvalHub could not read or return the generation job.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags:
         - Collections

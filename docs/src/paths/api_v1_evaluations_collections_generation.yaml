@@ -122,7 +122,6 @@ post:
                   updated_at: '2026-10-29T12:00:00Z'
                 request:
                   evaluation_goal: Evaluate text model safety and prompt-injection resistance
-                  provider_filter: inspect
                   max_benchmarks: 12
                   strictness: moderate
                   model:
@@ -132,7 +131,7 @@ post:
                 status:
                   state: pending
     '400':
-      description: Invalid request, model connection, or a missing or invalid Secret reference in the tenant.
+      description: Invalid request or model connection, a missing or invalid tenant Secret reference, or a request that exceeds the workload configuration size limit.
       content:
         application/json:
           schema:
@@ -141,6 +140,18 @@ post:
       $ref: ../components/responses/Unauthorized.yaml
     '403':
       $ref: ../components/responses/Forbidden.yaml
+    '413':
+      description: The request body exceeds the service's configured size limit.
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/Error.yaml
+    '500':
+      description: EvalHub could not persist or return the generation job.
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/Error.yaml
     '503':
       description: Generation is unconfigured, or EvalHub could not verify the tenant's model Secret.
       content:
