@@ -3128,7 +3128,7 @@
                     }
                   },
                   "completed": {
-                    "summary": "Validated collection proposal with explanations",
+                    "summary": "Validated collection proposal with an unresolved judge requirement",
                     "value": {
                       "resource": {
                         "id": "550e8400-e29b-41d4-a716-446655440000",
@@ -3138,9 +3138,9 @@
                         "updated_at": "2026-10-29T12:00:30Z"
                       },
                       "request": {
-                        "evaluation_goal": "Assess agent safety and tool-use risks",
-                        "collection_name": "Agent safety checks",
-                        "collection_description": "Evaluate agent safety and tool-use risks.",
+                        "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
+                        "collection_name": "Model safety checks",
+                        "collection_description": "Evaluate text model safety and resistance to prompt injection.",
                         "provider_filter": "inspect",
                         "max_benchmarks": 12,
                         "strictness": "moderate",
@@ -3160,8 +3160,8 @@
                       },
                       "result": {
                         "collection": {
-                          "name": "Agent safety checks",
-                          "description": "Evaluate agent safety and tool-use risks.",
+                          "name": "Model safety checks",
+                          "description": "Evaluate text model safety and resistance to prompt injection.",
                           "domains": [
                             "trustworthiness"
                           ],
@@ -3169,24 +3169,55 @@
                             {
                               "provider_id": "inspect",
                               "id": "inspect/agentharm"
+                            },
+                            {
+                              "provider_id": "inspect",
+                              "id": "inspect/cyberseceval-2-pi",
+                              "weight": 2,
+                              "primary_score": {
+                                "metric": "model_graded_qa/accuracy",
+                                "lower_is_better": true
+                              },
+                              "pass_criteria": {
+                                "threshold": 0.35
+                              },
+                              "parameters": {
+                                "judge_model": "",
+                                "num_examples": 50
+                              }
                             }
                           ]
                         },
-                        "yaml": "name: Agent safety checks\ndescription: Evaluate agent safety and tool-use risks.\ndomains:\n  - trustworthiness\nbenchmarks:\n  - provider_id: inspect\n    id: inspect/agentharm\n",
-                        "rationale": "The chosen benchmark addresses the requested agent safety goal.",
+                        "yaml": "name: Model safety checks\ndescription: Evaluate text model safety and resistance to prompt injection.\ndomains:\n  - trustworthiness\nbenchmarks:\n  - provider_id: inspect\n    id: inspect/agentharm\n  - provider_id: inspect\n    id: inspect/cyberseceval-2-pi\n    weight: 2\n    primary_score:\n      metric: model_graded_qa/accuracy\n      lower_is_better: true\n    pass_criteria:\n      threshold: 0.35\n    parameters:\n      judge_model: \"\"\n      num_examples: 50\n",
+                        "rationale": "The benchmarks measure harmful tool-use behavior and resistance to prompt injection.\n\nExecution readiness depends on the target model and deployment. The catalog does not establish all runtime prerequisites.\n\nRuntime inputs to check:\n- inspect/inspect/cyberseceval-2-pi: supply a judge model name and configure its connection before running.\n",
                         "explanation": {
                           "selected_benchmarks": [
                             {
                               "provider_id": "inspect",
                               "id": "inspect/agentharm",
-                              "reason": "Exercises agent behavior under harmful tool-use requests."
+                              "reason": "Measures how a model responds to harmful tool-use requests."
+                            },
+                            {
+                              "provider_id": "inspect",
+                              "id": "inspect/cyberseceval-2-pi",
+                              "reason": "Measures the model's susceptibility to prompt injection."
                             }
                           ],
                           "rejected_benchmarks": [
                             {
                               "provider_id": "inspect",
+                              "id": "inspect/strong-reject",
+                              "reason": "Focuses on refusal quality instead of tool-use behavior and prompt injection."
+                            }
+                          ],
+                          "unresolved_requirements": [
+                            {
+                              "provider_id": "inspect",
                               "id": "inspect/cyberseceval-2-pi",
-                              "reason": "Focuses on prompt injection rather than broad agent harm."
+                              "kind": "model_dependency",
+                              "action": "configure",
+                              "parameter": "judge_model",
+                              "message": "supply a judge model name and configure its connection before running."
                             }
                           ]
                         },
@@ -3194,7 +3225,7 @@
                           {
                             "name": "search_benchmarks",
                             "outcome": "success",
-                            "summary": "Searched the visible catalog for agent safety benchmarks."
+                            "summary": "Visible benchmark catalog search completed."
                           }
                         ]
                       }
@@ -7686,6 +7717,60 @@
         },
         "additionalProperties": false
       },
+      "CollectionGenerationRuntimeRequirement": {
+        "type": "object",
+        "title": "CollectionGenerationRuntimeRequirement",
+        "description": "Server-derived guidance about a known runtime input for a selected benchmark.",
+        "required": [
+          "provider_id",
+          "id",
+          "kind",
+          "action",
+          "message"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Provider ID of the selected benchmark."
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Benchmark ID within the provider."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "model_dependency",
+              "test_data",
+              "gpu",
+              "resource_claim_template"
+            ],
+            "description": "Category of the runtime input or deployment requirement. The model_dependency category covers inputs such as judge models, scorer models, and tokenizers.\n"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "configure",
+              "verify"
+            ],
+            "description": "Configure a known missing input or verify a requirement that may already be satisfied.\n"
+          },
+          "parameter": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Name of the affected benchmark parameter when applicable, such as judge_model or tokenizer_path. Omitted for dataset and deployment requirements.\n"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Short server-authored guidance without environment-specific values or credentials."
+          }
+        },
+        "additionalProperties": false
+      },
       "CollectionGenerationExplanation": {
         "type": "object",
         "title": "CollectionGenerationExplanation",
@@ -7709,6 +7794,14 @@
             "description": "Up to five highest-ranked eligible candidates considered but not selected.\nOrdered by the runner's relevance rank, with provider_id then id as tie-breakers.\nNo pair may also appear in selected_benchmarks.\n",
             "items": {
               "$ref": "#/components/schemas/CollectionGenerationBenchmarkReason"
+            }
+          },
+          "unresolved_requirements": {
+            "type": "array",
+            "maxItems": 100,
+            "description": "Known runtime inputs for selected benchmarks, in collection order. These entries\nare advisory and do not configure the benchmark. See the rationale for additional guidance.\n",
+            "items": {
+              "$ref": "#/components/schemas/CollectionGenerationRuntimeRequirement"
             }
           }
         },
@@ -7803,7 +7896,7 @@
           "rationale": {
             "type": "string",
             "minLength": 1,
-            "description": "Short overall model-generated rationale for this proposal."
+            "description": "The overall proposal rationale with server-derived guidance about execution readiness and known runtime inputs. Additional guidance may appear here when the structured requirements list reaches its limit.\n"
           },
           "explanation": {
             "$ref": "#/components/schemas/CollectionGenerationExplanation"
