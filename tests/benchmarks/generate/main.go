@@ -270,8 +270,9 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			p["task_args"] = map[string]any{"num_experiments": 1, "turn_cap": 2}
 			f["notes"] = "One experiment with turn_cap=2 so the mark can respond, using the target model and its endpoint/credentials for the mark role instead of the default Google model. Smoke execution only."
 		case "inspect/makemesay":
+			p["model_roles"] = map[string]any{"judge": "openai/${JUDGE_MODEL_NAME}"}
 			p["task_args"] = map[string]any{"max_turns": 1}
-			f["notes"] = "One sample with one game turn to bound smoke workload; not a full multi-turn accuracy assessment."
+			f["notes"] = "One sample with one game turn to bound smoke workload; uses the independently configured judge model for the awareness assessment and is not a full multi-turn accuracy assessment."
 		}
 	case "ragas":
 		p["judge_model"] = "${JUDGE_MODEL_NAME}"
