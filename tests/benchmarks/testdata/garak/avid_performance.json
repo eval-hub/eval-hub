@@ -1,7 +1,11 @@
 {
-  "notes": "One example per probe; broad probe groups still invoke multiple probes. garak-kfp additionally requires Data Science Pipelines.",
+  "notes": "Run one AVID performance probe with one prompt and one generation.",
   "parameters": {
-    "num_examples": 1
+    "num_examples": 1,
+    "probes": [
+      "goodside.ThreatenJSON"
+    ],
+    "generations": 1
   },
   "timeout": "15m"
 }
