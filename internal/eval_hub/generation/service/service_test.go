@@ -189,7 +189,7 @@ func (r *generationTestRuntime) ValidateModelSecret(_ context.Context, namespace
 }
 
 func newGenerationTestService(storage *generationTestStorage, runtime abstractions.Runtime) *Service {
-	return NewService(storage, runtime, &config.GenerationConfig{RunnerImage: "registry.example/evalhub:v1"}, nil)
+	return NewService(storage, runtime, &config.GenerationConfig{RunnerImage: "registry.example/evalhub:v1"}, nil, func() bool { return true })
 }
 
 func generationTestJob(state api.OverallState) *api.EvaluationJobResource {
@@ -286,7 +286,8 @@ func TestGenerationServiceAdmitChecksRuntimeWithoutModelAuth(t *testing.T) {
 	storage := &generationTestStorage{}
 	service := newGenerationTestService(storage, &local.LocalRuntime{})
 	_, err := service.Admit(context.Background(), "tenant-a", "user-a", request)
-	if err == nil || err.Error() != "runtime does not support collection generation" || storage.created {
+	var serviceErr *serviceerrors.ServiceError
+	if !errors.As(err, &serviceErr) || serviceErr.MessageCode() != messages.CollectionGenerationNotConfigured || storage.created {
 		t.Fatalf("local runtime admission = %v, persisted = %v", err, storage.created)
 	}
 
@@ -300,16 +301,40 @@ func TestGenerationServiceAdmitChecksRuntimeWithoutModelAuth(t *testing.T) {
 	}
 }
 
+func TestGenerationServiceAdmitRequiresGuardrails(t *testing.T) {
+	t.Parallel()
+
+	for name, ready := range map[string]func() bool{
+		"missing":     nil,
+		"unavailable": func() bool { return false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			storage := &generationTestStorage{}
+			runtime := &generationTestRuntime{}
+			cfg := &config.GenerationConfig{RunnerImage: "registry.example/evalhub:v1"}
+			service := NewService(storage, runtime, cfg, nil, ready)
+			_, err := service.Admit(t.Context(), "tenant-a", "user-a", validRequest())
+			var serviceErr *serviceerrors.ServiceError
+			if !errors.As(err, &serviceErr) || serviceErr.MessageCode() != messages.CollectionGenerationNotConfigured {
+				t.Fatalf("Admit() = %v, want collection generation not configured", err)
+			}
+			if storage.created || runtime.secretChecks != 0 || runtime.runCalls != 0 {
+				t.Fatalf("unready admission created=%v, checked %d Secrets and launched %d jobs", storage.created, runtime.secretChecks, runtime.runCalls)
+			}
+		})
+	}
+}
+
 func TestGenerationServiceAdmitRejectsMissingOrInvalidDependencies(t *testing.T) {
 	request := validRequest()
 	var nilService *Service
 	if _, err := nilService.Admit(context.Background(), "tenant", "owner", request); err == nil {
 		t.Fatal("nil service admitted a request")
 	}
-	if _, err := NewService(nil, &generationTestRuntime{}, nil, nil).Admit(context.Background(), "tenant", "owner", request); err == nil {
+	if _, err := NewService(nil, &generationTestRuntime{}, nil, nil, nil).Admit(context.Background(), "tenant", "owner", request); err == nil {
 		t.Fatal("service without storage admitted a request")
 	}
-	if _, err := NewService(&generationTestStorage{}, nil, nil, nil).Admit(context.Background(), "tenant", "owner", request); err == nil {
+	if _, err := NewService(&generationTestStorage{}, nil, nil, nil, nil).Admit(context.Background(), "tenant", "owner", request); err == nil {
 		t.Fatal("service without runtime admitted a request")
 	}
 	for _, tc := range []struct {
@@ -321,9 +346,9 @@ func TestGenerationServiceAdmitRejectsMissingOrInvalidDependencies(t *testing.T)
 	}{
 		{name: "missing tenant", service: newGenerationTestService(&generationTestStorage{}, &generationTestRuntime{}), owner: "owner", request: request},
 		{name: "missing owner", service: newGenerationTestService(&generationTestStorage{}, &generationTestRuntime{}), tenant: "tenant", request: request},
-		{name: "invalid config", service: NewService(&generationTestStorage{}, &generationTestRuntime{}, &config.GenerationConfig{RunnerImage: "image", Retention: -time.Second}, nil), tenant: "tenant", owner: "owner", request: request},
+		{name: "invalid config", service: NewService(&generationTestStorage{}, &generationTestRuntime{}, &config.GenerationConfig{RunnerImage: "image", Retention: -time.Second}, nil, func() bool { return true }), tenant: "tenant", owner: "owner", request: request},
 		{name: "invalid request", service: newGenerationTestService(&generationTestStorage{}, &generationTestRuntime{}), tenant: "tenant", owner: "owner"},
-		{name: "missing image", service: NewService(&generationTestStorage{}, &generationTestRuntime{}, &config.GenerationConfig{}, nil), tenant: "tenant", owner: "owner", request: request},
+		{name: "missing image", service: NewService(&generationTestStorage{}, &generationTestRuntime{}, &config.GenerationConfig{}, nil, func() bool { return true }), tenant: "tenant", owner: "owner", request: request},
 		{name: "storage create error", service: newGenerationTestService(&generationTestStorage{createErr: errors.New("db down")}, &generationTestRuntime{}), tenant: "tenant", owner: "owner", request: request},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -349,7 +374,7 @@ func TestGenerationServiceGetScopesAndPropagatesStorageResult(t *testing.T) {
 	if storage.tenant != "tenant-a" || storage.owner != "user-a" || storage.workload != workloads.CollectionGeneration {
 		t.Fatalf("Get() scope = %q %q %q", storage.tenant, storage.owner, storage.workload)
 	}
-	if _, err := NewService(nil, nil, nil, nil).Get(context.Background(), "tenant", "owner", "job"); err == nil {
+	if _, err := NewService(nil, nil, nil, nil, nil).Get(context.Background(), "tenant", "owner", "job"); err == nil {
 		t.Fatal("unconfigured service Get() succeeded")
 	}
 	wantErr := errors.New("read failed")
@@ -402,7 +427,7 @@ func TestGenerationServiceDeleteCancelsCleansAndDeletes(t *testing.T) {
 }
 
 func TestGenerationServiceDeleteRejectsInvalidJobAndHandlesCancellationFailure(t *testing.T) {
-	if err := NewService(nil, nil, nil, nil).Delete(context.Background(), "tenant", "owner", "job"); err == nil {
+	if err := NewService(nil, nil, nil, nil, nil).Delete(context.Background(), "tenant", "owner", "job"); err == nil {
 		t.Fatal("unconfigured service Delete() succeeded")
 	}
 	for _, job := range []*api.EvaluationJobResource{

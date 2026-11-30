@@ -18,6 +18,7 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
+	generationservice "github.com/eval-hub/eval-hub/internal/eval_hub/generation/service"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/storage"
@@ -102,14 +103,17 @@ func generationRESTServer(t *testing.T, image string, runtime *generationRESTTes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	srv, err := NewServer(logger, &config.Config{
+	cfg := &config.Config{
 		Service:    &config.ServiceConfig{},
 		Generation: &config.GenerationConfig{RunnerImage: image},
-	}, store, testhelpers.NewValidator(t), runtime, nil, nil)
+	}
+	srv, err := NewServer(logger, cfg, store, testhelpers.NewValidator(t), runtime, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.generationGuardrailsReady = readiness
+	if readiness != nil {
+		srv.generation = generationservice.NewService(store, runtime, cfg.Generation, logger, readiness)
+	}
 	handler, err := srv.SetupRoutes()
 	if err != nil {
 		t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/executioncontext"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
+	generationservice "github.com/eval-hub/eval-hub/internal/eval_hub/generation/service"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/httpwrappers"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
 	"github.com/eval-hub/eval-hub/pkg/api"
@@ -23,7 +24,16 @@ import (
 // generation API.
 const collectionGenerationBasePath = "/api/v1/evaluations/collections/generation"
 
-func (h *Handlers) HandleCreateCollectionGeneration(ctx *executioncontext.ExecutionContext, req httpwrappers.RequestWrapper, resp httpwrappers.ResponseWrapper) {
+// CollectionGenerationHandlers serves the collection-generation job routes.
+type CollectionGenerationHandlers struct {
+	service *generationservice.Service
+}
+
+func NewCollectionGenerationHandlers(service *generationservice.Service) *CollectionGenerationHandlers {
+	return &CollectionGenerationHandlers{service: service}
+}
+
+func (h *CollectionGenerationHandlers) HandleCreateCollectionGeneration(ctx *executioncontext.ExecutionContext, req httpwrappers.RequestWrapper, resp httpwrappers.ResponseWrapper) {
 	resp.SetHeader("Cache-Control", "no-store")
 	body, err := req.BodyAsBytes()
 	if err != nil {
@@ -45,11 +55,7 @@ func (h *Handlers) HandleCreateCollectionGeneration(ctx *executioncontext.Execut
 		resp.ErrorWithMessageCode(ctx.RequestID, messages.RequestValidationFailed, "Error", err.Error())
 		return
 	}
-	if !h.generation.SupportsAdmission() || h.guardrailsReady == nil || !h.guardrailsReady() {
-		resp.ErrorWithMessageCode(ctx.RequestID, messages.CollectionGenerationNotConfigured)
-		return
-	}
-	job, err := h.generation.Admit(ctx.Ctx, ctx.Tenant, ctx.User, request)
+	job, err := h.service.Admit(ctx.Ctx, ctx.Tenant, ctx.User, request)
 	if err != nil {
 		writeCollectionGenerationError(ctx, resp, "", err)
 		return
@@ -63,10 +69,10 @@ func (h *Handlers) HandleCreateCollectionGeneration(ctx *executioncontext.Execut
 	resp.WriteJSON(resource, http.StatusAccepted)
 }
 
-func (h *Handlers) HandleGetCollectionGeneration(ctx *executioncontext.ExecutionContext, req httpwrappers.RequestWrapper, resp httpwrappers.ResponseWrapper) {
+func (h *CollectionGenerationHandlers) HandleGetCollectionGeneration(ctx *executioncontext.ExecutionContext, req httpwrappers.RequestWrapper, resp httpwrappers.ResponseWrapper) {
 	resp.SetHeader("Cache-Control", "no-store")
 	id := req.PathValue("id")
-	resource, err := h.generation.Get(ctx.Ctx, ctx.Tenant, ctx.User, id)
+	resource, err := h.service.Get(ctx.Ctx, ctx.Tenant, ctx.User, id)
 	if err != nil {
 		writeCollectionGenerationError(ctx, resp, id, err)
 		return
@@ -74,10 +80,10 @@ func (h *Handlers) HandleGetCollectionGeneration(ctx *executioncontext.Execution
 	resp.WriteJSON(resource, http.StatusOK)
 }
 
-func (h *Handlers) HandleDeleteCollectionGeneration(ctx *executioncontext.ExecutionContext, req httpwrappers.RequestWrapper, resp httpwrappers.ResponseWrapper) {
+func (h *CollectionGenerationHandlers) HandleDeleteCollectionGeneration(ctx *executioncontext.ExecutionContext, req httpwrappers.RequestWrapper, resp httpwrappers.ResponseWrapper) {
 	resp.SetHeader("Cache-Control", "no-store")
 	id := req.PathValue("id")
-	if err := h.generation.Delete(ctx.Ctx, ctx.Tenant, ctx.User, id); err != nil {
+	if err := h.service.Delete(ctx.Ctx, ctx.Tenant, ctx.User, id); err != nil {
 		writeCollectionGenerationError(ctx, resp, id, err)
 		return
 	}
@@ -91,7 +97,7 @@ func writeCollectionGenerationError(ctx *executioncontext.ExecutionContext, resp
 		case messages.ResourceNotFound:
 			resp.ErrorWithMessageCode(ctx.RequestID, messages.ResourceNotFound, "Type", "collection generation", "ResourceId", id)
 			return
-		case messages.GenerationModelSecretAccessDenied, messages.GenerationModelSecretLookupUnavailable:
+		case messages.CollectionGenerationNotConfigured, messages.GenerationModelSecretAccessDenied, messages.GenerationModelSecretLookupUnavailable:
 			resp.ErrorWithMessageCode(ctx.RequestID, failure.MessageCode())
 			return
 		case messages.RequestValidationFailed:

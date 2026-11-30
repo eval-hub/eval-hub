@@ -4,7 +4,6 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/evalcards"
-	generationservice "github.com/eval-hub/eval-hub/internal/eval_hub/generation/service"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/mlflow"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/oci"
 	"github.com/eval-hub/eval-hub/pkg/mlflowclient"
@@ -21,14 +20,6 @@ type Handlers struct {
 	resultsExporter        evalcards.ResultsExporter
 	bundlePublisherFactory oci.BundlePublisherFactory
 	serviceConfig          *config.Config
-	generation             *generationservice.Service
-	guardrailsReady        func() bool
-}
-
-// ConfigureCollectionGeneration binds the generation lifecycle and deployment readiness.
-func (h *Handlers) ConfigureCollectionGeneration(service *generationservice.Service, guardrailsReady func() bool) {
-	h.generation = service
-	h.guardrailsReady = guardrailsReady
 }
 
 // New wires handler dependencies; callers configure the services used by their routes.
