@@ -1439,9 +1439,10 @@ func testGenerationJobModelSecret(t *testing.T, secretKey string) {
 	t.Helper()
 	const tenant = "tenant-a"
 	const secretName = "generator-auth"
+	const goal = "Assess safe tool use"
 	budget := loop.DefaultPresets()[loop.EffortStandard]
 	evaluation, err := generation.NewJob("generation-job", tenant, "user-a", api.CollectionGenerationRequest{
-		EvaluationGoal: "Assess safe tool use",
+		EvaluationGoal: goal,
 		Model: api.ModelRef{
 			URL: "http://model.example/v1", Name: "generator",
 			Auth: &api.ModelAuth{SecretRef: secretName},
@@ -1454,8 +1455,9 @@ func testGenerationJobModelSecret(t *testing.T, secretKey string) {
 		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: tenant},
 		Data:       map[string][]byte{secretKey: []byte("fixture-key")},
 	})
+	var logs strings.Builder
 	runtime := &K8sRuntime{
-		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		logger:        slog.New(slog.NewTextHandler(&logs, nil)),
 		helper:        &KubernetesHelper{clientset: client},
 		serviceConfig: &config.Config{Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 	}
@@ -1493,6 +1495,10 @@ func testGenerationJobModelSecret(t *testing.T, secretKey string) {
 	}
 	if len(configMaps.Items) != 1 {
 		t.Fatalf("expected one job ConfigMap, got %d", len(configMaps.Items))
+	}
+	if !strings.Contains(logs.String(), "kind=ConfigMap name="+configMaps.Items[0].Name+" namespace="+tenant) ||
+		strings.Contains(logs.String(), goal) {
+		t.Fatal("ConfigMap log must identify the resource without logging the generation goal")
 	}
 	data := configMaps.Items[0].Data[sidecarConfigFileName]
 	var sidecarConfig config.SidecarConfig

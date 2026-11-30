@@ -604,7 +604,8 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 		"mount_path", serviceCAMountPath,
 	)
 
-	logger.Info("kubernetes resource", "kind", "ConfigMap", "object", configMap)
+	// The ConfigMap payload includes submitted job inputs and sidecar configuration.
+	logger.Info("kubernetes resource", "kind", "ConfigMap", "name", configMap.Name, "namespace", configMap.Namespace)
 	logger.Info("kubernetes resource", "kind", "NetworkPolicy", "object", networkPolicy)
 	logger.Info("kubernetes resource", "kind", "Job", "object", job)
 
