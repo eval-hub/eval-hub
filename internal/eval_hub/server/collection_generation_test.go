@@ -172,6 +172,8 @@ func requireJobCount(t *testing.T, store generationRESTTestStore, expected int) 
 }
 
 func TestCollectionGenerationAdmissionAndRoutes(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name      string
 		image     string
@@ -237,6 +239,8 @@ func TestCollectionGenerationAdmissionAndRoutes(t *testing.T) {
 }
 
 func TestCollectionGenerationSecretErrorsAndLaunchFailure(t *testing.T) {
+	t.Parallel()
+
 	runtime := &generationRESTTestRuntime{supported: true}
 	handler, store, logs := generationRESTServer(t, "runner:v1", runtime, func() bool { return true })
 	for _, tc := range []struct {
@@ -331,6 +335,8 @@ func sendGenerationEvent(t *testing.T, runtime *generationRESTTestRuntime, event
 }
 
 func TestCollectionGenerationLifecycle(t *testing.T) {
+	t.Parallel()
+
 	for _, withRequirements := range []bool{true, false} {
 		name := "legacy result"
 		if withRequirements {
@@ -425,6 +431,8 @@ func TestCollectionGenerationLifecycle(t *testing.T) {
 }
 
 func TestCollectionGenerationFailuresAndCleanupRetry(t *testing.T) {
+	t.Parallel()
+
 	runtime := &generationRESTTestRuntime{supported: true}
 	handler, store, logs := generationRESTServer(t, "runner:v1", runtime, func() bool { return true })
 	for _, tc := range []struct{ code, category string }{
@@ -483,6 +491,8 @@ func TestCollectionGenerationFailuresAndCleanupRetry(t *testing.T) {
 }
 
 func TestCollectionGenerationPollAndDeleteHideOtherWorkloadsAndExpiredJobs(t *testing.T) {
+	t.Parallel()
+
 	runtime := &generationRESTTestRuntime{supported: true}
 	handler, store, _ := generationRESTServer(t, "runner:v1", runtime, nil)
 	ordinary := &api.EvaluationJobResource{
