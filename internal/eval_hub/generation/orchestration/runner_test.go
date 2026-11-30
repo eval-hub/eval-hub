@@ -672,16 +672,19 @@ func checkEqual(t *testing.T, want, got any) {
 func TestRunnerHandlesTimeoutAndModelFailure(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		code string
-		fail func(context.Context) error
+		code    string
+		timeout time.Duration
+		fail    func(context.Context) error
 	}{
-		{"model_failed", func(context.Context) error { return errors.New("model provider details") }},
-		{"timeout", func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }},
+		{"model_failed", 0, func(context.Context) error { return errors.New("model provider details") }},
+		{"timeout", 150 * time.Millisecond, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.code, func(t *testing.T) {
 			snapshot := jobSnapshot(t)
-			snapshot.Limits.MaxDuration = 150 * time.Millisecond
+			if tc.timeout > 0 {
+				snapshot.Limits.MaxDuration = tc.timeout
+			}
 			runner := Runner{Catalog: testCatalog(), Guardrail: passGuardrail, Model: modelFunc(func(ctx context.Context, _ loop.ModelRequest) (loop.ModelResponse, error) {
 				return loop.ModelResponse{}, tc.fail(ctx)
 			})}
