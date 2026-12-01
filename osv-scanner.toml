@@ -1,7 +1,9 @@
 # Consumed by `make govulncheck` through scripts/check_govulncheck_waivers.py as
 # well as by osv-scanner, so both scanners share one waiver record.
-[[IgnoredVulns]]
-id = "GO-2026-5932"
-ignoreUntil = 2026-12-31 # Force a re-verification for this exception
-# https://pkg.go.dev/vuln/GO-2026-5932
-reason = "We do not use OpenPGP in EvalHub"
+#
+# No waivers are currently recorded: everything `make govulncheck` used to
+# report is fixed by the shipped toolchain and modules (GO-2026-6859 by go1.27.4,
+# GO-2026-5932 by golang.org/x/crypto v0.59.0). Add an [[IgnoredVulns]] entry,
+# with `id`, `ignoreUntil` and `reason`, only for a fix that already exists
+# upstream but cannot be consumed here yet (see AGENTS.md -> Vulnerability
+# waivers).
