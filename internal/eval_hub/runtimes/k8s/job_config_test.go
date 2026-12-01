@@ -22,6 +22,51 @@ func testJobServiceConfig() *config.Config {
 	return &config.Config{Sidecar: testSidecarConfig()}
 }
 
+func TestTestDataSizeLimitFromServiceConfig(t *testing.T) {
+	providerID := "provider-1"
+	providers := sampleProviders(providerID)
+	provider := providers[providerID]
+	noTestData := sampleEvaluation(providerID)
+
+	withS3 := sampleEvaluation(providerID)
+	withS3.Benchmarks[0].TestDataRef = &api.TestDataRef{S3: &api.S3TestDataRef{Bucket: "bucket-1", Key: "k", SecretRef: "s3-secret"}}
+
+	// Default: no service init config keeps the historic 5Gi cap.
+	cfg, err := buildJobConfig(noTestData, &provider, &noTestData.Benchmarks[0], 0, testJobServiceConfig(), nil)
+	if err != nil {
+		t.Fatalf("buildJobConfig: %v", err)
+	}
+	if cfg.testDataSizeLimit != nil {
+		t.Fatalf("default sizeLimit override = %v, want nil", cfg.testDataSizeLimit)
+	}
+
+	// Configured: service.init.test_data_size_limit overrides the cap.
+	serviceConfig := &config.Config{
+		Sidecar: testSidecarConfig(),
+		Service: &config.ServiceConfig{Init: config.ServiceInitConfig{TestDataSizeLimit: "20Gi"}},
+	}
+	cfg, err = buildJobConfig(noTestData, &provider, &noTestData.Benchmarks[0], 0, serviceConfig, nil)
+	if err != nil {
+		t.Fatalf("buildJobConfig: %v", err)
+	}
+	if cfg.testDataSizeLimit == nil || cfg.testDataSizeLimit.String() != "20Gi" {
+		t.Fatalf("configured sizeLimit = %q, want 20Gi", cfg.testDataSizeLimit)
+	}
+
+	// Invalid quantities fail job config construction with the config key.
+	for _, invalid := range []string{"banana", "-5Gi", "0", "20GB"} {
+		badConfig := &config.Config{
+			Sidecar: testSidecarConfig(),
+			Service: &config.ServiceConfig{Init: config.ServiceInitConfig{TestDataSizeLimit: invalid}},
+		}
+		_, err := buildJobConfig(withS3, &provider, &withS3.Benchmarks[0], 0, badConfig, nil)
+		if err == nil || !strings.Contains(err.Error(), "test_data_size_limit") {
+			t.Fatalf("invalid sizeLimit %q with S3 test data: expected test_data_size_limit error, got: %v", invalid, err)
+		}
+	}
+
+}
+
 func testPostProcessingProvider(t *testing.T) *api.ProviderResource {
 	t.Helper()
 	t.Setenv("EVALHUB_POST_PROCESSING_IMAGE", "registry.example.com/evalhub/post-processor:test")

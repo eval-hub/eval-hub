@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -368,6 +369,16 @@ func TestServiceConfig_HTTP(t *testing.T) {
 		}
 		if err := (&config.ServiceConfig{Init: config.ServiceInitConfig{TestDataTimeout: -1}}).ValidateHTTPConfig(); err == nil {
 			t.Error("negative init.test_data_timeout: want error")
+		}
+		if err := (&config.ServiceConfig{Init: config.ServiceInitConfig{TestDataSizeLimit: "20Gi"}}).ValidateHTTPConfig(); err != nil {
+			t.Errorf("valid init.test_data_size_limit: %v", err)
+		}
+		for _, invalid := range []string{"20GB", "banana", "0", "-5Gi"} {
+			cfg := &config.ServiceConfig{Init: config.ServiceInitConfig{TestDataSizeLimit: invalid}}
+			err := cfg.ValidateHTTPConfig()
+			if err == nil || !strings.Contains(err.Error(), "test_data_size_limit") {
+				t.Errorf("invalid init.test_data_size_limit %q: want error naming the key, got: %v", invalid, err)
+			}
 		}
 	})
 }
