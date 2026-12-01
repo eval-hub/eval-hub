@@ -162,27 +162,15 @@ func TestCollectionGenerationKind(t *testing.T) {
 
 func verifyGenerationAccess(t *testing.T, kube kubernetes.Interface, connection *apiConnection, jobID string) {
 	t.Helper()
-	suffix, err := randomResourceSuffix()
+	// Single-tenant Kind intentionally grants the tenant admin role to the
+	// service accounts in system. A service account in default has no grant
+	// for this tenant's generation URLs.
+	token, err := mintServiceAccountToken(t.Context(), kube, "default", "default")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("mint the outside-tenant token: %v", err)
 	}
-	name := "evalhub-e2e-unprivileged-" + suffix
-	accounts := kube.CoreV1().ServiceAccounts(connection.tenant)
-	if _, err := accounts.Create(t.Context(), &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{}); err != nil {
-		t.Fatalf("create the unprivileged test identity: %v", err)
-	}
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := accounts.Delete(cleanup, name, metav1.DeleteOptions{}); err != nil {
-			t.Errorf("delete unprivileged test identity: %v", err)
-		}
-	})
 	unprivileged := *connection
-	unprivileged.token, err = mintServiceAccountToken(t.Context(), kube, connection.tenant, name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	unprivileged.token = token
 	path := generationAPIPath + "/" + url.PathEscape(jobID)
 	if _, err := generationRequest(t.Context(), &unprivileged, http.MethodGet, path, nil, http.StatusForbidden, nil); err != nil {
 		t.Fatalf("unauthorized identity must not be able to poll the job: %v", err)
