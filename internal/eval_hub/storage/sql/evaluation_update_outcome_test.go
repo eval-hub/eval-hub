@@ -27,6 +27,19 @@ func TestEvaluationJobUpdateOutcome(t *testing.T) {
 
 	for _, tc := range []struct {
 		name  string
+		event *api.StatusEvent
+	}{
+		{name: "nil event"},
+		{name: "missing benchmark status event", event: &api.StatusEvent{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outcome, err := scoped.UpdateEvaluationJobWithOutcome(common.GUID(), tc.event)
+			assertRejectedUpdate(t, outcome, err, messages.RequestValidationFailed)
+		})
+	}
+
+	for _, tc := range []struct {
+		name  string
 		state api.OverallState
 		code  *messages.MessageCode
 	}{

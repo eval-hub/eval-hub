@@ -319,9 +319,6 @@ func (s *sqlStorage) UpdateEvaluationJobWithOutcome(id string, runStatus *api.St
 		}
 		// Test hook: no-op unless a test installs a callback (see test_hooks.go).
 		invokeEvaluationJobUpdateAfterLockedReadHook(id, runStatus.BenchmarkStatusEvent.ID)
-		if job.Status == nil {
-			return se.NewServiceError(messages.InternalServerError, "Error", "evaluation job has no status")
-		}
 		previousState, err := api.GetOverallState(job.Status.State.String())
 		if err != nil {
 			return se.NewServiceError(messages.InternalServerError, "Error", err.Error())
