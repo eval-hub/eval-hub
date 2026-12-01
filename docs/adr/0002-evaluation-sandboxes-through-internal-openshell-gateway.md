@@ -571,7 +571,7 @@ Approval of this design does not assert implementation readiness. A provider is 
 - [ ] Each provider's compatibility matrix passes in Phase 0, including create/observe/delete and exec/log/attach, and unsupported operations produce the documented errors rather than raw Kubernetes forwarding (owner: EvalHub, OpenShell integration and QE).
 - [ ] The measured dispatch-latency and concurrency targets are met on the supported capacity envelope before provider coverage or a delivery date is committed (owner: EvalHub and QE).
 
-The implementation plan names proposed phase owners and cleanup/qualification targets; Phase 1 ownership remains unassigned and no delivery date is asserted.
+The implementation plan names proposed phase owners and cleanup/qualification targets; the plan's delivery is split into three ordered phases, and the platform shared-service ownership inside its Phase 1 remains unassigned. No delivery date is asserted.
 
 ## References
 
