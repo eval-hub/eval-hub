@@ -399,12 +399,12 @@ start-inspector-mcp:
 
 lint: vet golangci-lint ## Lint the code (go vet + golangci-lint)
 
-# Pinned for the Go toolchain declared in go.mod, currently go 1.27.3: v2.15.0
+# Pinned for the Go toolchain declared in go.mod, currently go 1.27.4: v2.15.0
 # bundles golang.org/x/tools v0.52.0, which understands Go 1.27 export data
 # (version 5). v2.12.2 and v2.13.x predate that support and fail under
-# GOTOOLCHAIN=go1.27.3 with "cannot decode ... export data version 5 is greater
+# GOTOOLCHAIN=go1.27.4 with "cannot decode ... export data version 5 is greater
 # than maximum supported version 4"; v2.14.0 is the oldest release that works, so
-# this pin must not be downgraded below v2.14.0 while go.mod targets go 1.27.3.
+# this pin must not be downgraded below v2.14.0 while go.mod targets go 1.27.4.
 # Keep in sync with .github/workflows/golangci-lint.yml (see AGENTS.md -> Code
 # Quality): bump both when go.mod or this version changes.
 GOLANGCI_LINT_VERSION ?= v2.15.0
@@ -433,10 +433,10 @@ $(GOLANGCI_LINT):
 	@echo "Installing golangci-lint $(GOLANGCI_LINT_VERSION) with $(GO_TOOLCHAIN) into $(dir $(GOLANGCI_LINT))..."
 	GOBIN='$(dir $(GOLANGCI_LINT))' GOTOOLCHAIN=$(GO_TOOLCHAIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
-# Pinned for the Go toolchain declared in go.mod, currently go 1.27.3: v1.9.0
+# Pinned for the Go toolchain declared in go.mod, currently go 1.27.4: v1.9.0
 # bundles golang.org/x/tools v0.52.0. v1.1.4 (x/tools v0.29.0) panics in the SSA
 # builder with `panic: unexpected expr: *ast.KeyValueExpr` while analysing the
-# linux-tagged standard-library sources under go1.27.3, so it fails on the Linux
+# linux-tagged standard-library sources under go1.27.4, so it fails on the Linux
 # CI runner even though it can pass on macOS with the same binary. Like
 # golangci-lint this tool parses the standard library, so the pin must move with
 # go.mod (see AGENTS.md -> Code Quality).
@@ -502,7 +502,7 @@ FUZZTIME ?= 10000x
 # than a few minutes, so the unit-test budget is deliberately generous.
 GO_TEST_TIMEOUT ?= 30m
 # The full disconnected curated-collection suite stages four adapter bundles
-# and submits benchmark jobs serially; allow enough time for all 24 smoke cases.
+# and submits benchmark jobs serially; allow enough time for all 23 smoke cases.
 E2E_TEST_TIMEOUT ?= 480m
 # Packages that define Fuzz* tests. Keep in sync when adding new fuzz targets.
 FUZZ_PACKAGES ?= ./internal/eval_hub/runtimes/k8s ./pkg/ociclient ./pkg/mlflowclient ./pkg/api ./internal/eval_hub/handlers ./internal/eval_hub/storage/sql/shared ./internal/eval_hub/config ./internal/eval_runtime_sidecar/handlers ./internal/eval_runtime_sidecar/proxy ./internal/evalhub_mcp/server ./internal/safefile ./cmd/eval_runtime_init
@@ -536,9 +536,11 @@ test-fuzz: ## Run mutational fuzzing briefly for each Fuzz* test
 	done; \
 	if [ $$failed -ne 0 ]; then exit 1; fi
 	@echo "Fuzz tests complete"
+# Count code exercised across packages, such as handlers called by server tests.
 test-coverage: $(BIN_DIR) ## Run unit tests with coverage
 	@echo "Running unit tests with coverage..."
-	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage.out -covermode=atomic ./internal/... ./cmd/... ./pkg/...
+	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage.out -covermode=atomic \
+		-coverpkg=./internal/...,./cmd/...,./pkg/... ./internal/... ./cmd/... ./pkg/...
 	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage-init.out -covermode=atomic ./cmd/eval_runtime_init
 	@go tool cover -html=$(BIN_DIR)/coverage.out -o $(BIN_DIR)/coverage.html
 	@go tool cover -html=$(BIN_DIR)/coverage-init.out -o $(BIN_DIR)/coverage-init.html

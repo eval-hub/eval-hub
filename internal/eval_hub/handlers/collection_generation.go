@@ -5,17 +5,108 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/executioncontext"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
+	generationservice "github.com/eval-hub/eval-hub/internal/eval_hub/generation/service"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/httpwrappers"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
 // collectionGenerationBasePath is the durable base path for the collection
 // generation API.
 const collectionGenerationBasePath = "/api/v1/evaluations/collections/generation"
+
+// CollectionGenerationHandlers serves the collection-generation job routes.
+type CollectionGenerationHandlers struct {
+	service *generationservice.Service
+}
+
+func NewCollectionGenerationHandlers(service *generationservice.Service) *CollectionGenerationHandlers {
+	return &CollectionGenerationHandlers{service: service}
+}
+
+func (h *CollectionGenerationHandlers) HandleCreateCollectionGeneration(ctx *executioncontext.ExecutionContext, req httpwrappers.RequestWrapper, resp httpwrappers.ResponseWrapper) {
+	resp.SetHeader("Cache-Control", "no-store")
+	body, err := req.BodyAsBytes()
+	if err != nil {
+		var failure abstractions.ServiceError
+		if errors.As(err, &failure) && failure.MessageCode() == messages.RequestBodyTooLarge {
+			resp.ErrorWithMessageCode(ctx.RequestID, messages.RequestBodyTooLarge, failure.MessageParams()...)
+		} else {
+			resp.ErrorWithMessageCode(ctx.RequestID, messages.RequestValidationFailed, "Error", "could not read the request body")
+		}
+		return
+	}
+	request, err := parseCollectionGenerationRequest(body)
+	if err != nil {
+		resp.ErrorWithMessageCode(ctx.RequestID, messages.RequestValidationFailed, "Error", err.Error())
+		return
+	}
+	request, err = generation.NormalizeRequest(request)
+	if err != nil {
+		resp.ErrorWithMessageCode(ctx.RequestID, messages.RequestValidationFailed, "Error", err.Error())
+		return
+	}
+	job, err := h.service.Admit(ctx.Ctx, ctx.Tenant, ctx.User, request)
+	if err != nil {
+		writeCollectionGenerationError(ctx, resp, "", err)
+		return
+	}
+	resource, err := generation.ResourceFromJob(job)
+	if err != nil {
+		writeCollectionGenerationError(ctx, resp, "", err)
+		return
+	}
+	resp.SetHeader("Location", collectionGenerationBasePath+"/"+url.PathEscape(resource.Resource.ID))
+	resp.WriteJSON(resource, http.StatusAccepted)
+}
+
+func (h *CollectionGenerationHandlers) HandleGetCollectionGeneration(ctx *executioncontext.ExecutionContext, req httpwrappers.RequestWrapper, resp httpwrappers.ResponseWrapper) {
+	resp.SetHeader("Cache-Control", "no-store")
+	id := req.PathValue("id")
+	resource, err := h.service.Get(ctx.Ctx, ctx.Tenant, ctx.User, id)
+	if err != nil {
+		writeCollectionGenerationError(ctx, resp, id, err)
+		return
+	}
+	resp.WriteJSON(resource, http.StatusOK)
+}
+
+func (h *CollectionGenerationHandlers) HandleDeleteCollectionGeneration(ctx *executioncontext.ExecutionContext, req httpwrappers.RequestWrapper, resp httpwrappers.ResponseWrapper) {
+	resp.SetHeader("Cache-Control", "no-store")
+	id := req.PathValue("id")
+	if err := h.service.Delete(ctx.Ctx, ctx.Tenant, ctx.User, id); err != nil {
+		writeCollectionGenerationError(ctx, resp, id, err)
+		return
+	}
+	resp.SetStatusCode(http.StatusNoContent)
+}
+
+func writeCollectionGenerationError(ctx *executioncontext.ExecutionContext, resp httpwrappers.ResponseWrapper, id string, err error) {
+	var failure abstractions.ServiceError
+	if errors.As(err, &failure) {
+		switch failure.MessageCode() {
+		case messages.ResourceNotFound:
+			resp.ErrorWithMessageCode(ctx.RequestID, messages.ResourceNotFound, "Type", "collection generation", "ResourceId", id)
+			return
+		case messages.CollectionGenerationNotConfigured, messages.GenerationModelSecretAccessDenied, messages.GenerationModelSecretLookupUnavailable:
+			resp.ErrorWithMessageCode(ctx.RequestID, failure.MessageCode())
+			return
+		case messages.RequestValidationFailed:
+			resp.ErrorWithMessageCode(ctx.RequestID, messages.RequestValidationFailed, "Error", "invalid generation job configuration")
+			return
+		}
+	}
+	resp.ErrorWithMessageCode(ctx.RequestID, messages.InternalServerError, "Error", "collection generation operation failed")
+}
 
 var collectionGenerationRequestAllowedFields = map[string]struct{}{
 	"evaluation_goal": {}, "model": {}, "provider_filter": {},
@@ -32,14 +123,14 @@ var collectionGenerationModelAllowedFields = map[string]struct{}{
 func parseCollectionGenerationRequest(body []byte) (api.CollectionGenerationRequest, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
-		return api.CollectionGenerationRequest{}, fmt.Errorf("invalid JSON object: %w", err)
+		return api.CollectionGenerationRequest{}, errors.New("invalid JSON object")
 	}
 	if fields == nil {
 		return api.CollectionGenerationRequest{}, errors.New("request body must be a JSON object")
 	}
 	for key := range fields {
 		if _, ok := collectionGenerationRequestAllowedFields[key]; !ok {
-			return api.CollectionGenerationRequest{}, fmt.Errorf("field %q is not allowed", key)
+			return api.CollectionGenerationRequest{}, errors.New("request contains an unsupported field")
 		}
 	}
 
@@ -85,10 +176,10 @@ func parseCollectionGenerationRequest(body []byte) (api.CollectionGenerationRequ
 		if err := decodeGenerationString(raw, &request.ProviderFilter); err != nil {
 			return api.CollectionGenerationRequest{}, fmt.Errorf("provider_filter must be a string: %w", err)
 		}
+		request.ProviderFilter = strings.TrimSpace(request.ProviderFilter)
 		if request.ProviderFilter == "" {
 			return api.CollectionGenerationRequest{}, errors.New("provider_filter must not be empty when provided")
 		}
-		request.ProviderFilter = strings.TrimSpace(request.ProviderFilter)
 	}
 	if raw, ok := fields["max_benchmarks"]; ok {
 		if isJSONNull(raw) {
@@ -203,7 +294,7 @@ func decodeAndValidateGenerationModel(raw json.RawMessage, model *api.ModelRef) 
 	}
 	for key := range fields {
 		if _, ok := collectionGenerationModelAllowedFields[key]; !ok {
-			return fmt.Errorf("model field %q is not allowed", key)
+			return errors.New("model contains an unsupported field")
 		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -240,7 +331,7 @@ func decodeAndValidateGenerationModel(raw json.RawMessage, model *api.ModelRef) 
 		}
 		for key := range authFields {
 			if key != "secret_ref" {
-				return fmt.Errorf("model.auth field %q is not allowed", key)
+				return errors.New("model.auth contains an unsupported field")
 			}
 		}
 		if model.Auth == nil || strings.TrimSpace(model.Auth.SecretRef) == "" {

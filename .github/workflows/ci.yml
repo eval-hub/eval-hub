@@ -156,8 +156,8 @@ jobs:
       # does not protect or generate security-sensitive values.
       env:
         # make sure that we use the golang version required by the project
-        GOSECGOVERSION: go1.27.3
-        GOTOOLCHAIN: go1.27.3
+        GOSECGOVERSION: go1.27.4
+        GOTOOLCHAIN: go1.27.4
       # Pinned past the v2.30.0 tag on purpose: the tag commit's action.yml still
       # resolved the gosec 2.29.0 image (sha256:a6cd2f30…), which bundles
       # golang.org/x/tools v0.49.0 and cannot read Go 1.27 export data
@@ -166,7 +166,7 @@ jobs:
       # the first commit whose action.yml references the gosec 2.30.0 image
       # (x/tools v0.52.0, export data version 5).  Move to v2.30.1 or later once
       # a tag publishes that image, and keep this pin in step with go.mod.
-      uses: securego/gosec@244f1f6f4d1d0d14f89e79a73dab1219eabb5228 # v2.30.0 image
+      uses: securego/gosec@d33c626dee2cdb3ecf02a6944cd2c48b98ac4abb # v2.30.0 image
       with:
         args: >-
           -fmt sarif -out gosec-results.sarif -stdout -verbose=text
@@ -175,7 +175,7 @@ jobs:
           ./...
 
     - name: Upload SARIF file to GitHub Security tab
-      uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       if: always()
       with:
         sarif_file: gosec-results.sarif

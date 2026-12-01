@@ -3,7 +3,13 @@ edd_workflow:
   arguments:
     application_type:
       description: "The type of application to evaluate: rag, agent, safety, or classifier."
-      required: true
+      # Deliberately optional in the prompt metadata: the MCP Go SDK (v1.9.0+)
+      # rejects a missing required argument before the handler runs, with a
+      # message that omits the valid values ("invalid params: missing required
+      # argument ..."). eddWorkflowHandler validates the argument itself and
+      # lists every valid type, so keep the metadata optional and let the
+      # handler produce the actionable error.
+      required: false
   result:
     description: "Evaluation-Driven Development workflow for {application_type} applications."
     messages:
