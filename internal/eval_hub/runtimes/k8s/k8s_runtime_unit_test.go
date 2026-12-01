@@ -23,6 +23,8 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/shared"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
+	"github.com/eval-hub/eval-hub/internal/testhelpers/guardrailstest"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -1462,13 +1464,14 @@ func testGenerationJobModelSecret(t *testing.T, secretKey string) {
 	const secretName = "generator-auth"
 	const goal = "Assess safe tool use"
 	budget := loop.DefaultPresets()[loop.EffortStandard]
+	settings := guardrailstest.Settings()
 	evaluation, err := generation.NewJob("generation-job", tenant, "user-a", api.CollectionGenerationRequest{
 		EvaluationGoal: goal,
 		Model: api.ModelRef{
 			URL: "http://model.example/v1", Name: "generator",
 			Auth: &api.ModelAuth{SecretRef: secretName},
 		},
-	}, "runner:v1", budget, "", 24*time.Hour, time.Now().UTC())
+	}, "runner:v1", budget, "", 24*time.Hour, time.Now().UTC(), &generation.GuardrailSnapshot{Mode: guardrails.Required, PolicyVersion: settings.Policy.Version})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1478,9 +1481,10 @@ func testGenerationJobModelSecret(t *testing.T, secretKey string) {
 	})
 	var logs strings.Builder
 	runtime := &K8sRuntime{
-		logger:        slog.New(slog.NewTextHandler(&logs, nil)),
-		helper:        &KubernetesHelper{clientset: client},
-		serviceConfig: &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		logger: slog.New(slog.NewTextHandler(&logs, nil)),
+		helper: &KubernetesHelper{clientset: client},
+		serviceConfig: &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
+			Generation: &config.GenerationConfig{Guardrails: settings}},
 	}
 	ctx := context.Background()
 	storage := &fakeStorage{evaluationJob: evaluation}
@@ -1506,7 +1510,28 @@ func testGenerationJobModelSecret(t *testing.T, secretKey string) {
 	if sidecar == nil || findVolumeMount(sidecar.VolumeMounts, modelAuthVolumeName) == nil {
 		t.Fatal("generation sidecar must retain the model Secret mount")
 	}
+	guardrailMount := findVolumeMount(sidecar.VolumeMounts, guardrailCredentialsVolumeName)
+	if guardrailMount == nil || !guardrailMount.ReadOnly || guardrailMount.MountPath != guardrailCredentialsMountPath {
+		t.Fatal("guardrail credential projection missing from generation sidecar")
+	}
+	var projection *corev1.ProjectedVolumeSource
+	for _, volume := range spec.Volumes {
+		if volume.Name == guardrailCredentialsVolumeName {
+			projection = volume.Projected
+		}
+	}
+	if projection == nil || len(projection.Sources) != 2 {
+		t.Fatal("guardrail projected sources missing")
+	}
+	token, ca := projection.Sources[0].ServiceAccountToken, projection.Sources[1].ConfigMap
+	if token == nil || token.Audience != settings.Endpoint || token.Path != guardrailTokenKey || token.ExpirationSeconds == nil || *token.ExpirationSeconds != 600 ||
+		ca == nil || ca.Name != settings.CAConfigMap || ca.Optional == nil || !*ca.Optional {
+		t.Fatal("guardrail trust projection does not use the dedicated audience and CA")
+	}
 	worker := spec.Containers[0]
+	if findVolumeMount(worker.VolumeMounts, guardrailCredentialsVolumeName) != nil {
+		t.Fatal("generation worker has access to the guardrail credential")
+	}
 	if findVolumeMount(worker.VolumeMounts, modelAuthVolumeName) != nil || findVolumeMount(worker.VolumeMounts, modelInternalAuthVolumeName) != nil {
 		t.Fatal("generation worker must not mount any model Secret")
 	}
@@ -1526,6 +1551,11 @@ func testGenerationJobModelSecret(t *testing.T, secretKey string) {
 	if err := json.Unmarshal([]byte(data), &sidecarConfig); err != nil {
 		t.Fatal(err)
 	}
+	if sidecarConfig.Guardrails == nil || sidecarConfig.Guardrails.Endpoint != settings.Endpoint || sidecarConfig.Guardrails.Policy != settings.Policy ||
+		sidecarConfig.Guardrails.TokenPath != guardrailCredentialsMountPath+"/"+guardrailTokenKey ||
+		strings.Contains(configMaps.Items[0].Data[jobSpecFileName], settings.Endpoint) {
+		t.Fatal("guardrail endpoint and policy should be scoped to sidecar settings")
+	}
 	if sidecarConfig.Model == nil || sidecarConfig.Model.UseDefaultAPIKey != (secretKey == "api-key") ||
 		sidecarConfig.Model.AuthSecretMountPath != modelAuthMountPath || strings.Contains(data, "fixture-key") {
 		t.Fatal("generation sidecar config must select the mounted api-key without embedding its value")
@@ -1540,7 +1570,7 @@ func TestRunGenerationJobReportsStructuredFailureOnCreateError(t *testing.T) {
 	job, err := generation.NewJob("generation-job", "tenant-a", "user-a", api.CollectionGenerationRequest{
 		EvaluationGoal: "Assess safe tool use",
 		Model:          api.ModelRef{URL: "http://model.example/v1", Name: "generator"},
-	}, "runner:v1", budget, "", 24*time.Hour, time.Now().UTC())
+	}, "runner:v1", budget, "", 24*time.Hour, time.Now().UTC(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

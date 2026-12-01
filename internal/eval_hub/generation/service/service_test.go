@@ -16,6 +16,8 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/local"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
+	"github.com/eval-hub/eval-hub/internal/testhelpers/guardrailstest"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
@@ -189,13 +191,13 @@ func (r *generationTestRuntime) ValidateModelSecret(_ context.Context, namespace
 }
 
 func newGenerationTestService(storage *generationTestStorage, runtime abstractions.Runtime) *Service {
-	return NewService(storage, runtime, &config.GenerationConfig{RunnerImage: "registry.example/evalhub:v1"}, nil, func() bool { return true })
+	return NewService(storage, runtime, &config.GenerationConfig{RunnerImage: "registry.example/evalhub:v1", Guardrails: guardrailstest.Settings()}, nil)
 }
 
 func generationTestJob(state api.OverallState) *api.EvaluationJobResource {
 	request, _ := generation.NormalizeRequest(validRequest())
 	budget, _ := loop.DefaultPresets().Resolve(loop.EffortStandard, loop.DefaultHardLimits())
-	job, err := generation.NewJob("job-1", "tenant-a", "user-a", request, "registry.example/runner:v1", budget, "", 24*time.Hour, time.Now().UTC())
+	job, err := generation.NewJob("job-1", "tenant-a", "user-a", request, "registry.example/runner:v1", budget, "", 24*time.Hour, time.Now().UTC(), nil)
 	if err != nil {
 		panic(err)
 	}
@@ -304,15 +306,16 @@ func TestGenerationServiceAdmitChecksRuntimeWithoutModelAuth(t *testing.T) {
 func TestGenerationServiceAdmitRequiresGuardrails(t *testing.T) {
 	t.Parallel()
 
-	for name, ready := range map[string]func() bool{
-		"missing":     nil,
-		"unavailable": func() bool { return false },
+	for name, settings := range map[string]*config.GenerationGuardrailsConfig{
+		"missing":        nil,
+		"incomplete":     {Mode: guardrails.Required},
+		"product bypass": {Mode: guardrails.DevBypass},
 	} {
 		t.Run(name, func(t *testing.T) {
 			storage := &generationTestStorage{}
 			runtime := &generationTestRuntime{}
-			cfg := &config.GenerationConfig{RunnerImage: "registry.example/evalhub:v1"}
-			service := NewService(storage, runtime, cfg, nil, ready)
+			cfg := &config.GenerationConfig{RunnerImage: "registry.example/evalhub:v1", Guardrails: settings}
+			service := NewService(storage, runtime, cfg, nil)
 			_, err := service.Admit(t.Context(), "tenant-a", "user-a", validRequest())
 			var serviceErr *serviceerrors.ServiceError
 			if !errors.As(err, &serviceErr) || serviceErr.MessageCode() != messages.CollectionGenerationNotConfigured {
@@ -325,16 +328,31 @@ func TestGenerationServiceAdmitRequiresGuardrails(t *testing.T) {
 	}
 }
 
+func TestGenerationServiceAdmitsDesignatedDevelopmentBypass(t *testing.T) {
+	t.Setenv(config.DevDeploymentEnv, "true")
+	storage, runtime := &generationTestStorage{}, &generationTestRuntime{}
+	cfg := &config.GenerationConfig{RunnerImage: "runner:v1", Guardrails: &config.GenerationGuardrailsConfig{Mode: guardrails.DevBypass}}
+	service := NewService(storage, runtime, cfg, nil)
+	job, err := service.Admit(t.Context(), "tenant-a", "user-a", validRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := generation.ConfigFromJob(&job.EvaluationJobConfig)
+	if err != nil || snapshot.Guardrails == nil || snapshot.Guardrails.Mode != guardrails.DevBypass || snapshot.Guardrails.PolicyVersion != "" || runtime.runCalls != 1 {
+		t.Fatalf("development workload did not carry the trusted bypass: %v, %v", snapshot.Guardrails, err)
+	}
+}
+
 func TestGenerationServiceAdmitRejectsMissingOrInvalidDependencies(t *testing.T) {
 	request := validRequest()
 	var nilService *Service
 	if _, err := nilService.Admit(context.Background(), "tenant", "owner", request); err == nil {
 		t.Fatal("nil service admitted a request")
 	}
-	if _, err := NewService(nil, &generationTestRuntime{}, nil, nil, nil).Admit(context.Background(), "tenant", "owner", request); err == nil {
+	if _, err := NewService(nil, &generationTestRuntime{}, nil, nil).Admit(context.Background(), "tenant", "owner", request); err == nil {
 		t.Fatal("service without storage admitted a request")
 	}
-	if _, err := NewService(&generationTestStorage{}, nil, nil, nil, nil).Admit(context.Background(), "tenant", "owner", request); err == nil {
+	if _, err := NewService(&generationTestStorage{}, nil, nil, nil).Admit(context.Background(), "tenant", "owner", request); err == nil {
 		t.Fatal("service without runtime admitted a request")
 	}
 	for _, tc := range []struct {
@@ -346,9 +364,9 @@ func TestGenerationServiceAdmitRejectsMissingOrInvalidDependencies(t *testing.T)
 	}{
 		{name: "missing tenant", service: newGenerationTestService(&generationTestStorage{}, &generationTestRuntime{}), owner: "owner", request: request},
 		{name: "missing owner", service: newGenerationTestService(&generationTestStorage{}, &generationTestRuntime{}), tenant: "tenant", request: request},
-		{name: "invalid config", service: NewService(&generationTestStorage{}, &generationTestRuntime{}, &config.GenerationConfig{RunnerImage: "image", Retention: -time.Second}, nil, func() bool { return true }), tenant: "tenant", owner: "owner", request: request},
+		{name: "invalid config", service: NewService(&generationTestStorage{}, &generationTestRuntime{}, &config.GenerationConfig{RunnerImage: "image", Retention: -time.Second, Guardrails: guardrailstest.Settings()}, nil), tenant: "tenant", owner: "owner", request: request},
 		{name: "invalid request", service: newGenerationTestService(&generationTestStorage{}, &generationTestRuntime{}), tenant: "tenant", owner: "owner"},
-		{name: "missing image", service: NewService(&generationTestStorage{}, &generationTestRuntime{}, &config.GenerationConfig{}, nil, func() bool { return true }), tenant: "tenant", owner: "owner", request: request},
+		{name: "missing image", service: NewService(&generationTestStorage{}, &generationTestRuntime{}, &config.GenerationConfig{}, nil), tenant: "tenant", owner: "owner", request: request},
 		{name: "storage create error", service: newGenerationTestService(&generationTestStorage{createErr: errors.New("db down")}, &generationTestRuntime{}), tenant: "tenant", owner: "owner", request: request},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -374,7 +392,7 @@ func TestGenerationServiceGetScopesAndPropagatesStorageResult(t *testing.T) {
 	if storage.tenant != "tenant-a" || storage.owner != "user-a" || storage.workload != workloads.CollectionGeneration {
 		t.Fatalf("Get() scope = %q %q %q", storage.tenant, storage.owner, storage.workload)
 	}
-	if _, err := NewService(nil, nil, nil, nil, nil).Get(context.Background(), "tenant", "owner", "job"); err == nil {
+	if _, err := NewService(nil, nil, nil, nil).Get(context.Background(), "tenant", "owner", "job"); err == nil {
 		t.Fatal("unconfigured service Get() succeeded")
 	}
 	wantErr := errors.New("read failed")
@@ -427,7 +445,7 @@ func TestGenerationServiceDeleteCancelsCleansAndDeletes(t *testing.T) {
 }
 
 func TestGenerationServiceDeleteRejectsInvalidJobAndHandlesCancellationFailure(t *testing.T) {
-	if err := NewService(nil, nil, nil, nil, nil).Delete(context.Background(), "tenant", "owner", "job"); err == nil {
+	if err := NewService(nil, nil, nil, nil).Delete(context.Background(), "tenant", "owner", "job"); err == nil {
 		t.Fatal("unconfigured service Delete() succeeded")
 	}
 	for _, job := range []*api.EvaluationJobResource{

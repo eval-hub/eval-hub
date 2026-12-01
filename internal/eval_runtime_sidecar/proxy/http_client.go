@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/internal/platform"
 	"github.com/eval-hub/eval-hub/internal/safefile"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -230,4 +231,26 @@ func NewOCIHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger *
 	}
 	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "OCI")
 	return client, nil
+}
+
+// NewGuardrailsHTTPClient uses only the configured policy service CA and never
+// redirects requests or sends guardrail input through an environment proxy.
+func NewGuardrailsHTTPClient(cfg *config.SidecarGuardrailsConfig) (*http.Client, error) {
+	if !config.ValidGuardrailsEndpoint(cfg.Endpoint) || !cfg.Policy.Valid() || cfg.CACertPath == "" ||
+		cfg.TokenPath == "" || cfg.Timeout < time.Millisecond || cfg.Timeout > guardrails.MaxTimeout {
+		return nil, guardrails.ErrUnavailable
+	}
+	pem, err := safefile.ReadFile(filepath.Dir(cfg.CACertPath), filepath.Base(cfg.CACertPath))
+	roots := x509.NewCertPool()
+	if err != nil || !roots.AppendCertsFromPEM(pem) {
+		return nil, guardrails.ErrUnavailable
+	}
+	return &http.Client{
+		Timeout: cfg.Timeout,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    roots,
+		}},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, nil
 }
