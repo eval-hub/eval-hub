@@ -504,6 +504,7 @@ GO_TEST_TIMEOUT ?= 30m
 # The full disconnected curated-collection suite stages four adapter bundles
 # and submits benchmark jobs serially; allow enough time for all 23 smoke cases.
 E2E_TEST_TIMEOUT ?= 480m
+E2E_GENERATION_TIMEOUT ?= 30m
 # Packages that define Fuzz* tests. Keep in sync when adding new fuzz targets.
 FUZZ_PACKAGES ?= ./internal/eval_hub/runtimes/k8s ./pkg/ociclient ./pkg/mlflowclient ./pkg/api ./internal/eval_hub/handlers ./internal/eval_hub/storage/sql/shared ./internal/eval_hub/config ./internal/eval_runtime_sidecar/handlers ./internal/eval_runtime_sidecar/proxy ./internal/evalhub_mcp/server ./internal/safefile ./cmd/eval_runtime_init
 
@@ -517,6 +518,14 @@ test: ## Run unit tests (including fuzz seed corpora and a short fuzzing pass)
 
 test-e2e: ## Auto-discover and run applicable end-to-end tests against the current Kubernetes context
 	@go test -v -count=1 -timeout=$(E2E_TEST_TIMEOUT) ./tests/e2e/...
+
+.PHONY: test-e2e-generation
+test-e2e-generation: ## Run collection-generation tests against the deployed Kind profile
+	@EVALHUB_GENERATION_E2E=true KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" \
+		EVALHUB_KUBECONFIG_FILE="$(EVALHUB_KUBECONFIG_FILE)" \
+		go test -v -count=1 -timeout=$(E2E_GENERATION_TIMEOUT) ./tests/e2e -run '^TestCollectionGenerationKind$$'
+	@go test -v -count=1 ./internal/eval_hub/server ./internal/eval_hub/generation/worker ./internal/guardrails \
+		-run '^Test(CollectionGenerationAdmissionAndRoutes|CollectionGenerationFailuresAndCleanupRetry|WorkerRunsGenerationThroughSidecar|NeMoDecisions)$$'
 
 test-fuzz: ## Run mutational fuzzing briefly for each Fuzz* test
 	@echo "Running fuzz tests (fuzztime=$(FUZZTIME))..."
