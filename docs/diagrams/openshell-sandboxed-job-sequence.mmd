@@ -35,7 +35,7 @@ sequenceDiagram
         O->>E: Mirror Running and provenance: gateway, workspace, sandbox IDs
         Note over S: Every sandbox-required benchmark in the job runs in this one primary sandbox and receives only the job-scoped broker capability
         S->>X: Approved endpoint-bound model, judge and data calls via supervisor
-        opt The provider declares child task environments
+        opt The provider declares child task environments (provider-gated, pending ADR 0002 open question)
             S->>B: Kubernetes-shaped create, exec, log and attach with job auth
             B->>B: Reject foreign jobs, kinds, fan-out, depth and TTL
             B->>G: Create the child with pinned policy and provider bindings
@@ -51,12 +51,12 @@ sequenceDiagram
             E->>O: Reconcile the cancellation or deadline
         end
         O->>O: Freeze child spawning and record the outcome
-        Note over O,G: Teardown order is normative and the tenant workspace is never deleted here
+        Note over O,G: Removal order is normative: freeze, revoke, terminate and export, delete sandboxes, delete adapters, verify. The tenant workspace is never deleted here
         O->>B: Revoke the job-bound capability first
-        O->>B: Delete the broker and relay objects
         B->>G: DeleteSandbox with allow_missing for primary and children
         G->>K: Terminate workloads, supervisors and job-scoped storage
         P->>G: Verify sandbox, PVC and job-scoped state absence
+        O->>B: Delete the broker and relay objects last
         P-->>O: CleanupComplete with audit evidence, or CleanupBlocked
         O->>O: Set the cleanup flags and remove the finalizer
         O->>E: Publish the final outcome, export state and cleanup provenance

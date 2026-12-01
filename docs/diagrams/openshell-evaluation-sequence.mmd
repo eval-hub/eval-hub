@@ -25,9 +25,9 @@ sequenceDiagram
         P->>I: Obtain automation and job identity (audience, subject, role claim)
         P->>G: Ensure tenant workspace in the sandbox namespace, templates, credential and provider bindings, membership
         Note over P,B: One workspace per tenant, job-scoped capability, broker outside sandbox
-        R->>R: Create the per-job broker and relay outside the sandbox namespace
-        P->>B: Issue workspace membership and the job-bound broker capability
-        P->>G: Ensure the job's sandbox using the complete approved profile
+        R->>R: Create the per-job broker, relay and capability Secret in the instance adapter namespace
+        P->>B: Issue workspace membership for the broker
+        B->>G: CreateSandbox with request_id from the correlation key and the complete approved profile
         G->>I: Validate token audience, subject and workspace role
         G->>K: Create sandbox resources in the dedicated sandbox namespace
         K->>K: Per-sandbox admission: image, limits, runtime, policy, storage
@@ -65,18 +65,20 @@ sequenceDiagram
             U->>E: Cancel evaluation (or deadline fires)
             E->>R: Reconcile cancellation / deadline
         end
-        R->>P: Revoke the job's broker capability, terminate compute and export available results
-        P->>B: Revoke capability, reject creates and close streams
-        P->>G: Stop the job's sandbox and children, retain output storage
+        Note over R,K: Removal order is normative: freeze, revoke, terminate and export, delete sandboxes, delete adapters, verify
+        R->>B: Revoke the job's broker capability and reject new creates
+        R->>B: Stop the job's sandbox and children, close streams and retain output storage
+        B->>G: StopSandbox for the primary and its children, preserving storage
         G->>K: Terminate workloads and supervisors
         R->>X: Finalize staged artifacts / qualified trusted storage export
         X-->>R: Export state / retained artifact references
         alt Required export complete or authorized data disposition
-            P->>G: Remove the job's sandboxes, storage and job-scoped settings
-            P->>G: Revoke the job's capability, leaving the tenant workspace and bindings in place
+            R->>B: Request sandbox deletion before the adapters are removed
+            B->>G: DeleteSandbox with allow_missing for the primary and children
             G->>K: Delete the job's sandbox resources from the shared namespace
-            K-->>P: Verify sandbox deletion, PVC/PV reclamation and job-scoped state absence
-            P->>P: Revoke job identity and release capacity after termination
+            K-->>P: Sandbox deletion, PVC/PV reclamation and job-scoped state absence
+            P->>P: Verify reclamation, revoke job identity and release capacity
+            R->>B: Delete the broker and relay adapters last, leaving the tenant workspace and bindings
             alt Cleanup verified
                 P-->>R: CleanupComplete plus audit / deletion evidence
                 R->>E: Final outcome + export / cleanup provenance

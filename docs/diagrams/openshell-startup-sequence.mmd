@@ -9,11 +9,11 @@ sequenceDiagram
     participant CR as EvalHub custom resource
     participant E as EvalHub API instance
 
-    Note over A,E: Phase 1 - cluster prerequisites, before the EvalHub operator
+    Note over A,E: Stage 1 - cluster prerequisites, before the EvalHub operator
     A->>AS: Install Agent Sandbox v0.9.0 in openshift-operators
     A->>PL: Check OpenShift 4.19+, StorageClass and Kata
     A->>PL: Create gateway namespace and SA UID range
-    A->>G: Install the pinned chart with the Route hostname in pkiInitJob.serverDnsNames
+    A->>G: Install the pinned openshell chart with workspaceResources.enabled=false and the Route hostname in pkiInitJob.serverDnsNames
     G->>AS: Preflight the supported Agent Sandbox API
     A->>G: Configure workspace_mode shared and one static sandboxNamespace
     A->>I: Configure a qualified OIDC issuer with audience, subject and roles_claim
@@ -21,16 +21,18 @@ sequenceDiagram
     A->>PL: Provision sandbox namespace guardrails
     PL->>PL: SCC/PSA, ResourceQuota, LimitRange, approved storage class
     PL->>PL: Egress NetworkPolicy baseline and exclusive control
+    A->>G: Install the openshell-workspace chart in the sandbox namespace
     A->>G: Publish the baseline policy and template skeleton
     A->>PL: Distribute the gateway CA bundle
     PL->>PL: Mount it in the EvalHub namespace so the broker can verify the gateway
-    PL->>PL: Prove Landlock and seccomp probes, egress and admission
+    PL->>PL: Prove Landlock and seccomp probes, interceptor readiness, egress and admission
 
-    Note over A,E: Phase 2 - the platform publishes the gateway contract
+    Note over A,PL: Under ADR 0002's EvalHub-owned gateway option, Stage 1 is performed by the deployment-scoped gateway-provisioning component instead of the administrator and the platform team
+    Note over A,E: Stage 2 - the platform publishes the gateway contract
     PL->>O: Publish openshell-gateway-info with qualified true, operator observes it
     Note over PL,G: The contract names endpoint, workspaceMode, sandboxNamespace and UID, versions, runtimeClass, storageClass and CA bundle. It never carries an administrator credential.
 
-    Note over A,E: Phase 3 - instance enablement and readiness gates
+    Note over A,E: Stage 3 - instance enablement and readiness gates
     A->>CR: Create EvalHub with spec.sandbox.enabled true
     A->>CR: Set gatewayRef, profile, template, limits and providerBindings
     CR->>O: Admission webhook validates the contract, Kata, limits and credentials

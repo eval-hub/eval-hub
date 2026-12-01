@@ -1,0 +1,54 @@
+flowchart TB
+    U["Client / SDK"] --> API["EvalHub API + tenant authorization<br/>class resolved from trusted onboarding metadata"]
+    API -->|class benchmark only| REC["SandboxedEvaluation + TrustyAI reconciler<br/>lives in the instance adapter namespace"]
+    REC --> PS
+    REC -->|request run provisioning| NC
+    subgraph CG["Class gateway: ADR 0003 decision 2, separate from the shared gateway, one recorded workspace mode"]
+        PS["Platform sandbox service<br/>run workspace, membership, templates, credential and provider bindings"]
+        NC["Run namespace controller<br/>create, label, attest, de-list, quarantine, delete"]
+        GWC["Class OpenShell gateway and driver<br/>managed or operator mode; only class runs connect"]
+        PS -->|run workspace, membership and bindings| GWC
+        NC -->|attested run namespace| GWC
+    end
+    subgraph RN["One run namespace and one run workspace per class evaluation job<br/>nothing reused across jobs, tenants, instances or benchmark repeats"]
+        NS["Run namespace<br/>fresh SCC-UID and MCS range, attested before dispatch"]
+        PRI["Untrusted class sandbox<br/>primary evaluator, Kata mandatory"]
+        CH["Child sandboxes<br/>permitted inside the run, forbidden outside it"]
+        SIM["Declared simulation profile<br/>web, mail, DNS, database, CMS and other declared services"]
+        SUP["Trusted supervisors<br/>policy and credential mediation"]
+        Q["Per-run guardrails<br/>ResourceQuota, LimitRange, default-deny connectivity"]
+        NS --- PRI
+        NS --- SIM
+        SUP <-->|authenticated sandbox protocol| PRI
+        SUP <-->|authenticated sandbox protocol| CH
+        PRI -->|intra-run traffic only| SIM
+        PRI --- Q
+        CH --- Q
+        SIM --- Q
+    end
+    GWC -->|workload Pod| PRI
+    GWC -->|workload Pod| CH
+    subgraph AD["Instance adapter namespace: outside the run boundary, deleted after the sandboxes"]
+        BR["Per-job compatibility broker<br/>job-bound capability"]
+        REL["Per-job integration relay<br/>job-bound callbacks and results"]
+    end
+    PRI -->|job-authenticated requests| BR
+    PRI -->|scoped events and artifacts| REL
+    BR -->|primary, child and streaming operations| GWC
+    REL --> STORE[("Tenant results / MLflow / OCI<br/>run-scoped and read-only after the run")]
+    SUP -->|approved endpoints only| EXT["Model, judge and attacker endpoints"]
+    LC["Platform lifecycle controller and TTL sweeper<br/>quarantine, orphan records, namespace deletion"]
+    LC -->|delete and verify by namespace UID| NS
+    LC -->|count quarantined runs against the cap| GWC
+    classDef trusted fill:#edf3f7,stroke:#3d586b,color:#132c3b
+    classDef untrusted fill:#fff3df,stroke:#8d6429,color:#453213
+    classDef external fill:#f5f5f5,stroke:#7a7a7a,color:#333333
+    classDef annotation fill:#ffffff,stroke:#8a8a8a,stroke-dasharray:4 3,color:#333333
+    class PS,NC,GWC,SUP,Q,BR,REL,LC trusted
+    class API,REC trusted
+    class PRI,CH,SIM untrusted
+    class U,EXT,STORE external
+    class NS annotation
+    style CG fill:#f4f8fb,stroke:#3d586b,color:#132c3b
+    style AD fill:#f4f8fb,stroke:#3d586b,color:#132c3b
+    style RN fill:#fbfbfb,stroke:#6b6b6b,color:#333333
