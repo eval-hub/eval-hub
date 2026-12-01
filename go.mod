@@ -1,6 +1,6 @@
 module github.com/eval-hub/eval-hub
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/Jeffail/gabs/v2 v2.7.0
