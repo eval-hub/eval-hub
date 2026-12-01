@@ -113,6 +113,8 @@ type SidecarModelConfig struct {
 	AuthSecretMountPath string        `mapstructure:"auth_secret_mount_path,omitempty" json:"auth_secret_mount_path,omitempty"`
 	HTTPTimeout         time.Duration `mapstructure:"http_timeout,omitempty" json:"http_timeout,omitempty"`
 	InsecureSkipVerify  bool          `mapstructure:"insecure_skip_verify,omitempty" json:"insecure_skip_verify,omitempty"`
+	// UseDefaultAPIKey selects the mounted api-key for generation requests with no Authorization.
+	UseDefaultAPIKey bool `mapstructure:"use_default_api_key,omitempty" json:"use_default_api_key,omitempty"`
 }
 
 // SidecarOCIConfig holds optional TLS/timeout overrides for the OCI registry HTTP client.

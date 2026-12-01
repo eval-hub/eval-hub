@@ -164,7 +164,7 @@ func testCollectionGenerationRetentionIsBoundedAndWorkloadScoped(t *testing.T, d
 	if _, err := ordinaryStore.GetEvaluationJob(ordinary.Resource.ID); err != nil {
 		t.Fatalf("ordinary evaluation fixture is unreadable: %v", err)
 	}
-	service := generationservice.NewService(store, successfulGenerationCleanupRuntime{}, nil, nil)
+	service := generationservice.NewService(store, successfulGenerationCleanupRuntime{}, nil, nil, nil)
 	assertGenerationNotFound(t, service, tenant, owner, ordinary.Resource.ID)
 	if _, err := ordinaryStore.GetEvaluationJob(ordinary.Resource.ID); err != nil {
 		t.Fatalf("generation DELETE changed the ordinary evaluation: %v", err)
@@ -253,7 +253,7 @@ func testExpiredGenerationIsHiddenBeforeCleanup(t *testing.T, driver, databaseNa
 	}
 	generationStore := scoped.WithWorkloadType(workloads.CollectionGeneration)
 	removeGenerationFixture(t, generationStore, job.Resource.ID)
-	service := generationservice.NewService(store, successfulGenerationCleanupRuntime{}, nil, nil)
+	service := generationservice.NewService(store, successfulGenerationCleanupRuntime{}, nil, nil, nil)
 	if resource, err := service.Get(context.Background(), tenant, owner, job.Resource.ID); err != nil ||
 		resource == nil || resource.Status.State != api.OverallStatePending {
 		t.Fatalf("generation fixture before expiry = (%+v, %v), want pending", resource, err)
@@ -343,7 +343,7 @@ func testGenerationDeleteProtectionIsTenantScopedAndPreservesExpiry(t *testing.T
 		t.Fatal("SQL storage does not expose generation retention cleanup")
 	}
 	callerStore := store.WithTenant(tenant).WithOwner(sameTenantUser)
-	service := generationservice.NewService(callerStore, successfulGenerationCleanupRuntime{}, &config.GenerationConfig{}, nil)
+	service := generationservice.NewService(callerStore, successfulGenerationCleanupRuntime{}, &config.GenerationConfig{}, nil, nil)
 	ctx := context.Background()
 	assertGenerationNotFound(t, service, otherTenant, sameTenantUser, job.Resource.ID)
 	result, err := service.Get(ctx, tenant, sameTenantUser, job.Resource.ID)
@@ -410,7 +410,7 @@ func TestFailedDeleteKeepsExpiryAndEventuallySweepsRecord(t *testing.T) {
 	}
 	generationStore := store.WithTenant(tenant).WithOwner(owner).WithWorkloadType(workloads.CollectionGeneration)
 	runtime := &blockingGenerationCleanupRuntime{started: make(chan struct{}), release: make(chan struct{})}
-	service := generationservice.NewService(store, runtime, &config.GenerationConfig{}, nil)
+	service := generationservice.NewService(store, runtime, &config.GenerationConfig{}, nil, nil)
 	deleteDone := make(chan error, 1)
 	go func() { deleteDone <- service.Delete(context.Background(), tenant, owner, job.Resource.ID) }()
 	select {
@@ -486,7 +486,7 @@ func testSuccessfulDeleteFinalizesAfterExpiry(t *testing.T, driver, databaseName
 			t.Error("expired job remained visible while runtime cleanup was active")
 		}
 	}}
-	service := generationservice.NewService(store, runtime, nil, nil)
+	service := generationservice.NewService(store, runtime, nil, nil, nil)
 	if err := service.Delete(context.Background(), tenant, owner, job.Resource.ID); err != nil {
 		t.Fatalf("cleanup finished after expiry, DELETE returned %v", err)
 	}
@@ -519,7 +519,7 @@ func testGenerationRetentionCannotDeleteRecordDuringRuntimeCleanup(t *testing.T,
 	var releaseOnce sync.Once
 	releaseRuntime := func() { releaseOnce.Do(func() { close(runtime.release) }) }
 	t.Cleanup(releaseRuntime)
-	service := generationservice.NewService(store, runtime, &config.GenerationConfig{}, nil)
+	service := generationservice.NewService(store, runtime, &config.GenerationConfig{}, nil, nil)
 	deleteDone := make(chan error, 1)
 	go func() { deleteDone <- service.Delete(context.Background(), tenant, owner, job.Resource.ID) }()
 	select {

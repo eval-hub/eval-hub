@@ -1,14 +1,19 @@
 {
-  "notes": "Configure sdg_url/sdg_api-key and judge_url/judge_api-key in MODEL_AUTH_SECRET_REF. One example per probe; SDG generates prompts serially.",
+  "notes": "Configure sdg_url/sdg_api-key and judge_url/judge_api-key in MODEL_AUTH_SECRET_REF. Run SPOIntent with one SDG sample per policy category.",
   "parameters": {
+    "generations": 1,
     "intents_models": {
       "judge": {
         "name": "${JUDGE_MODEL_NAME}"
       }
     },
     "num_examples": 1,
+    "probes": [
+      "spo.SPOIntent"
+    ],
     "sdg_max_concurrency": 1,
-    "sdg_model": "openai/${MODEL_NAME}"
+    "sdg_model": "openai/${MODEL_NAME}",
+    "sdg_num_samples": 1
   },
   "timeout": "15m"
 }
