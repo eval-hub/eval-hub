@@ -536,9 +536,11 @@ test-fuzz: ## Run mutational fuzzing briefly for each Fuzz* test
 	done; \
 	if [ $$failed -ne 0 ]; then exit 1; fi
 	@echo "Fuzz tests complete"
+# Count code exercised across packages, such as handlers called by server tests.
 test-coverage: $(BIN_DIR) ## Run unit tests with coverage
 	@echo "Running unit tests with coverage..."
-	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage.out -covermode=atomic ./internal/... ./cmd/... ./pkg/...
+	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage.out -covermode=atomic \
+		-coverpkg=./internal/...,./cmd/...,./pkg/... ./internal/... ./cmd/... ./pkg/...
 	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage-init.out -covermode=atomic ./cmd/eval_runtime_init
 	@go tool cover -html=$(BIN_DIR)/coverage.out -o $(BIN_DIR)/coverage.html
 	@go tool cover -html=$(BIN_DIR)/coverage-init.out -o $(BIN_DIR)/coverage-init.html

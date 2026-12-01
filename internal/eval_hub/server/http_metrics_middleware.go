@@ -39,7 +39,7 @@ func HTTPMetricsMiddleware(next http.Handler, metricsEnabled bool, logger *slog.
 
 func httpRoutePattern(r *http.Request) string {
 	if r.Pattern == collectionSubresourceRoutePattern {
-		if route, ok := collectionSubresourceRoute(r.Method, r.URL.Path); ok {
+		if route, ok := collectionSubresourceRoute(r.URL.Path); ok {
 			return route
 		}
 	}

@@ -42,7 +42,10 @@ properties:
   rationale:
     type: string
     minLength: 1
-    description: Short overall model-generated rationale for this proposal.
+    description: >
+      The overall proposal rationale with server-derived guidance about execution
+      readiness and known runtime inputs. Additional guidance may appear here when
+      the structured requirements list reaches its limit.
   explanation:
     $ref: ./CollectionGenerationExplanation.yaml
   actions:

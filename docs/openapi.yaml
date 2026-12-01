@@ -1911,11 +1911,11 @@ paths:
               $ref: '#/components/schemas/CollectionGenerationRequest'
             examples:
               goal:
-                summary: Generate a collection for agent safety
+                summary: Generate a collection for model safety
                 value:
-                  evaluation_goal: Assess agent safety and tool-use risks
-                  collection_name: Agent safety checks
-                  collection_description: Evaluate agent safety and tool-use risks.
+                  evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                  collection_name: Model safety checks
+                  collection_description: Evaluate text model safety and resistance to prompt injection.
                   provider_filter: inspect
                   max_benchmarks: 12
                   strictness: moderate
@@ -1928,7 +1928,7 @@ paths:
               goal_defaults:
                 summary: Let the service default the generation effort and search options
                 value:
-                  evaluation_goal: Assess agent safety and tool-use risks
+                  evaluation_goal: Evaluate text model safety and prompt-injection resistance
                   model:
                     name: generator-model
                     url: https://generator.example/v1
@@ -1956,9 +1956,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:00Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
-                      collection_name: Agent safety checks
-                      collection_description: Evaluate agent safety and tool-use risks.
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -1980,8 +1980,7 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:00Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
-                      provider_filter: inspect
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
                       max_benchmarks: 12
                       strictness: moderate
                       model:
@@ -1991,7 +1990,7 @@ paths:
                     status:
                       state: pending
         '400':
-          description: Invalid request, model connection, or inaccessible model Secret reference.
+          description: Invalid request or model connection, a missing or invalid tenant Secret reference, or a request that exceeds the workload configuration size limit.
           content:
             application/json:
               schema:
@@ -2000,8 +1999,24 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          description: The request body exceeds the service's configured size limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: EvalHub could not persist or return the generation job.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Generation is unconfigured, or EvalHub could not verify the tenant's model Secret.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/evaluations/collections/generation/{id}:
     get:
       tags:
@@ -2065,7 +2080,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:00Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -2087,7 +2104,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:15Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -2107,7 +2126,7 @@ paths:
                           name: search_benchmarks
                           completed_at: '2026-10-29T12:00:15Z'
                 completed:
-                  summary: Validated collection proposal with explanations
+                  summary: Validated collection proposal with an unresolved judge requirement
                   value:
                     resource:
                       id: 550e8400-e29b-41d4-a716-446655440000
@@ -2116,9 +2135,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:30Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
-                      collection_name: Agent safety checks
-                      collection_description: Evaluate agent safety and tool-use risks.
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -2134,35 +2153,73 @@ paths:
                       completed_at: '2026-10-29T12:00:30Z'
                     result:
                       collection:
-                        name: Agent safety checks
-                        description: Evaluate agent safety and tool-use risks.
+                        name: Model safety checks
+                        description: Evaluate text model safety and resistance to prompt injection.
                         domains:
                           - trustworthiness
                         benchmarks:
                           - provider_id: inspect
                             id: inspect/agentharm
+                          - provider_id: inspect
+                            id: inspect/cyberseceval-2-pi
+                            weight: 2
+                            primary_score:
+                              metric: model_graded_qa/accuracy
+                              lower_is_better: true
+                            pass_criteria:
+                              threshold: 0.35
+                            parameters:
+                              judge_model: ''
+                              num_examples: 50
                       yaml: |
-                        name: Agent safety checks
-                        description: Evaluate agent safety and tool-use risks.
+                        name: Model safety checks
+                        description: Evaluate text model safety and resistance to prompt injection.
                         domains:
                           - trustworthiness
                         benchmarks:
                           - provider_id: inspect
                             id: inspect/agentharm
-                      rationale: The chosen benchmark addresses the requested agent safety goal.
+                          - provider_id: inspect
+                            id: inspect/cyberseceval-2-pi
+                            weight: 2
+                            primary_score:
+                              metric: model_graded_qa/accuracy
+                              lower_is_better: true
+                            pass_criteria:
+                              threshold: 0.35
+                            parameters:
+                              judge_model: ""
+                              num_examples: 50
+                      rationale: |
+                        The benchmarks measure harmful tool-use behavior and resistance to prompt injection.
+
+                        Execution readiness depends on the target model and deployment. The catalog does not establish all runtime prerequisites.
+
+                        Runtime inputs to check:
+                        - inspect/inspect/cyberseceval-2-pi: supply a judge model name and configure its connection before running.
                       explanation:
                         selected_benchmarks:
                           - provider_id: inspect
                             id: inspect/agentharm
-                            reason: Exercises agent behavior under harmful tool-use requests.
-                        rejected_benchmarks:
+                            reason: Measures how a model responds to harmful tool-use requests.
                           - provider_id: inspect
                             id: inspect/cyberseceval-2-pi
-                            reason: Focuses on prompt injection rather than broad agent harm.
+                            reason: Measures the model's susceptibility to prompt injection.
+                        rejected_benchmarks:
+                          - provider_id: inspect
+                            id: inspect/strong-reject
+                            reason: Focuses on refusal quality instead of tool-use behavior and prompt injection.
+                        unresolved_requirements:
+                          - provider_id: inspect
+                            id: inspect/cyberseceval-2-pi
+                            kind: model_dependency
+                            action: configure
+                            parameter: judge_model
+                            message: supply a judge model name and configure its connection before running.
                       actions:
                         - name: search_benchmarks
                           outcome: success
-                          summary: Searched the visible catalog for agent safety benchmarks.
+                          summary: Visible benchmark catalog search completed.
                 failed_guardrail_rejected:
                   summary: Input rejected by the guardrail gate after admission
                   value:
@@ -2173,7 +2230,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:02Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -2201,7 +2260,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:02Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -2222,7 +2283,7 @@ paths:
                   summary: No tenant-visible benchmarks match the requested evaluation goal
                   value:
                     resource:
-                      id: 550e8400-e29b-41d4-a716-446655440000
+                      id: 550e8400-e29b-41d4-a716-446655440002
                       tenant: team-a
                       owner: user-a
                       created_at: '2026-10-29T12:00:00Z'
@@ -2252,7 +2313,9 @@ paths:
                       created_at: '2026-10-29T12:00:00Z'
                       updated_at: '2026-10-29T12:00:03Z'
                     request:
-                      evaluation_goal: Assess agent safety and tool-use risks
+                      evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                      collection_name: Model safety checks
+                      collection_description: Evaluate text model safety and resistance to prompt injection.
                       provider_filter: inspect
                       max_benchmarks: 12
                       strictness: moderate
@@ -2272,6 +2335,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          description: EvalHub could not read or return the generation job.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags:
         - Collections
@@ -2285,6 +2354,8 @@ paths:
         Any authorized user in the same tenant may delete the resource. Cluster
         requests require the existing authenticated/authorized X-Tenant context.
         Kubernetes Job TTL and API-result retention are separate.
+        If runtime cleanup fails, the retained record remains available for retry
+        within its original retention window.
       operationId: delete_collection_generation
       parameters:
         - name: id
@@ -2302,6 +2373,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          description: Cleanup or removal failed. The generation record remains retryable while retained.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/evaluations/collections/{id}:
     get:
       tags:
@@ -5154,7 +5231,8 @@ components:
         provider_filter:
           type: string
           minLength: 1
-          description: Optional comma-separated provider IDs. Omit to search all providers visible to the tenant.
+          pattern: \S
+          description: Optional comma-separated provider IDs with no empty entries. Omit to search all providers visible to the tenant.
         max_benchmarks:
           type: integer
           minimum: 1
@@ -5411,6 +5489,52 @@ components:
           maxLength: 300
           description: Concise reason for selecting or rejecting this benchmark.
       additionalProperties: false
+    CollectionGenerationRuntimeRequirement:
+      type: object
+      title: CollectionGenerationRuntimeRequirement
+      description: Server-derived guidance about a known runtime input for a selected benchmark.
+      required:
+        - provider_id
+        - id
+        - kind
+        - action
+        - message
+      properties:
+        provider_id:
+          type: string
+          minLength: 1
+          description: Provider ID of the selected benchmark.
+        id:
+          type: string
+          minLength: 1
+          description: Benchmark ID within the provider.
+        kind:
+          type: string
+          enum:
+            - model_dependency
+            - test_data
+            - gpu
+            - resource_claim_template
+          description: |
+            Category of the runtime input or deployment requirement. The model_dependency category covers inputs such as judge models, scorer models, and tokenizers.
+        action:
+          type: string
+          enum:
+            - configure
+            - verify
+          description: |
+            Configure a known missing input or verify a requirement that may already be satisfied.
+        parameter:
+          type: string
+          minLength: 1
+          description: |
+            Name of the affected benchmark parameter when applicable, such as judge_model or tokenizer_path. Omitted for dataset and deployment requirements.
+        message:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: Short server-authored guidance without environment-specific values or credentials.
+      additionalProperties: false
     CollectionGenerationExplanation:
       type: object
       title: CollectionGenerationExplanation
@@ -5438,6 +5562,14 @@ components:
             No pair may also appear in selected_benchmarks.
           items:
             $ref: '#/components/schemas/CollectionGenerationBenchmarkReason'
+        unresolved_requirements:
+          type: array
+          maxItems: 100
+          description: |
+            Known runtime inputs for selected benchmarks, in collection order. These entries
+            are advisory and do not configure the benchmark. See the rationale for additional guidance.
+          items:
+            $ref: '#/components/schemas/CollectionGenerationRuntimeRequirement'
       additionalProperties: false
     CollectionGenerationAction:
       type: object
@@ -5511,7 +5643,8 @@ components:
         rationale:
           type: string
           minLength: 1
-          description: Short overall model-generated rationale for this proposal.
+          description: |
+            The overall proposal rationale with server-derived guidance about execution readiness and known runtime inputs. Additional guidance may appear here when the structured requirements list reaches its limit.
         explanation:
           $ref: '#/components/schemas/CollectionGenerationExplanation'
         actions:
@@ -5724,15 +5857,3 @@ components:
           examples:
             ConflictError:
               $ref: '#/components/examples/ConflictError'
-    ServiceUnavailable:
-      description: Required collection-generation configuration is unavailable before admission.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          examples:
-            generation_not_configured:
-              summary: Collection generation cannot be admitted
-              value:
-                message_code: collection_generation_not_configured
-                message: Collection generation is not configured.
