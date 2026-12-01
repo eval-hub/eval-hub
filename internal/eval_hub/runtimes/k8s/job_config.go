@@ -92,6 +92,7 @@ type jobConfig struct {
 	testDataHF                 hfTestDataConfig
 	testDataInitTimeout        time.Duration
 	testDataInitImage          string
+	testDataSizeLimit          *resource.Quantity // nil keeps the default volume cap and scheduling behavior
 	sidecarConfig              *config.SidecarConfig
 	// queueKind and queueName come from a queue-backed HardwareProfile when set,
 	// otherwise from effective hardware_config.queue, else deprecated evaluation.queue
@@ -289,6 +290,15 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 		testDataInitTimeout = serviceConfig.Service.Init.TestDataTimeout
 	}
 
+	var testDataSizeLimit *resource.Quantity
+	if serviceConfig != nil && serviceConfig.Service != nil {
+		limit, err := serviceConfig.Service.Init.ParseTestDataSizeLimit()
+		if err != nil {
+			return nil, err
+		}
+		testDataSizeLimit = limit
+	}
+
 	var testDataPVCClaimName, testDataPVCSubPath string
 	if benchmarkConfig.TestDataRef != nil && benchmarkConfig.TestDataRef.PVC != nil {
 		testDataPVCClaimName = strings.TrimSpace(benchmarkConfig.TestDataRef.PVC.ClaimName)
@@ -404,6 +414,7 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 			secretRef: testDataHFSecretRef,
 		},
 		testDataInitTimeout: testDataInitTimeout,
+		testDataSizeLimit:   testDataSizeLimit,
 	}
 	applyHardwareProfileResources(out, hardwareProfile)
 	effectiveHW := api.EffectiveHardwareConfig(benchmarkConfig, &evaluation.EvaluationJobConfig)
