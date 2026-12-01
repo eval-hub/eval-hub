@@ -306,10 +306,10 @@ func (s *sqlStorage) UpdateEvaluationJobWithOutcome(id string, runStatus *api.St
 	}
 	// Capture once for internal runtime callers that bypass the events handler.
 	receivedAt := time.Now()
-	var candidate abstractions.EvaluationJobUpdateOutcome
+	var updateOutcome abstractions.EvaluationJobUpdateOutcome
 	var committedGenerationState api.State
 	err := s.withTransaction("update evaluation job", id, func(txn *sql.Tx) error {
-		candidate = abstractions.EvaluationJobUpdateOutcome{}
+		updateOutcome = abstractions.EvaluationJobUpdateOutcome{}
 		committedGenerationState = ""
 		s.logger.Info("Updating evaluation job", "id", id, "status", runStatus.BenchmarkStatusEvent.Status)
 
@@ -333,7 +333,7 @@ func (s *sqlStorage) UpdateEvaluationJobWithOutcome(id string, runStatus *api.St
 			if err := s.updateCollectionGenerationJob(txn, job, &api.StatusEvent{BenchmarkStatusEvent: &event}, receivedAt); err != nil {
 				return err
 			}
-			candidate = abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: job.Status.State}
+			updateOutcome = abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: job.Status.State}
 			committedGenerationState = event.Status
 			return nil
 		}
@@ -428,7 +428,7 @@ func (s *sqlStorage) UpdateEvaluationJobWithOutcome(id string, runStatus *api.St
 			}
 		}
 
-		candidate = abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: overallState}
+		updateOutcome = abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: overallState}
 		return nil
 	})
 	if err != nil {
@@ -438,7 +438,7 @@ func (s *sqlStorage) UpdateEvaluationJobWithOutcome(id string, runStatus *api.St
 		// The caller uses the persisted state for runtime phase notifications.
 		runStatus.BenchmarkStatusEvent.Status = committedGenerationState
 	}
-	return candidate, nil
+	return updateOutcome, nil
 }
 
 // updateCollectionGenerationJob persists the typed generation result/progress without
