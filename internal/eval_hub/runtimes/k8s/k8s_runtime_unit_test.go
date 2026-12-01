@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1448,11 +1449,21 @@ func TestValidateGenerationModelSecretClassifiesLookupErrors(t *testing.T) {
 }
 
 func TestCreateGenerationJobUsesOnlyOriginalModelSecret(t *testing.T) {
+	for _, key := range []string{"api-key", "ca_cert"} {
+		t.Run(key, func(t *testing.T) {
+			testGenerationJobModelSecret(t, key)
+		})
+	}
+}
+
+func testGenerationJobModelSecret(t *testing.T, secretKey string) {
+	t.Helper()
 	const tenant = "tenant-a"
 	const secretName = "generator-auth"
+	const goal = "Assess safe tool use"
 	budget := loop.DefaultPresets()[loop.EffortStandard]
 	evaluation, err := generation.NewJob("generation-job", tenant, "user-a", api.CollectionGenerationRequest{
-		EvaluationGoal: "Assess safe tool use",
+		EvaluationGoal: goal,
 		Model: api.ModelRef{
 			URL: "http://model.example/v1", Name: "generator",
 			Auth: &api.ModelAuth{SecretRef: secretName},
@@ -1463,10 +1474,11 @@ func TestCreateGenerationJobUsesOnlyOriginalModelSecret(t *testing.T) {
 	}
 	client := fake.NewSimpleClientset(&corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: tenant},
-		Data:       map[string][]byte{"generator_api-key": []byte("fixture-key")},
+		Data:       map[string][]byte{secretKey: []byte("fixture-key")},
 	})
+	var logs strings.Builder
 	runtime := &K8sRuntime{
-		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		logger:        slog.New(slog.NewTextHandler(&logs, nil)),
 		helper:        &KubernetesHelper{clientset: client},
 		serviceConfig: &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 	}
@@ -1497,6 +1509,26 @@ func TestCreateGenerationJobUsesOnlyOriginalModelSecret(t *testing.T) {
 	worker := spec.Containers[0]
 	if findVolumeMount(worker.VolumeMounts, modelAuthVolumeName) != nil || findVolumeMount(worker.VolumeMounts, modelInternalAuthVolumeName) != nil {
 		t.Fatal("generation worker must not mount any model Secret")
+	}
+	configMaps, err := client.CoreV1().ConfigMaps(tenant).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(configMaps.Items) != 1 {
+		t.Fatalf("expected one job ConfigMap, got %d", len(configMaps.Items))
+	}
+	if !strings.Contains(logs.String(), "kind=ConfigMap name="+configMaps.Items[0].Name+" namespace="+tenant) ||
+		strings.Contains(logs.String(), goal) {
+		t.Fatal("ConfigMap log must identify the resource without logging the generation goal")
+	}
+	data := configMaps.Items[0].Data[sidecarConfigFileName]
+	var sidecarConfig config.SidecarConfig
+	if err := json.Unmarshal([]byte(data), &sidecarConfig); err != nil {
+		t.Fatal(err)
+	}
+	if sidecarConfig.Model == nil || sidecarConfig.Model.UseDefaultAPIKey != (secretKey == "api-key") ||
+		sidecarConfig.Model.AuthSecretMountPath != modelAuthMountPath || strings.Contains(data, "fixture-key") {
+		t.Fatal("generation sidecar config must select the mounted api-key without embedding its value")
 	}
 }
 
@@ -2989,6 +3021,9 @@ func TestModelAuthCombinations(t *testing.T) {
 			}
 
 			sidecarCfg := cm.Data["sidecar_config.json"]
+			if strings.Contains(sidecarCfg, "use_default_api_key") {
+				t.Error("evaluation adapters must keep explicit credential-reference selection")
+			}
 			if strings.TrimSpace(evaluation.Model.URL) != "" {
 				// adapter URL routes through the sidecar when a model URL is present
 				if strings.Contains(cm.Data["job.json"], "model.example.com") {
@@ -3187,6 +3222,6 @@ func TestModelAuthCombinations(t *testing.T) {
 	}
 }
 
-func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _ *api.OCIArtifactReference) error {
+func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _, _ *api.OCIArtifactReference) error {
 	return nil
 }

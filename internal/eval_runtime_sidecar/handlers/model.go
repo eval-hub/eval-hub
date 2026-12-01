@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"strings"
 
@@ -20,7 +19,7 @@ import (
 // to real credentials, injects the SA token for all other requests (replacing adapter
 // placeholders such as "Bearer local"), and forwards explicit hardcoded tokens sent as
 // "Bearer token:<secret>".
-func newModelProxy(config *config.Config, logger *slog.Logger) (*httputil.ReverseProxy, error) {
+func newModelProxy(config *config.Config, logger *slog.Logger) (http.Handler, error) {
 	if config == nil || config.Sidecar == nil || config.Sidecar.Model == nil {
 		return nil, nil
 	}
@@ -45,7 +44,16 @@ func newModelProxy(config *config.Config, logger *slog.Logger) (*httputil.Revers
 
 	rp := proxy.NewModelReverseProxy(target, modelHTTPClient, logger, secretMountPath, ServiceAccountAuthFileDefault)
 	logger.Info("Model proxy enabled", "url", targetURL)
-	return rp, nil
+	if !mc.UseDefaultAPIKey {
+		return rp, nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			r = r.Clone(r.Context())
+			r.Header.Set("Authorization", "Bearer api-key:ref")
+		}
+		rp.ServeHTTP(w, r)
+	}), nil
 }
 
 // newLocalModelProxy creates a reverse proxy for local mode that routes /model/<job-id>/<path>
