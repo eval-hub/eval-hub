@@ -7006,6 +7006,8 @@
               "prompt_injection",
               "exfiltration",
               "topic_relevance",
+              "unsupported_language",
+              "unsafe_output",
               "unsupported_capability"
             ],
             "description": "Required when code is guardrails_rejected; absent for other error codes."

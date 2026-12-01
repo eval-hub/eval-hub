@@ -131,7 +131,7 @@ type CollectionGenerationResult struct {
 type CollectionGenerationError struct {
 	Code     string `json:"code" validate:"required,oneof=guardrails_rejected guardrails_unavailable model_failed tool_failed validation_failed no_relevant_benchmarks timeout launch_failed workload_failed"`
 	Message  string `json:"message" validate:"required,min=1"`
-	Category string `json:"category,omitempty" validate:"omitempty,oneof=prompt_injection exfiltration topic_relevance unsupported_capability"`
+	Category string `json:"category,omitempty" validate:"omitempty,oneof=prompt_injection exfiltration topic_relevance unsupported_language unsafe_output unsupported_capability"`
 }
 
 // CollectionGenerationResource is the public pollable view of a generation job.

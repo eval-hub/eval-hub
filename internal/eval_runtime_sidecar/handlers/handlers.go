@@ -18,6 +18,7 @@ import (
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_runtime_sidecar/proxy"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/internal/runtimeenv"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
@@ -32,7 +33,8 @@ type Handlers struct {
 	ociProxy         *httputil.ReverseProxy
 	ociTokenProducer *proxy.OCITokenProducer // created once at startup for OCI auth
 	ociRepository    string                  // from job spec; used to route requests to /registry/{ociRepository}
-	modelProxy       http.Handler            // k8s: credential-injection proxy; local: per-job routing proxy
+	guardrails       http.Handler
+	modelProxy       http.Handler // k8s: credential-injection proxy; local: per-job routing proxy
 
 	// gitSHA is the commit SHA from .git-metadata (isGitJob only). Best-effort load in New();
 	// if still empty, tryLoadGitSHA retries on each events POST until success, then the value
@@ -88,6 +90,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*Handler
 		ociTokenProducer: ociTokenProducer,
 		ociRepository:    ociRepository,
 		modelProxy:       modelProxy,
+		guardrails:       newGuardrailsHandler(cfg.Sidecar.Guardrails, logger),
 	}
 
 	// Best-effort read of .git-metadata at startup for git-source jobs (KEP-753: init has
@@ -115,6 +118,14 @@ func (h *Handlers) HandleHealth(w http.ResponseWriter, _ *http.Request) {
 // For git-source jobs, it injects the resolved commit SHA into every BenchmarkStatusEvent POST.
 // The SHA is loaded from .git-metadata at startup when possible, and retried while still empty.
 func (h *Handlers) HandleProxyCall(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == guardrails.SidecarPath {
+		if h.guardrails == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		h.guardrails.ServeHTTP(w, r)
+		return
+	}
 	if h.isGitJob() && r.Method == http.MethodPost && isEventsPath(r.RequestURI) {
 		r = h.maybeInjectResolvedSHA(r)
 	}
