@@ -205,7 +205,7 @@ func callbackMetrics(t *testing.T) *metric.ManualReader {
 }
 
 type callbackMetric struct {
-	name, label string
+	name, tenant, label string
 }
 
 func assertCallbackMetrics(t *testing.T, reader *metric.ManualReader, baseline, want map[callbackMetric]int64) {
@@ -236,20 +236,27 @@ func readCallbackMetrics(t *testing.T, reader *metric.ManualReader) map[callback
 			case "evalhub.evaluation_job_completions", "evalhub.evaluation_job_actions", "evalhub.eval.job_state_transitions",
 				"evalhub.eval.active_jobs", "evalhub.eval.queue_depth", "evalhub.eval.benchmark_completions":
 				for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
-					var labelKey attribute.Key
-					switch m.Name {
-					case "evalhub.evaluation_job_actions", "evalhub.evaluation_job_completions", "evalhub.eval.active_jobs", "evalhub.eval.queue_depth":
-						labelKey = "tenant"
-					default:
-						labelKey = "status"
+					label := func(k attribute.Key) string {
+						value, _ := dp.Attributes.Value(k)
+						return value.AsString()
 					}
-					label, _ := dp.Attributes.Value(labelKey)
-					values[callbackMetric{m.Name, label.AsString()}] += dp.Value
+					key := callbackMetric{name: m.Name}
+					switch m.Name {
+					case "evalhub.evaluation_job_actions":
+						key.tenant, key.label = label("tenant"), label("action")
+					case "evalhub.evaluation_job_completions":
+						key.tenant, key.label = label("tenant"), label("state")
+					case "evalhub.eval.active_jobs", "evalhub.eval.queue_depth":
+						key.tenant = label("tenant")
+					default:
+						key.label = label("status")
+					}
+					values[key] += dp.Value
 				}
 			case "evalhub.eval.job_duration", "evalhub.eval.benchmark_duration":
 				for _, dp := range m.Data.(metricdata.Histogram[float64]).DataPoints {
 					label, _ := dp.Attributes.Value("provider")
-					values[callbackMetric{m.Name, label.AsString()}] += int64(dp.Count)
+					values[callbackMetric{name: m.Name, label: label.AsString()}] += int64(dp.Count)
 				}
 			}
 		}
@@ -311,12 +318,12 @@ func TestOverlappingEvaluationCancellations(t *testing.T) {
 			t.Errorf("runtime cleanup calls = %d, want 1", got)
 		}
 		assertCallbackMetrics(t, reader, baseline, map[callbackMetric]int64{
-			{"evalhub.evaluation_job_actions", callbackTenant.String()}:     1,
-			{"evalhub.evaluation_job_completions", callbackTenant.String()}: 1,
-			{"evalhub.eval.job_state_transitions", "cancelled"}:             1,
-			{"evalhub.eval.active_jobs", callbackTenant.String()}:           -1,
-			{"evalhub.eval.queue_depth", callbackTenant.String()}:           -1,
-			{"evalhub.eval.job_duration", "provider-a"}:                     1,
+			{name: "evalhub.evaluation_job_actions", tenant: callbackTenant.String(), label: "cancelled"}:     1,
+			{name: "evalhub.evaluation_job_completions", tenant: callbackTenant.String(), label: "cancelled"}: 1,
+			{name: "evalhub.eval.job_state_transitions", label: "cancelled"}:                                  1,
+			{name: "evalhub.eval.active_jobs", tenant: callbackTenant.String()}:                               -1,
+			{name: "evalhub.eval.queue_depth", tenant: callbackTenant.String()}:                               -1,
+			{name: "evalhub.eval.job_duration", label: "provider-a"}:                                          1,
 		})
 	})
 }
@@ -326,7 +333,7 @@ func TestOverlappingBenchmarkCallbacks(t *testing.T) {
 		t.Run(transport, func(t *testing.T) {
 			t.Run("terminal processing", func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					testTerminalCallbackOverlap(t, newCallbackStorage(t), transport)
+					testTerminalCallbackOverlap(t, newCallbackStorage(t), transport, nil)
 				})
 			})
 			t.Run("delayed running metrics", func(t *testing.T) {
@@ -343,48 +350,30 @@ func TestOverlappingBenchmarkCallbacks(t *testing.T) {
 	})
 	t.Run("unavailable handoff", func(t *testing.T) {
 		for _, tc := range []struct {
-			name string
-			job  *api.EvaluationJobResource
-			err  error
+			name      string
+			transport string
+			failure   callbackHandoffFailure
 		}{
-			{name: "read error", err: errors.New("read failed")},
-			{name: "nil job"},
-			{name: "nil status", job: &api.EvaluationJobResource{}},
+			{name: "http read error", transport: "http", failure: callbackHandoffFailure{err: errors.New("read failed")}},
+			{name: "runtime read error", transport: "runtime", failure: callbackHandoffFailure{err: errors.New("read failed")}},
+			{name: "nil job", transport: "runtime"},
+			{name: "nil status", transport: "runtime", failure: callbackHandoffFailure{job: &api.EvaluationJobResource{}}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					store := newCallbackStorage(t)
-					newCallbackJob(t, store, api.OverallStatePending, 1)
-					reader := callbackMetrics(t)
-					metrics.IncActiveJobs(context.Background(), callbackTenant.String())
-					metrics.IncQueueDepth(context.Background(), callbackTenant.String())
-					baseline := readCallbackMetrics(t, reader)
-					effects := &callbackEffects{}
-					h := callbackHandlers(t, callbackStorage{Storage: store, onRead: func(context.Context, *api.EvaluationJobResource, error) (*api.EvaluationJobResource, error) {
-						return tc.job, tc.err
-					}}, effects)
-					// A local callback can omit the tenant. Metrics still use the stored job's tenant.
-					ctx := executioncontext.NewExecutionContext(context.Background(), "event", slog.New(slog.DiscardHandler), "owner", "")
-					runtime := handlers.NewRuntimeStorageForTest(h, ctx)
-					if err := runtime.UpdateEvaluationJob(callbackJobID, callbackEvent(0, api.StateCompleted)); err != nil {
-						t.Fatal(err)
-					}
-					synctest.Wait()
-					assertCallbackMetrics(t, reader, baseline, map[callbackMetric]int64{
-						{"evalhub.evaluation_job_completions", callbackTenant.String()}: 1,
-						{"evalhub.eval.active_jobs", callbackTenant.String()}:           -1,
-						{"evalhub.eval.queue_depth", callbackTenant.String()}:           -1,
-					})
-					if effects.exports.Load() != 0 || effects.logFetches.Load() != 0 || len(effects.violations) != 0 {
-						t.Fatal("terminal work ran without a usable handoff read")
-					}
+					testTerminalCallbackOverlap(t, newCallbackStorage(t), tc.transport, &tc.failure)
 				})
 			})
 		}
 	})
 }
 
-func testTerminalCallbackOverlap(t *testing.T, store abstractions.Storage, transport string) {
+type callbackHandoffFailure struct {
+	job *api.EvaluationJobResource
+	err error
+}
+
+func testTerminalCallbackOverlap(t *testing.T, store abstractions.Storage, transport string, failure *callbackHandoffFailure) {
 	t.Helper()
 	newCallbackJob(t, store, api.OverallStateRunning, 2)
 	reader := callbackMetrics(t)
@@ -394,14 +383,28 @@ func testTerminalCallbackOverlap(t *testing.T, store abstractions.Storage, trans
 	resume := sync.OnceFunc(func() { close(release) })
 	defer resume()
 	var outcomes [2]abstractions.EvaluationJobUpdateOutcome
+	handoffReads := 0
 	effects := &callbackEffects{}
-	h := callbackHandlers(t, callbackStorage{Storage: store, afterCommit: func(index int, outcome abstractions.EvaluationJobUpdateOutcome) {
-		outcomes[index] = outcome
-		if index == 0 {
-			close(committed)
-			<-release
-		}
-	}}, effects)
+	h := callbackHandlers(t, callbackStorage{
+		Storage: store,
+		afterCommit: func(index int, outcome abstractions.EvaluationJobUpdateOutcome) {
+			outcomes[index] = outcome
+			if index == 0 {
+				close(committed)
+				<-release
+			}
+		},
+		onRead: func(ctx context.Context, job *api.EvaluationJobResource, err error) (*api.EvaluationJobResource, error) {
+			// Leave the HTTP pre-read and the earlier callback's reads healthy.
+			if ctx.Value(callbackRequestKey{}) == 1 && outcomes[1].BecameTerminal() {
+				handoffReads++
+				if handoffReads == 1 && failure != nil {
+					return failure.job, failure.err
+				}
+			}
+			return job, err
+		},
+	}, effects)
 
 	aDone := make(chan error, 1)
 	go func() { aDone <- sendCallback(h, transport, callbackEvent(0, api.StateCompleted)) }()
@@ -416,6 +419,9 @@ func testTerminalCallbackOverlap(t *testing.T, store abstractions.Storage, trans
 		t.Fatalf("callback A: %v, callback B: %v", aErr, bErr)
 	}
 	synctest.Wait() // Both callbacks have returned and their async workers have finished.
+	if handoffReads != 1 {
+		t.Errorf("terminal handoff reads = %d, want 1", handoffReads)
+	}
 	assertCallbackOutcome(t, outcomes[0], api.OverallStateRunning, api.OverallStateRunning)
 	assertCallbackOutcome(t, outcomes[1], api.OverallStateRunning, api.OverallStateCompleted)
 
@@ -437,19 +443,23 @@ func testTerminalCallbackOverlap(t *testing.T, store abstractions.Storage, trans
 		if len(effects.phases) != 2 || effects.phases[0] != 1 || effects.phases[1] != 0 {
 			t.Errorf("phase notifications = %v, want one for each HTTP event", effects.phases)
 		}
-		if got := effects.exportSHA.Load(); got != callbackSHA {
-			t.Errorf("export saw resolved SHA %v, want %s", got, callbackSHA)
+		wantSHA := callbackSHA
+		if failure != nil {
+			wantSHA = "" // Snapshot predates SHA persistence.
+		}
+		if got := effects.exportSHA.Load(); got != wantSHA {
+			t.Errorf("export saw resolved SHA %v, want %q", got, wantSHA)
 		}
 	}
 	assertCallbackMetrics(t, reader, baseline, map[callbackMetric]int64{
-		{"evalhub.evaluation_job_completions", callbackTenant.String()}: 1,
-		{"evalhub.eval.job_state_transitions", "completed"}:             2,
-		{"evalhub.eval.active_jobs", callbackTenant.String()}:           -1,
-		{"evalhub.eval.job_duration", "provider-a"}:                     1,
-		{"evalhub.eval.job_duration", "provider-b"}:                     1,
-		{"evalhub.eval.benchmark_completions", "completed"}:             2,
-		{"evalhub.eval.benchmark_duration", "provider-a"}:               1,
-		{"evalhub.eval.benchmark_duration", "provider-b"}:               1,
+		{name: "evalhub.evaluation_job_completions", tenant: callbackTenant.String(), label: "completed"}: 1,
+		{name: "evalhub.eval.job_state_transitions", label: "completed"}:                                  2,
+		{name: "evalhub.eval.active_jobs", tenant: callbackTenant.String()}:                               -1,
+		{name: "evalhub.eval.job_duration", label: "provider-a"}:                                          1,
+		{name: "evalhub.eval.job_duration", label: "provider-b"}:                                          1,
+		{name: "evalhub.eval.benchmark_completions", label: "completed"}:                                  2,
+		{name: "evalhub.eval.benchmark_duration", label: "provider-a"}:                                    1,
+		{name: "evalhub.eval.benchmark_duration", label: "provider-b"}:                                    1,
 	})
 }
 
@@ -483,13 +493,13 @@ func testDelayedRunningMetrics(t *testing.T, store abstractions.Storage, transpo
 	assertCallbackOutcome(t, outcomes[0], api.OverallStatePending, api.OverallStateRunning)
 	assertCallbackOutcome(t, outcomes[1], api.OverallStateRunning, api.OverallStateCompleted)
 	assertCallbackMetrics(t, reader, baseline, map[callbackMetric]int64{
-		{"evalhub.evaluation_job_completions", callbackTenant.String()}: 1,
-		{"evalhub.eval.job_state_transitions", "running"}:               1,
-		{"evalhub.eval.job_state_transitions", "completed"}:             1,
-		{"evalhub.eval.active_jobs", callbackTenant.String()}:           -1,
-		{"evalhub.eval.queue_depth", callbackTenant.String()}:           -1,
-		{"evalhub.eval.job_duration", "provider-a"}:                     1,
-		{"evalhub.eval.benchmark_completions", "completed"}:             1,
+		{name: "evalhub.evaluation_job_completions", tenant: callbackTenant.String(), label: "completed"}: 1,
+		{name: "evalhub.eval.job_state_transitions", label: "running"}:                                    1,
+		{name: "evalhub.eval.job_state_transitions", label: "completed"}:                                  1,
+		{name: "evalhub.eval.active_jobs", tenant: callbackTenant.String()}:                               -1,
+		{name: "evalhub.eval.queue_depth", tenant: callbackTenant.String()}:                               -1,
+		{name: "evalhub.eval.job_duration", label: "provider-a"}:                                          1,
+		{name: "evalhub.eval.benchmark_completions", label: "completed"}:                                  1,
 	})
 }
 
@@ -543,8 +553,8 @@ func testPendingCallbackReads(t *testing.T, store abstractions.Storage) {
 	assertCallbackOutcome(t, outcomes[0], api.OverallStatePending, api.OverallStateRunning)
 	assertCallbackOutcome(t, outcomes[1], api.OverallStateRunning, api.OverallStateRunning)
 	assertCallbackMetrics(t, reader, baseline, map[callbackMetric]int64{
-		{"evalhub.eval.job_state_transitions", "running"}:     2,
-		{"evalhub.eval.queue_depth", callbackTenant.String()}: -1,
+		{name: "evalhub.eval.job_state_transitions", label: "running"}:      2,
+		{name: "evalhub.eval.queue_depth", tenant: callbackTenant.String()}: -1,
 	})
 }
 

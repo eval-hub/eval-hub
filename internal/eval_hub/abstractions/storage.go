@@ -138,6 +138,13 @@ type EvaluationJobUpdateOutcome struct {
 	Tenant        api.Tenant
 	PreviousState api.OverallState
 	NewState      api.OverallState
+	// TerminalJob is an optional snapshot from the transaction that made the job
+	// terminal, used for best-effort recovery of exports and other terminal work
+	// when the post-update read fails. It does not guarantee downstream success.
+	// Callers must treat it and its nested data as read-only.
+	// It may be nil even when BecameTerminal returns true and does not reflect
+	// subsequent database writes, such as resolved SHA persistence.
+	TerminalJob *api.EvaluationJobResource
 }
 
 // BecameTerminal reports whether the update moved the job from a non-terminal state to a terminal state.

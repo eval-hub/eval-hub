@@ -351,6 +351,9 @@ func (s *sqlStorage) UpdateEvaluationJobWithOutcome(id string, runStatus *api.St
 				PreviousState: previousState,
 				NewState:      job.Status.State,
 			}
+			if updateOutcome.BecameTerminal() {
+				updateOutcome.TerminalJob = job
+			}
 			committedGenerationState = event.Status
 			return nil
 		}
@@ -450,10 +453,17 @@ func (s *sqlStorage) UpdateEvaluationJobWithOutcome(id string, runStatus *api.St
 			PreviousState: previousState,
 			NewState:      overallState,
 		}
+		if updateOutcome.BecameTerminal() {
+			updateOutcome.TerminalJob = job
+		}
 		return nil
 	})
 	if err != nil {
 		return abstractions.EvaluationJobUpdateOutcome{}, err
+	}
+	if job := updateOutcome.TerminalJob; job != nil {
+		// Match read-path normalization for the fallback snapshot only; the persisted row is unchanged.
+		backfillMetricsSchema(job.Results)
 	}
 	if committedGenerationState != "" {
 		// The caller uses the persisted state for runtime phase notifications.
