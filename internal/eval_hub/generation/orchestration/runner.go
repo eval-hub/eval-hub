@@ -167,8 +167,16 @@ func (s *session) run(ctx context.Context, snapshot generation.JobConfig, budget
 	if err != nil {
 		return generationFailure{code: "validation_failed"}
 	}
+	if err := s.checkOutput(ctx, result); err != nil {
+		return err
+	}
+	s.proposal = result
+	return ctx.Err()
+}
+
+func (s *session) checkOutput(ctx context.Context, result api.CollectionGenerationResult) error {
 	// Check the normalized collection and explanation exactly once. YAML is
-	// validated against the collection above, and actions are service-owned.
+	// validated against the collection, and actions are service-owned.
 	text, err := json.Marshal(struct {
 		Collection  api.CollectionConfig                `json:"collection"`
 		Rationale   string                              `json:"rationale"`
@@ -177,11 +185,7 @@ func (s *session) run(ctx context.Context, snapshot generation.JobConfig, budget
 	if err != nil || len(text) > guardrails.MaxTextBytes {
 		return generationFailure{code: "guardrails_unavailable"}
 	}
-	if err := checkGuardrail(ctx, s.runner.OutputGuardrail, guardrails.OutputRole, string(text)); err != nil {
-		return err
-	}
-	s.proposal = result
-	return ctx.Err()
+	return checkGuardrail(ctx, s.runner.OutputGuardrail, guardrails.OutputRole, string(text))
 }
 
 func checkGuardrail(ctx context.Context, check Guardrail, role, text string) error {

@@ -522,3 +522,32 @@ func TestGuardrailsHTTPClientRequiresConfiguredTLSAndRejectsRedirects(t *testing
 		t.Fatalf("status = %d, want unfollowed redirect", res.StatusCode)
 	}
 }
+
+func TestGuardrailsHTTPClientReportsInvalidConfiguration(t *testing.T) {
+	ca := filepath.Join(t.TempDir(), "invalid-ca.crt")
+	if err := os.WriteFile(ca, []byte("not a PEM certificate"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, reason string
+		change       func(*config.SidecarGuardrailsConfig)
+	}{
+		{"endpoint", "internal Kubernetes HTTPS Service origin", func(c *config.SidecarGuardrailsConfig) { c.Endpoint = "https://outside.invalid" }},
+		{"policy", "policy requires a version and distinct flow names", func(c *config.SidecarGuardrailsConfig) { c.Policy.Version = "" }},
+		{"missing token path", "CA and credential file paths are required", func(c *config.SidecarGuardrailsConfig) { c.TokenPath = "" }},
+		{"timeout", "timeout must be between", func(c *config.SidecarGuardrailsConfig) { c.Timeout = 2 * guardrails.MaxTimeout }},
+		{"invalid CA bundle", "contains no valid PEM certificates", func(*config.SidecarGuardrailsConfig) {}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := &config.SidecarGuardrailsConfig{
+				Endpoint: guardrailstest.Settings().Endpoint, Policy: guardrailstest.Settings().Policy,
+				CACertPath: ca, TokenPath: "service-account.jwt", Timeout: time.Second,
+			}
+			tc.change(settings)
+			client, err := NewGuardrailsHTTPClient(settings)
+			if client != nil || !errors.Is(err, guardrails.ErrUnavailable) || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("client=%v error=%v, want %q", client, err, tc.reason)
+			}
+		})
+	}
+}

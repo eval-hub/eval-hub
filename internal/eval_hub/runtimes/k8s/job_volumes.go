@@ -241,8 +241,8 @@ func buildRuntimeContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]
 
 const (
 	guardrailCredentialsVolumeName = "generation-guardrails"
-	guardrailCredentialsMountPath  = "/var/run/secrets/evalhub/guardrails"
-	guardrailTokenKey              = "token"
+	guardrailsMountDir             = "/var/run/secrets/evalhub/guardrails"
+	guardrailJWTFileName           = "service-account.jwt"
 	guardrailCAKey                 = "ca-bundle.crt"
 )
 
@@ -303,7 +303,7 @@ func buildSidecarContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]
 			VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
 				Sources: []corev1.VolumeProjection{
 					{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-						Audience: safety.Endpoint, ExpirationSeconds: &expiration, Path: guardrailTokenKey,
+						Audience: safety.Endpoint, ExpirationSeconds: &expiration, Path: guardrailJWTFileName,
 					}},
 					{ConfigMap: &corev1.ConfigMapProjection{
 						LocalObjectReference: corev1.LocalObjectReference{Name: safety.CAConfigMap},
@@ -313,7 +313,7 @@ func buildSidecarContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]
 			}},
 		})
 		volumeMounts = append(volumeMounts, corev1.VolumeMount{
-			Name: guardrailCredentialsVolumeName, MountPath: guardrailCredentialsMountPath, ReadOnly: true,
+			Name: guardrailCredentialsVolumeName, MountPath: guardrailsMountDir, ReadOnly: true,
 		})
 	}
 

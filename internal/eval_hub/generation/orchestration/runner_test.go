@@ -14,6 +14,7 @@ import (
 	"github.com/eval-hub/eval-hub/internal/agent/loop"
 	"github.com/eval-hub/eval-hub/internal/collectiondesign"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
@@ -973,5 +974,17 @@ func TestBoundedRationaleReportsOmittedRuntimeNotes(t *testing.T) {
 	if len(rationale) > generation.MaxRationaleBytes || !strings.HasPrefix(rationale, modelRationale) ||
 		!strings.Contains(rationale, notes[0]) || !strings.Contains(rationale, "Additional runtime guidance exceeded the size limit") {
 		t.Fatal("runtime notes must be bounded with complete entries and an omission notice")
+	}
+}
+
+func TestOutputGuardrailRejectsOversizedProposal(t *testing.T) {
+	output := api.CollectionGenerationResult{Rationale: strings.Repeat("a", guardrails.MaxTextBytes)}
+	s := session{runner: Runner{OutputGuardrail: func(context.Context, string) (string, error) {
+		t.Fatal("oversized proposal reached the guardrail service")
+		return "", nil
+	}}}
+	var failure generationFailure
+	if err := s.checkOutput(t.Context(), output); !errors.As(err, &failure) || failure.code != "guardrails_unavailable" {
+		t.Fatalf("oversized output was not rejected: %v", err)
 	}
 }

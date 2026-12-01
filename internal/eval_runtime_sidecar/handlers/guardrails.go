@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -18,11 +19,16 @@ type guardrailsHandler struct {
 	client *http.Client
 }
 
-func newGuardrailsHandler(settings *config.SidecarGuardrailsConfig) http.Handler {
+func newGuardrailsHandler(settings *config.SidecarGuardrailsConfig, logger *slog.Logger) http.Handler {
 	if settings == nil {
 		return nil
 	}
-	client, _ := proxy.NewGuardrailsHTTPClient(settings)
+	client, err := proxy.NewGuardrailsHTTPClient(settings)
+	if err != nil {
+		// Keep callbacks working so the worker can record a terminal failure.
+		logger.Error("Could not initialize collection-generation guardrails client",
+			"reason", err.Error(), "ca_cert_path", settings.CACertPath, "timeout", settings.Timeout)
+	}
 	return &guardrailsHandler{config: settings, client: client}
 }
 

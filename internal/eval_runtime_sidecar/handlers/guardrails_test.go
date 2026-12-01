@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/guardrails"
@@ -19,11 +21,16 @@ import (
 
 func TestGuardrailSidecarRouteAndCredentialIsolation(t *testing.T) {
 	var upstreamCalls atomic.Int32
+	var serviceDown atomic.Bool
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamCalls.Add(1)
 		if r.URL.RequestURI() != guardrails.NeMoPath || r.Method != http.MethodPost ||
 			r.Header.Get("Authorization") != "Bearer projected-guardrail-token" || r.Header.Get("X-Tenant") != "" {
 			t.Error("guardrail sidecar forwarded an incorrect request or credential")
+		}
+		if serviceDown.Load() {
+			http.Error(w, "private upstream details", http.StatusBadGateway)
+			return
 		}
 		_, _ = io.WriteString(w, `{"status":"blocked","rails_status":{"topic":{"status":"blocked"}},"messages":[{"index":0,"role":"user","rails":{"topic":{"status":"blocked"}}}]}`)
 	}))
@@ -80,6 +87,14 @@ func TestGuardrailSidecarRouteAndCredentialIsolation(t *testing.T) {
 	if modelCalls != 1 || upstreamCalls.Load() != 1 {
 		t.Fatalf("model calls = %d, guardrail calls = %d", modelCalls, upstreamCalls.Load())
 	}
+	serviceDown.Store(true)
+	failed := httptest.NewRequest(http.MethodPost, guardrails.SidecarPath, bytes.NewReader(body))
+	failed.RemoteAddr = "127.0.0.1:8080"
+	unavailable := httptest.NewRecorder()
+	h.HandleProxyCall(unavailable, failed)
+	if unavailable.Code != http.StatusServiceUnavailable || unavailable.Body.Len() != 0 || upstreamCalls.Load() != 2 {
+		t.Fatal("upstream failure did not return a redacted 503")
+	}
 	if err := os.Remove(token); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +102,7 @@ func TestGuardrailSidecarRouteAndCredentialIsolation(t *testing.T) {
 	r.RemoteAddr = "127.0.0.1:8080"
 	w := httptest.NewRecorder()
 	h.HandleProxyCall(w, r)
-	if w.Code != 503 || upstreamCalls.Load() != 1 {
+	if w.Code != 503 || upstreamCalls.Load() != 2 {
 		t.Fatal("missing projection did not fail closed before upstream request")
 	}
 	h.guardrails = nil
@@ -95,5 +110,26 @@ func TestGuardrailSidecarRouteAndCredentialIsolation(t *testing.T) {
 	h.HandleProxyCall(w, r)
 	if w.Code != 404 || modelCalls != 1 {
 		t.Fatal("unconfigured sidecar forwarded a guardrail request")
+	}
+}
+
+func TestGuardrailClientStartupFailureIsLoggedAndRouteRemainsAvailable(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	settings := &config.SidecarGuardrailsConfig{
+		Endpoint: guardrailstest.Settings().Endpoint, Policy: guardrailstest.Settings().Policy,
+		CACertPath: filepath.Join(t.TempDir(), "missing-ca.crt"), TokenPath: "private-credential-path", Timeout: time.Second,
+	}
+	handler := newGuardrailsHandler(settings, logger)
+	if !strings.Contains(logs.String(), "could not read the guardrails CA bundle") ||
+		!strings.Contains(logs.String(), "missing-ca.crt") || strings.Contains(logs.String(), settings.TokenPath) {
+		t.Fatalf("startup diagnostic lacks actionable, redacted CA context: %s", logs.String())
+	}
+	r := httptest.NewRequest(http.MethodPost, guardrails.SidecarPath, strings.NewReader(`{"text":"private goal"}`))
+	r.RemoteAddr = "127.0.0.1:8080"
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || w.Body.Len() != 0 || strings.Contains(logs.String(), "private goal") {
+		t.Fatal("unavailable route exposed request contents or returned an unexpected status")
 	}
 }

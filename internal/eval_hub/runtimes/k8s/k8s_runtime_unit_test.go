@@ -1511,7 +1511,7 @@ func testGenerationJobModelSecret(t *testing.T, secretKey string) {
 		t.Fatal("generation sidecar must retain the model Secret mount")
 	}
 	guardrailMount := findVolumeMount(sidecar.VolumeMounts, guardrailCredentialsVolumeName)
-	if guardrailMount == nil || !guardrailMount.ReadOnly || guardrailMount.MountPath != guardrailCredentialsMountPath {
+	if guardrailMount == nil || !guardrailMount.ReadOnly || guardrailMount.MountPath != guardrailsMountDir {
 		t.Fatal("guardrail credential projection missing from generation sidecar")
 	}
 	var projection *corev1.ProjectedVolumeSource
@@ -1524,7 +1524,7 @@ func testGenerationJobModelSecret(t *testing.T, secretKey string) {
 		t.Fatal("guardrail projected sources missing")
 	}
 	token, ca := projection.Sources[0].ServiceAccountToken, projection.Sources[1].ConfigMap
-	if token == nil || token.Audience != settings.Endpoint || token.Path != guardrailTokenKey || token.ExpirationSeconds == nil || *token.ExpirationSeconds != 600 ||
+	if token == nil || token.Audience != settings.Endpoint || token.Path != guardrailJWTFileName || token.ExpirationSeconds == nil || *token.ExpirationSeconds != 600 ||
 		ca == nil || ca.Name != settings.CAConfigMap || ca.Optional == nil || !*ca.Optional {
 		t.Fatal("guardrail trust projection does not use the dedicated audience and CA")
 	}
@@ -1552,7 +1552,7 @@ func testGenerationJobModelSecret(t *testing.T, secretKey string) {
 		t.Fatal(err)
 	}
 	if sidecarConfig.Guardrails == nil || sidecarConfig.Guardrails.Endpoint != settings.Endpoint || sidecarConfig.Guardrails.Policy != settings.Policy ||
-		sidecarConfig.Guardrails.TokenPath != guardrailCredentialsMountPath+"/"+guardrailTokenKey ||
+		sidecarConfig.Guardrails.TokenPath != guardrailsMountDir+"/"+guardrailJWTFileName ||
 		strings.Contains(configMaps.Items[0].Data[jobSpecFileName], settings.Endpoint) {
 		t.Fatal("guardrail endpoint and policy should be scoped to sidecar settings")
 	}
@@ -3254,4 +3254,30 @@ func TestModelAuthCombinations(t *testing.T) {
 
 func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _, _ *api.OCIArtifactReference) error {
 	return nil
+}
+
+func TestBuildGenerationJobRejectsMissingOrChangedGuardrailPolicy(t *testing.T) {
+	settings := guardrailstest.Settings()
+	job, err := generation.NewJob("generation-job", "tenant-a", "user-a", api.CollectionGenerationRequest{
+		EvaluationGoal: "Assess safe tool use",
+		Model:          api.ModelRef{URL: "http://model.example/v1", Name: "generator"},
+	}, "runner:v1", loop.DefaultPresets()[loop.EffortStandard], "", 24*time.Hour, time.Now().UTC(),
+		&generation.GuardrailSnapshot{Mode: guardrails.Required, PolicyVersion: settings.Policy.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := generation.RuntimeProviderForJob(&job.EvaluationJobConfig)
+	cfg := testJobServiceConfig()
+	if _, err := buildJobConfig(job, provider, &job.Benchmarks[0], 0, cfg, nil); err == nil || !strings.Contains(err.Error(), "no longer match the admitted policy") {
+		t.Fatalf("missing policy returned %v", err)
+	}
+	settings.Policy.Version = "fixture-v2"
+	cfg.Generation = &config.GenerationConfig{Guardrails: settings}
+	if _, err := buildJobConfig(job, provider, &job.Benchmarks[0], 0, cfg, nil); err == nil || !strings.Contains(err.Error(), "no longer match the admitted policy") {
+		t.Fatalf("changed policy returned %v", err)
+	}
+	job.Benchmarks[0].Parameters[generation.ConfigParameter] = "malformed snapshot"
+	if _, err := buildJobConfig(job, provider, &job.Benchmarks[0], 0, cfg, nil); err == nil || !strings.Contains(err.Error(), "snapshot is malformed") {
+		t.Fatalf("malformed snapshot returned %v", err)
+	}
 }

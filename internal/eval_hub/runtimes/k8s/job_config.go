@@ -363,9 +363,6 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 			return nil, err
 		}
 		if snapshot.Guardrails != nil && snapshot.Guardrails.Mode == guardrails.Required {
-			if serviceConfig == nil {
-				return nil, fmt.Errorf("generation guardrail deployment settings are missing")
-			}
 			settings, ready := serviceConfig.Generation.EffectiveGuardrails()
 			if !ready || settings.Mode != guardrails.Required || settings.Policy.Version != snapshot.Guardrails.PolicyVersion {
 				return nil, fmt.Errorf("generation guardrail deployment settings no longer match the admitted policy")

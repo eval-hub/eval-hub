@@ -90,7 +90,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*Handler
 		ociTokenProducer: ociTokenProducer,
 		ociRepository:    ociRepository,
 		modelProxy:       modelProxy,
-		guardrails:       newGuardrailsHandler(cfg.Sidecar.Guardrails),
+		guardrails:       newGuardrailsHandler(cfg.Sidecar.Guardrails, logger),
 	}
 
 	// Best-effort read of .git-metadata at startup for git-source jobs (KEP-753: init has

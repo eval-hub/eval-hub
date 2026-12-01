@@ -25,8 +25,8 @@ func sidecarForJobPod(cfg *config.Config, jc *jobConfig) (*config.SidecarConfig,
 		if settings := jc.generationGuardrails; settings != nil {
 			export.Guardrails = &config.SidecarGuardrailsConfig{
 				Endpoint: settings.Endpoint, Policy: settings.Policy, Timeout: settings.Timeout,
-				TokenPath:  guardrailCredentialsMountPath + "/" + guardrailTokenKey,
-				CACertPath: guardrailCredentialsMountPath + "/" + guardrailCAKey,
+				TokenPath:  guardrailsMountDir + "/" + guardrailJWTFileName,
+				CACertPath: guardrailsMountDir + "/" + guardrailCAKey,
 			}
 		}
 		if jc.evalHubURL != "" {

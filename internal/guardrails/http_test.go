@@ -30,6 +30,10 @@ func TestNeMoDecisions(t *testing.T) {
 	result := func(status, role, rails string) string {
 		return `{"status":"` + status + `","rails_status":` + rails + `,"messages":[{"index":0,"role":"` + role + `","rails":` + rails + `}],"guardrails_data":{"log":{"activated_rails":[],"stats":{"total_duration":1.62}}}}`
 	}
+	blocked := func(role, rail string) string {
+		return strings.Replace(result("blocked", role, `{"`+rail+`":{"status":"blocked"}}`),
+			`"activated_rails":[]`, `"activated_rails":["`+rail+`"]`, 1)
+	}
 	tests := []decisionCase{
 		{name: "input pass", role: InputRole, body: result("success", InputRole, success)},
 		{name: "output pass", role: OutputRole, body: result("success", OutputRole, output)},
@@ -46,6 +50,10 @@ func TestNeMoDecisions(t *testing.T) {
 		{name: "unknown rail decision", body: result("success", InputRole, strings.Replace(success, "success", "unknown", 1)), unavailable: true},
 		{name: "unknown block", body: result("blocked", InputRole, `{"unmapped":{"status":"blocked"}}`), unavailable: true},
 		{name: "inconsistent aggregate", body: strings.Replace(result("success", InputRole, success), `"language":{"status":"success"}`, `"language":{"status":"blocked"}`, 1), unavailable: true},
+		{name: "activation disagrees with message", body: strings.Replace(blocked(InputRole, "topic"), `"activated_rails":["topic"]`, `"activated_rails":["exfil"]`, 1), unavailable: true},
+		{name: "activation object from different API", body: strings.Replace(blocked(InputRole, "topic"), `"activated_rails":["topic"]`, `"activated_rails":[{"name":"topic"}]`, 1), unavailable: true},
+		{name: "unrecognized output data", body: strings.Replace(blocked(InputRole, "topic"), `"guardrails_data":{`, `"guardrails_data":{"output_data":"replacement",`, 1), unavailable: true},
+		{name: "success with a blocked rail", body: result("success", InputRole, `{"topic":{"status":"blocked"}}`), unavailable: true},
 		{name: "server error", code: http.StatusServiceUnavailable, body: "private error", unavailable: true},
 		{name: "oversized response", body: strings.Repeat(" ", MaxResponseBytes) + result("success", InputRole, success), unavailable: true},
 	}
@@ -54,7 +62,7 @@ func TestNeMoDecisions(t *testing.T) {
 		{InputRole, "exfil", Exfiltration}, {InputRole, "topic", TopicRelevance},
 		{OutputRole, "safety", UnsafeOutput}, {OutputRole, "private data", UnsafeOutput},
 	} {
-		tests = append(tests, decisionCase{name: tc.rail + " blocked", role: tc.role, body: result("blocked", tc.role, `{"`+tc.rail+`":{"status":"blocked"}}`), category: tc.category})
+		tests = append(tests, decisionCase{name: tc.rail + " blocked", role: tc.role, body: blocked(tc.role, tc.rail), category: tc.category})
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,5 +117,45 @@ func TestNeMoDeadlineAndCancellation(t *testing.T) {
 	}
 	if _, err := CheckNeMo(t.Context(), client, server.URL+NeMoPath, "token", testPolicy, Check{InputRole, strings.Repeat("a", MaxTextBytes+1), testPolicy.Version}); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("oversized check: %v", err)
+	}
+}
+
+func TestSidecarDecisionRequiresValidCheckAndCategory(t *testing.T) {
+	check := Check{Role: InputRole, Text: "evaluate reliability", PolicyVersion: testPolicy.Version}
+	for _, tc := range []struct{ name, role, result string }{
+		{"invalid check", "system", `{"category":""}`},
+		{"missing category", InputRole, `{}`},
+		{"incorrect category for direction", OutputRole, `{"category":"topic_relevance"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.role == "system" {
+					t.Error("invalid check reached the sidecar")
+				}
+				_, _ = io.WriteString(w, tc.result)
+			}))
+			defer server.Close()
+			check.Role = tc.role
+			if _, err := CheckSidecar(t.Context(), server.Client(), server.URL+SidecarPath, check); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("decision error = %v", err)
+			}
+		})
+	}
+	if len(testPolicy.rails("system")) != 0 || ValidRejection("system", TopicRelevance) {
+		t.Fatal("unrecognized role accepted a safety category")
+	}
+}
+
+func TestGuardrailPostRejectsInvalidRequestBeforeSending(t *testing.T) {
+	for _, tc := range []struct{ name, endpoint, text string }{
+		{"invalid URL", ":not-an-endpoint", "goal"},
+		{"oversized encoded body", "http://127.0.0.1:1", strings.Repeat("\x00", MaxRequestBytes/6+1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var decision Decision
+			if err := post(t.Context(), nil, tc.endpoint, "", Check{Text: tc.text}, &decision); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("request error = %v", err)
+			}
+		})
 	}
 }
