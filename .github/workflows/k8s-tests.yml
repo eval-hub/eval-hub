@@ -7,13 +7,17 @@ name: k8s-tests on Kind
 # The suite runs when a user with write access comments `/ok-to-test` on a pull request, and
 # only then: pushes do not start it, so to run it again after a push the command is repeated.
 # A comment from anyone else is ignored, and the pull request's code is never built for it.
-# `workflow_dispatch` is the other way in and always runs.
+# `workflow_dispatch` is the other way in and always runs. The `ok-to-test` label that
+# ok-to-test-admission.yml mirrors is for reading only, and is dropped on every new head.
 #
 # A comment event checks out the default branch and cannot report a check on the pull request,
-# so the authorize job looks up the pull request's head, and the gate job publishes its result
-# as the commit status "k8s-tests gate" on that head. To gate merges on it, require that status
-# in the branch protection rules: it is published only for an authorized run, and it succeeds
-# only when the suite succeeded.
+# so the authorize job looks up the pull request's head, and the run reports itself there as the
+# commit status "k8s-tests gate": pending when an admitted run starts, then the suite's result.
+# To gate merges on it, require that status in the branch protection rules - and note what that
+# means: admission is per head, so a required status wants a fresh `/ok-to-test` comment after
+# every push, and a pull request nobody admits (a dependency bump, say) waits at "Expected"
+# until someone comments. A run superseded by a newer comment publishes nothing, so the newer
+# run owns the result for that head.
 on:
   issue_comment:
     types: [created]
@@ -38,8 +42,13 @@ env:
   K8S_TESTS_REF: ${{ github.event.inputs.k8s_tests_ref || 'v0.1.0' }}
   OPERATOR_REPO_URL: https://github.com/trustyai-explainability/trustyai-service-operator.git
   # Pinned to commits rather than `main`: a merge in either repository would otherwise change this
-  # repository's check results with no change here. Bump them deliberately, and check that the
-  # operator still has the layout `check-operator-repo` expects.
+  # repository's check results with no change here. Bumping one is a deliberate act, so treat it as
+  # one: this workflow asserts the modular layout (`check-operator-repo --operator-arch modular`) and
+  # pins the serving-CRD decision (`--serving-crd never`), because the harness otherwise derives both
+  # from the checkout. A 3.6-or-earlier checkout needs the InferenceService CRD stand-in, without
+  # which both operators crash-loop on cache sync and every check times out; a pre-module one is a
+  # different deployment shape altogether. A bump onto either has to move those flags with it - see
+  # the `Confirm the operator checkout` step.
   OPERATOR_REF: ${{ github.event.inputs.trustyai_service_operator_ref || '5c8fade22739ceb2efd15897768965677ae7705f' }}
   # The registry flow builds one adapter image from this checkout; see ADAPTERS below.
   EVALHUB_CONTRIB_REPO_URL: https://github.com/eval-hub/eval-hub-contrib.git
@@ -97,6 +106,39 @@ jobs:
           echo "allowed=true" >> "${GITHUB_OUTPUT}"
           echo "head_sha=${head_sha}" >> "${GITHUB_OUTPUT}"
 
+  k8s-tests-pending:
+    name: k8s-tests pending
+    # The in-flight half of the status a reviewer and the merge gate read. The gate below
+    # publishes nothing for a cancelled run, so without this a superseded or timed-out head
+    # would keep whatever the previous run published, or fall back to "Expected". Published
+    # before the suite starts, and overwritten by its result. No checkout and no pull request
+    # code here: this job only calls the statuses API, which is why it may hold the write
+    # permission the suite job must not have.
+    if: >-
+      github.event_name == 'issue_comment' &&
+      needs.authorize.result == 'success' && needs.authorize.outputs.allowed == 'true'
+    needs: [authorize]
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    env:
+      HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
+      REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish the in-flight status on the pull request head
+        # A status call must never fail the suite it announces.
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          gh api "repos/${REPO}/statuses/${HEAD_SHA}" \
+            -f state=pending \
+            -f context="k8s-tests gate" \
+            -f description="The k8s-tests suite is running." \
+            -f target_url="${RUN_URL}" >/dev/null
+          echo "published pending for ${HEAD_SHA}"
+
   k8s-tests:
     name: k8s-tests on Kind
     # Runs only for an authorized `/ok-to-test` comment or a manual dispatch, which covers forks as
@@ -104,7 +146,9 @@ jobs:
     needs: [authorize]
     if: needs.authorize.outputs.allowed == 'true'
     runs-on: ubuntu-latest
-    # One suite run per pull request; a new `/ok-to-test` or dispatch cancels the run it supersedes.
+    # One suite run per pull request; a new `/ok-to-test` or dispatch cancels the run it supersedes,
+    # and the superseded run then publishes nothing (see k8s-tests-gate) so the newer one's status
+    # is the one that stands.
     concurrency:
       group: k8s-tests-${{ github.workflow }}-${{ github.event.issue.number || github.ref }}
       cancel-in-progress: true
@@ -238,8 +282,12 @@ jobs:
 
       - name: Confirm the operator checkout
         working-directory: ${{ runner.temp }}/k8s-tests
-        # Fails early, with a readable reason, when OPERATOR_REPO is not an operator checkout.
-        run: uv run k8s-tests check-operator-repo
+        # Fails early, with a readable reason, when OPERATOR_REPO is not an operator checkout, is
+        # not the modular layout this workflow pins, or is deployed with a different serving-CRD
+        # decision than the pin was checked against. Without the two flags the harness follows the
+        # checkout instead, so a bumped pin could change what is deployed and what the checks see
+        # without anything here failing.
+        run: uv run k8s-tests check-operator-repo --operator-arch modular --serving-crd never
 
       - name: Create the Kind cluster, build and push the images, deploy
         working-directory: ${{ runner.temp }}/k8s-tests
@@ -334,9 +382,11 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
   k8s-tests-gate:
-    # The status to require in branch protection: "k8s-tests gate" on the pull request head. It is
-    # published only for an authorized `/ok-to-test` comment, so an unrelated comment or an
-    # unauthorized one changes nothing, and a required status with no result waits until a run.
+    # The status to require in branch protection: "k8s-tests gate" on the pull request head. The
+    # pending half is published by k8s-tests-pending when an admitted run starts; this job publishes
+    # the result. It is published only for an authorized `/ok-to-test` comment, so an unrelated
+    # comment or an unauthorized one changes nothing, and a required status with no result waits
+    # until a run.
     name: k8s-tests gate
     if: >-
       always() && github.event_name == 'issue_comment' &&
@@ -353,15 +403,28 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Publish the gate result on the pull request head
+        # A cancelled run publishes nothing. concurrency cancels a superseded run, and the
+        # replacement publishes the result that stands for that head; a run that hits
+        # timeout-minutes is reported as cancelled too, so publishing either a pass or
+        # "still running" here would misreport a suite that never finished. The pending status
+        # from k8s-tests-pending, published when the run starts, is what keeps such a head
+        # visibly unresolved instead of settling on a stale result.
         run: |
           set -euo pipefail
-          if [ "${SUITE_RESULT}" = "success" ]; then
-            state=success
-            description="The k8s-tests suite passed."
-          else
-            state=failure
-            description="The k8s-tests suite did not pass (${SUITE_RESULT})."
-          fi
+          case "${SUITE_RESULT}" in
+            success)
+              state=success
+              description="The k8s-tests suite passed."
+              ;;
+            cancelled)
+              echo "not publishing: the suite was cancelled (superseded or timed out)"
+              exit 0
+              ;;
+            *)
+              state=failure
+              description="The k8s-tests suite did not pass (${SUITE_RESULT})."
+              ;;
+          esac
           gh api "repos/${REPO}/statuses/${HEAD_SHA}" \
             -f state="${state}" \
             -f context="k8s-tests gate" \
