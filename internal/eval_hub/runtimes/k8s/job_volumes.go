@@ -26,8 +26,15 @@ func mergeVolumesByName(slices ...[]corev1.Volume) []corev1.Volume {
 	return out
 }
 
-func testDataEmptyDirVolumeSource() *corev1.EmptyDirVolumeSource {
-	limit := resource.MustParse(defaultTestDataEmptyDirSizeLimit)
+// testDataEmptyDirVolumeSource sizes the test-data emptyDir from
+// cfg.testDataSizeLimit (service.init.test_data_size_limit), keeping the
+// historic default when unset so hand-built jobConfigs keep working.
+func testDataEmptyDirVolumeSource(cfg *jobConfig) *corev1.EmptyDirVolumeSource {
+	sizeLimit := defaultTestDataEmptyDirSizeLimit
+	if cfg != nil && cfg.testDataSizeLimit != "" {
+		sizeLimit = cfg.testDataSizeLimit
+	}
+	limit := resource.MustParse(sizeLimit)
 	return &corev1.EmptyDirVolumeSource{
 		SizeLimit: &limit,
 	}
@@ -205,7 +212,7 @@ func buildRuntimeContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]
 
 	if cfg.postProcessorDownloads != nil {
 		// Init owns writes; computation containers only read the staged inputs.
-		volumes = append(volumes, corev1.Volume{Name: postProcessorDataVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: testDataEmptyDirVolumeSource()}})
+		volumes = append(volumes, corev1.Volume{Name: postProcessorDataVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: testDataEmptyDirVolumeSource(cfg)}})
 		volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: postProcessorDataVolumeName, MountPath: shared.PostProcessorStagingRoot, ReadOnly: true})
 	}
 
@@ -436,7 +443,7 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 		volumes = append(volumes, corev1.Volume{
 			Name: testDataVolumeName,
 			VolumeSource: corev1.VolumeSource{
-				EmptyDir: testDataEmptyDirVolumeSource(),
+				EmptyDir: testDataEmptyDirVolumeSource(cfg),
 			},
 		})
 		volumes = append(volumes, corev1.Volume{
@@ -483,7 +490,7 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 			corev1.Volume{
 				Name: testDataVolumeName,
 				VolumeSource: corev1.VolumeSource{
-					EmptyDir: testDataEmptyDirVolumeSource(),
+					EmptyDir: testDataEmptyDirVolumeSource(cfg),
 				},
 			},
 			corev1.Volume{
@@ -549,7 +556,7 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 			corev1.Volume{
 				Name: testDataVolumeName,
 				VolumeSource: corev1.VolumeSource{
-					EmptyDir: testDataEmptyDirVolumeSource(),
+					EmptyDir: testDataEmptyDirVolumeSource(cfg),
 				},
 			},
 			corev1.Volume{
