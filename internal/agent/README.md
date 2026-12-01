@@ -55,16 +55,18 @@ one user message. Each model request also includes the registered tool definitio
   when it needs more evidence, and return one JSON proposal. The proposal
   includes a rationale and short reasons for selected and considered-but-rejected
   benchmarks. EvalHub handles calibration and supplies catalog-backed defaults.
-  [System prompt](../eval_hub/generation/orchestration/runner.go#L203) ·
+  [System prompt](../eval_hub/generation/orchestration/runner.go#L227) ·
   [Shared domain guidance](../collectiondesign/guidance.md?plain=1#L28)
 - **Remaining budget (system).** The runner updates the model call, iteration,
   tool call, and estimated token limits before each model request. The message
   asks the model to return a concise proposal once it has enough evidence.
   [Budget template](loop/runner.go#L542) · [Per-request update](loop/runner.go#L358)
 - **Job input (user).** EvalHub builds this JSON message for each job from the
-  evaluation goal, optional collection name and description, provider filter,
-  benchmark limit, strictness, and an initial page of eligible catalog evidence.
-  [Job input assembly](../eval_hub/generation/orchestration/runner.go#L179)
+  screened evaluation goal, provider filter, benchmark limit, strictness, and
+  an initial page of eligible catalog evidence. EvalHub applies any requested
+  collection name and description during validation and screens them with the
+  proposal before publishing it.
+  [Job input assembly](../eval_hub/generation/orchestration/runner.go#L201)
 - **Catalog tools (`tools`).** Fixed descriptions and argument schemas explain
   how to use `search_benchmarks`, `get_provider_details`, and `list_collections`.
   The model can choose which tools to call through `tool_choice: "auto"`.
@@ -72,7 +74,7 @@ one user message. Each model request also includes the registered tool definitio
 - **Draft correction (user).** If validation rejects a draft, EvalHub sends
   structured findings and asks for a complete replacement JSON proposal. The
   runner allows up to two corrections within the job budget.
-  [Correction template](../eval_hub/generation/orchestration/runner.go#L309) ·
+  [Correction template](../eval_hub/generation/orchestration/runner.go#L344) ·
   [Follow-up message](loop/runner.go#L151)
 
 ## Budgets and progress

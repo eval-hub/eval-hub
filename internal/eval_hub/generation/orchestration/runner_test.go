@@ -173,6 +173,9 @@ func TestRunnerCompletesPostableProposalWithoutModelToolCalls(t *testing.T) {
 			checkEqual(t, 3, len(request.Tools))
 			checkEqual(t, "medium", request.ReasoningEffort)
 			checkEqual(t, "generator", request.Model)
+			if strings.Contains(request.Messages[2].Content, "Requested title") || strings.Contains(request.Messages[2].Content, "Requested description") {
+				t.Fatal("unchecked collection metadata entered the model prompt")
+			}
 			if strings.Contains(request.Messages[2].Content, "private-secret") {
 				t.Fatalf("unexpected contents: %+v", request.Messages[2].Content)
 			}
