@@ -80,7 +80,7 @@ same PR, because the linter bundles an export-data importer that only understand
 standard-library data up to the Go release it shipped with. A pin that is too old
 fails `make lint` with `cannot decode "internal/goarch", export data version N is
 greater than maximum supported version M`, which looks like a pre-existing
-failure rather than a missing bump. As of `go 1.27.3`, `v2.15.0` is pinned and
+failure rather than a missing bump. As of `go 1.27.4`, `v2.15.0` is pinned and
 `v2.14.0` is the oldest release that works; confirm the target version before
 choosing a lower one.
 

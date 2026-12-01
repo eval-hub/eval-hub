@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Exercise the temporary collection-generation API fixture on an already
+# Exercise the collection-generation API on an already
 # deployed EvalHub kind cluster. This script does not build or deploy images.
 set -Eeuo pipefail
 umask 077
@@ -16,6 +16,7 @@ KUBECONFIG_FILE="${EVALHUB_KUBECONFIG_FILE:-${XDG_CONFIG_HOME:-${HOME}/.config}/
 RUNTIME_STATE_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/evalhub/kubeconfigs/${KIND_CLUSTER_NAME}.runtime"
 API_BASE_URL="${EVALHUB_API_BASE_URL:-https://127.0.0.1:${EVALHUB_HOST_PORT}}"
 API_BASE_URL="${API_BASE_URL%/}"
+GENERATION_ROUTE=/api/v1/evaluations/collections/generation
 NAMESPACE=system
 SERVICE_ACCOUNT=evalhub-local-service
 WORK_DIR=""
@@ -32,13 +33,13 @@ fail() {
 
 usage() {
   cat <<'USAGE'
-Usage: ./examples/generation/demo.sh [--help]
+Usage: ./examples/generation/demo.sh REQUEST.json
 
-Exercises the temporary collection-generation mock API against an already
-deployed EvalHub kind cluster. It checks the documented 503 response when the
-mock switch is absent, submits a generation with a caller-supplied model,
-polls its Location, and checks delete/unknown-ID behavior. It creates no
-collection or evaluation job and does not build, push, or deploy images.
+Submits a dry-run collection generation to an already deployed EvalHub
+kind cluster with a configured generation worker and guardrails. Polls the
+returned Location for up to five minutes, prints the completed proposal,
+and deletes the retained generation job. The request file must supply the
+evaluation goal and a generator model endpoint reachable by the worker.
 
 Inputs (also accepted as environment variables):
   KIND_CLUSTER_NAME             kind cluster (default: evalhub-dev)
@@ -184,100 +185,40 @@ api_request() {
   fi
 }
 
-check_not_configured_response() {
-  api_request GET "/api/v1/evaluations/collections/generation/550e8400-e29b-41d4-a716-446655440099" 503 "$WORK_DIR/not-configured.json"
-  jq -e '.message_code == "collection_generation_not_configured"' "$WORK_DIR/not-configured.json" >/dev/null ||
-    fail "No-mock response did not match the documented 503 error."
-  log PASS "Omitting mock returns the documented 503 collection_generation_not_configured response."
-}
-
-create_generation() {
-  jq -n '{evaluation_goal:"Assess safe tool use and reasoning",collection_name:"Mock generated collection",collection_description:"Temporary stateless collection-generation fixture.",model:{name:"fixture-generator",url:"https://generator.example/v1"},max_benchmarks:2,strictness:"moderate",generation_effort:"standard"}' \
-    >"$WORK_DIR/generation-request.json"
-  api_request POST '/api/v1/evaluations/collections/generation?mock=true' 202 \
-    "$WORK_DIR/generation-create.json" "$WORK_DIR/generation-request.json"
-  jq -e '.resource.id != null and .request.evaluation_goal == "Assess safe tool use and reasoning" and .request.collection_name == "Mock generated collection" and .request.collection_description == "Temporary stateless collection-generation fixture." and .request.model.name == "fixture-generator" and .request.model.url == "https://generator.example/v1" and .request.max_benchmarks == 2 and .request.strictness == "moderate" and .request.generation_effort == "standard" and .status.state == "pending" and has("result") == false' \
-    "$WORK_DIR/generation-create.json" >/dev/null || fail "POST response did not match the pending CollectionGenerationResource contract."
-  local location
+run_generation() {
+  local request_file="$1" id location state
+  api_request POST "$GENERATION_ROUTE" 202 "$WORK_DIR/create.json" "$request_file"
+  id="$(jq -er '.resource.id' "$WORK_DIR/create.json")" ||
+    fail "POST response omitted resource.id."
   location="$(awk 'tolower($1) == "location:" { sub(/\r$/, "", $2); print $2; exit }' "$WORK_DIR/headers")"
-  [[ "$location" == /api/v1/evaluations/collections/generation/*\?mock=complete ]] ||
-    fail "POST response Location is missing or is not a mock polling URL."
-  log PASS "POST returned HTTP 202 with normalized request, pending state, and a Location polling URL."
-  printf '%s\n' "$location" >"$WORK_DIR/location"
-}
+  [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ &&
+     "$location" == "$GENERATION_ROUTE/$id" ]] ||
+    fail "POST Location does not match the admitted generation ID."
+  log PASS "Generation admitted. Polling $location."
 
-poll_generation() {
-  local location
-  location="$(<"$WORK_DIR/location")"
-
-  api_request GET "/api/v1/evaluations/collections/generation/550e8400-e29b-41d4-a716-446655440099?mock=progress" 200 \
-    "$WORK_DIR/generation-progress.json"
-  jq -e '
-    .status.state == "running" and .status.started_at != null and
-    .status.progress.phase == "model_generation" and
-    .status.progress.updated_at != null and
-    .status.progress.last_completed_action.name == "search_benchmarks" and
-    (.result | not)
-  ' "$WORK_DIR/generation-progress.json" >/dev/null ||
-    fail "GET progress response did not match the running CollectionGenerationResource contract."
-  log PASS "GET mock=progress returned a running resource with trusted progress details."
-
-  api_request GET "$location" 200 "$WORK_DIR/generation-get.json"
-  jq -e '
-    .resource.id != null and .request.model.name == "fixture-generator" and .request.model.url == "https://generator.example/v1" and
-    .request.generation_effort == "standard" and .status.state == "completed" and
-    .request.collection_name == .result.collection.name and
-    .request.collection_description == .result.collection.description and
-    (.result.collection.benchmarks | length > 0) and
-    (.result.yaml | length > 0) and (.result.rationale | length > 0) and
-    (.result.explanation.selected_benchmarks | length) == (.result.collection.benchmarks | length) and
-    ([.result.collection.benchmarks[] | [.provider_id,.id]] == [.result.explanation.selected_benchmarks[] | [.provider_id,.id]]) and
-    (.result.explanation.rejected_benchmarks | type) == "array" and (.result.actions | type) == "array" and
-    (.status | has("progress") | not) and (.status | has("error") | not)
-  ' "$WORK_DIR/generation-get.json" >/dev/null ||
-    fail "GET response did not match the completed CollectionGenerationResource contract."
-  log PASS "GET mock=complete returned the completed proposal and aligned explanations."
-  jq '{id:.resource.id,state:.status.state,collection:.result.collection.name,benchmarks:[.result.collection.benchmarks[] | {provider_id,id}]}' \
-    "$WORK_DIR/generation-get.json"
-
-  api_request GET "/api/v1/evaluations/collections/generation/550e8400-e29b-41d4-a716-446655440099?mock=failure" 200 \
-    "$WORK_DIR/generation-failure.json"
-  jq -e '
-    .status.state == "failed" and .status.completed_at != null and
-    .status.error.code == "guardrails_rejected" and
-    .status.error.category == "topic_relevance" and
-    (.status.error.message | length > 0) and
-    (.status.error | length) == 3 and
-    (.status | has("progress") | not) and
-    (has("result") | not)
-  ' "$WORK_DIR/generation-failure.json" >/dev/null ||
-    fail "GET failure response did not match the failed CollectionGenerationResource contract."
-  log PASS "GET mock=failure returned a safe terminal error without a proposal."
-
-  api_request GET "/api/v1/evaluations/collections/generation/550e8400-e29b-41d4-a716-446655440099?mock=no_relevant_benchmarks" 200 \
-    "$WORK_DIR/generation-no-relevant.json"
-  jq -e '
-    .status.state == "failed" and .status.completed_at != null and
-    .status.error.code == "no_relevant_benchmarks" and
-    (.status.error.message | length > 0) and
-    (.status.error | length) == 2 and
-    (.status | has("progress") | not) and
-    (has("result") | not)
-  ' "$WORK_DIR/generation-no-relevant.json" >/dev/null ||
-    fail "GET no-relevant-benchmarks response did not match the failed CollectionGenerationResource contract."
-  log PASS "GET mock=no_relevant_benchmarks returned a safe terminal error without a proposal."
-}
-
-check_delete_and_not_found() {
-  local id path
-  id="$(jq -er '.resource.id' "$WORK_DIR/generation-create.json")" || fail "POST response omitted resource.id."
-  path="/api/v1/evaluations/collections/generation/$id"
-  api_request DELETE "$path?mock=true" 204 "$WORK_DIR/delete.json"
-  [[ ! -s "$WORK_DIR/delete.json" ]] || fail "DELETE 204 response unexpectedly contained a body."
-  api_request GET "$path?mock=true" 200 "$WORK_DIR/after-delete.json"
-  api_request DELETE "$path?mock=true" 204 "$WORK_DIR/delete-again.json"
-  api_request GET '/api/v1/evaluations/collections/generation/not-a-fixture?mock=true' 404 "$WORK_DIR/not-found.json"
-  log PASS "DELETE is the documented fixture no-op; unknown IDs return 404."
+  local deadline=$((SECONDS + 300))
+  while ((SECONDS < deadline)); do
+    api_request GET "$location" 200 "$WORK_DIR/poll.json"
+    state="$(jq -er '.status.state' "$WORK_DIR/poll.json")" ||
+      fail "GET response omitted status.state."
+    case "$state" in
+      pending|running) sleep 2 ;;
+      completed)
+        jq -e '.result' "$WORK_DIR/poll.json" || fail "Completed generation omitted its result."
+        api_request DELETE "$location" 204 "$WORK_DIR/delete.json"
+        [[ ! -s "$WORK_DIR/delete.json" ]] || fail "DELETE 204 response contained a body."
+        api_request GET "$location" 404 "$WORK_DIR/after-delete.json"
+        log PASS "Generation result was printed and the retained job was deleted."
+        return
+        ;;
+      failed|cancelled)
+        jq '.status.error // .status.state' "$WORK_DIR/poll.json" >&2
+        fail "Generation reached $state. The resource remains available at $location."
+        ;;
+      *) fail "Unexpected generation state: $state" ;;
+    esac
+  done
+  fail "Polling timed out. Use GET $location to check the retained job."
 }
 
 main() {
@@ -285,9 +226,10 @@ main() {
     usage
     return 0
   fi
-  (($# == 0)) || fail "Unexpected argument: $1. Run ./examples/generation/demo.sh --help for supported inputs."
+  (($# == 1)) || fail "Provide a generation request JSON file. Run ./examples/generation/demo.sh --help."
+  [[ -f "$1" && -r "$1" ]] || fail "Request file must be a readable regular file."
   validate_inputs
-  for tool in kind kubectl curl jq grep awk date chmod mktemp rm; do
+  for tool in kind kubectl curl jq grep awk date chmod mktemp rm sleep; do
     need_command "$tool"
   done
   detect_container_runtime
@@ -297,11 +239,7 @@ main() {
   check_cluster
   check_api_health
   get_api_token
-  check_not_configured_response
-  create_generation
-  poll_generation
-  check_delete_and_not_found
-  log PASS "Collection-generation API demo completed. No collection or evaluation job was created."
+  run_generation "$1"
 }
 
 main "$@"
