@@ -61,8 +61,8 @@ type ServiceInitConfig struct {
 	TestDataTimeout time.Duration `mapstructure:"test_data_timeout,omitempty"`
 	// TestDataSizeLimit caps the test-data emptyDir volume created for benchmark
 	// pods (Kubernetes quantity, e.g. "20Gi"). Empty or unset keeps the runtime
-	// default (5Gi). The value is validated at server startup and, for jobs that
-	// stage into the emptyDir, again when the job is built.
+	// default (5Gi). An explicit value also sets the staging init container
+	// ephemeral-storage request.
 	TestDataSizeLimit string `mapstructure:"test_data_size_limit,omitempty"`
 }
 
@@ -198,14 +198,22 @@ func (c *ServiceConfig) ValidateHTTPConfig() error {
 	if c.Init.TestDataTimeout < 0 {
 		return fmt.Errorf("service.init.test_data_timeout must not be negative")
 	}
-	if c.Init.TestDataSizeLimit != "" {
-		quantity, err := resource.ParseQuantity(strings.TrimSpace(c.Init.TestDataSizeLimit))
-		if err != nil {
-			return fmt.Errorf("service.init.test_data_size_limit %q is not a valid Kubernetes quantity (e.g. 20Gi): %w", c.Init.TestDataSizeLimit, err)
-		}
-		if quantity.Sign() <= 0 {
-			return fmt.Errorf("service.init.test_data_size_limit %q must be greater than zero", c.Init.TestDataSizeLimit)
-		}
+	_, err := c.Init.ParseTestDataSizeLimit()
+	return err
+}
+
+// ParseTestDataSizeLimit returns nil when the size limit is unset.
+func (c ServiceInitConfig) ParseTestDataSizeLimit() (*resource.Quantity, error) {
+	value := strings.TrimSpace(c.TestDataSizeLimit)
+	if value == "" {
+		return nil, nil
 	}
-	return nil
+	quantity, err := resource.ParseQuantity(value)
+	if err != nil {
+		return nil, fmt.Errorf("service.init.test_data_size_limit %q is not a valid Kubernetes quantity (e.g. 20Gi): %w", value, err)
+	}
+	if quantity.Sign() <= 0 {
+		return nil, fmt.Errorf("service.init.test_data_size_limit %q must be greater than zero", value)
+	}
+	return &quantity, nil
 }

@@ -24,6 +24,7 @@ func assertTestDataEmptyDirSizeLimit(t *testing.T, volumes []corev1.Volume) {
 }
 
 func TestTestDataEmptyDirSizeLimitConfigured(t *testing.T) {
+	want := resource.MustParse("20Gi")
 	cfg := &jobConfig{
 		jobID:             "job-s3",
 		resourceGUID:      "guid-s3",
@@ -39,7 +40,7 @@ func TestTestDataEmptyDirSizeLimitConfigured(t *testing.T) {
 			key:       "/a/b",
 			secretRef: "s3-secret",
 		},
-		testDataSizeLimit: "20Gi",
+		testDataSizeLimit: &want,
 	}
 
 	job, err := buildJob(cfg, nil)
@@ -51,9 +52,16 @@ func TestTestDataEmptyDirSizeLimitConfigured(t *testing.T) {
 	if vol == nil || vol.EmptyDir == nil || vol.EmptyDir.SizeLimit == nil {
 		t.Fatal("expected test-data emptyDir volume with sizeLimit")
 	}
-	want := resource.MustParse("20Gi")
 	if vol.EmptyDir.SizeLimit.Cmp(want) != 0 {
 		t.Fatalf("test-data sizeLimit = %s, want %s", vol.EmptyDir.SizeLimit.String(), want.String())
+	}
+	init := findContainer(job.Spec.Template.Spec.InitContainers, initContainerName)
+	if init == nil {
+		t.Fatal("expected staging init container")
+	}
+	request := init.Resources.Requests[corev1.ResourceEphemeralStorage]
+	if request.Cmp(want) != 0 {
+		t.Fatalf("staging ephemeral-storage request = %s, want %s", request.String(), want.String())
 	}
 }
 

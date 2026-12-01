@@ -92,7 +92,7 @@ type jobConfig struct {
 	testDataHF                 hfTestDataConfig
 	testDataInitTimeout        time.Duration
 	testDataInitImage          string
-	testDataSizeLimit          string // test-data emptyDir sizeLimit; empty keeps the 5Gi default
+	testDataSizeLimit          *resource.Quantity // nil keeps the default volume cap and scheduling behavior
 	sidecarConfig              *config.SidecarConfig
 	// queueKind and queueName come from a queue-backed HardwareProfile when set,
 	// otherwise from effective hardware_config.queue, else deprecated evaluation.queue
@@ -290,16 +290,13 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 		testDataInitTimeout = serviceConfig.Service.Init.TestDataTimeout
 	}
 
-	// testDataSizeLimit caps the test-data emptyDir volume; the default keeps the
-	// historic 5Gi cap. The server validates the configured value at startup;
-	// the check at the end of buildJobConfig revalidates only for jobs that
-	// actually stage data into the emptyDir, so a stray value never blocks jobs
-	// without test data or with PVC-backed test data.
-	testDataSizeLimit := defaultTestDataEmptyDirSizeLimit
+	var testDataSizeLimit *resource.Quantity
 	if serviceConfig != nil && serviceConfig.Service != nil {
-		if configured := strings.TrimSpace(serviceConfig.Service.Init.TestDataSizeLimit); configured != "" {
-			testDataSizeLimit = configured
+		limit, err := serviceConfig.Service.Init.ParseTestDataSizeLimit()
+		if err != nil {
+			return nil, err
 		}
+		testDataSizeLimit = limit
 	}
 
 	var testDataPVCClaimName, testDataPVCSubPath string
@@ -428,21 +425,6 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 	applyQueueIfUnset(out, evaluation.Queue)
 	if err := finalizeAcceleratorConfig(out); err != nil {
 		return nil, err
-	}
-	// A bad size limit only matters when the job actually stages data into the
-	// size-limited emptyDir (S3/git/HF test data or post-processing downloads);
-	// PVC-backed test data and jobs without test data are unaffected. The
-	// server also validates the value at startup, so this is a per-job backstop
-	// that fails creation with a message naming the config key instead of
-	// surfacing as a kubelet eviction mid-download.
-	if hasS3TestData(out) || hasGitTestData(out) || hasHFTestData(out) || len(out.postProcessorDownloads) > 0 {
-		sizeQuantity, err := resource.ParseQuantity(out.testDataSizeLimit)
-		if err != nil {
-			return nil, fmt.Errorf("service.init.test_data_size_limit %q is not a valid Kubernetes quantity (e.g. 20Gi): %w", out.testDataSizeLimit, err)
-		}
-		if sizeQuantity.Sign() <= 0 {
-			return nil, fmt.Errorf("service.init.test_data_size_limit %q must be greater than zero", out.testDataSizeLimit)
-		}
 	}
 	return out, nil
 }

@@ -31,16 +31,13 @@ func TestTestDataSizeLimitFromServiceConfig(t *testing.T) {
 	withS3 := sampleEvaluation(providerID)
 	withS3.Benchmarks[0].TestDataRef = &api.TestDataRef{S3: &api.S3TestDataRef{Bucket: "bucket-1", Key: "k", SecretRef: "s3-secret"}}
 
-	withPVC := sampleEvaluation(providerID)
-	withPVC.Benchmarks[0].TestDataRef = &api.TestDataRef{PVC: &api.PVCTestDataRef{ClaimName: "claim-1"}}
-
 	// Default: no service init config keeps the historic 5Gi cap.
 	cfg, err := buildJobConfig(noTestData, &provider, &noTestData.Benchmarks[0], 0, testJobServiceConfig(), nil)
 	if err != nil {
 		t.Fatalf("buildJobConfig: %v", err)
 	}
-	if cfg.testDataSizeLimit != defaultTestDataEmptyDirSizeLimit {
-		t.Fatalf("default sizeLimit = %q, want %q", cfg.testDataSizeLimit, defaultTestDataEmptyDirSizeLimit)
+	if cfg.testDataSizeLimit != nil {
+		t.Fatalf("default sizeLimit override = %v, want nil", cfg.testDataSizeLimit)
 	}
 
 	// Configured: service.init.test_data_size_limit overrides the cap.
@@ -52,12 +49,11 @@ func TestTestDataSizeLimitFromServiceConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildJobConfig: %v", err)
 	}
-	if cfg.testDataSizeLimit != "20Gi" {
+	if cfg.testDataSizeLimit == nil || cfg.testDataSizeLimit.String() != "20Gi" {
 		t.Fatalf("configured sizeLimit = %q, want 20Gi", cfg.testDataSizeLimit)
 	}
 
-	// Invalid quantities fail job creation only when the job stages data into
-	// the size-limited emptyDir (here: S3 test data).
+	// Invalid quantities fail job config construction with the config key.
 	for _, invalid := range []string{"banana", "-5Gi", "0", "20GB"} {
 		badConfig := &config.Config{
 			Sidecar: testSidecarConfig(),
@@ -69,24 +65,6 @@ func TestTestDataSizeLimitFromServiceConfig(t *testing.T) {
 		}
 	}
 
-	// Jobs that never create the emptyDir are unaffected by a stray value:
-	// no test data at all and PVC-backed test data both build fine.
-	badConfig := &config.Config{
-		Sidecar: testSidecarConfig(),
-		Service: &config.ServiceConfig{Init: config.ServiceInitConfig{TestDataSizeLimit: "20GB"}},
-	}
-	for name, evaluation := range map[string]*api.EvaluationJobResource{
-		"no test data":  noTestData,
-		"pvc test data": withPVC,
-	} {
-		cfg, err := buildJobConfig(evaluation, &provider, &evaluation.Benchmarks[0], 0, badConfig, nil)
-		if err != nil {
-			t.Fatalf("%s: buildJobConfig with an invalid sizeLimit must not fail: %v", name, err)
-		}
-		if cfg.testDataSizeLimit != "20GB" {
-			t.Fatalf("%s: sizeLimit = %q, want the configured value carried through unused", name, cfg.testDataSizeLimit)
-		}
-	}
 }
 
 func testPostProcessingProvider(t *testing.T) *api.ProviderResource {

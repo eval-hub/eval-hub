@@ -30,11 +30,10 @@ func mergeVolumesByName(slices ...[]corev1.Volume) []corev1.Volume {
 // cfg.testDataSizeLimit (service.init.test_data_size_limit), keeping the
 // historic default when unset so hand-built jobConfigs keep working.
 func testDataEmptyDirVolumeSource(cfg *jobConfig) *corev1.EmptyDirVolumeSource {
-	sizeLimit := defaultTestDataEmptyDirSizeLimit
-	if cfg != nil && cfg.testDataSizeLimit != "" {
-		sizeLimit = cfg.testDataSizeLimit
+	limit := resource.MustParse(defaultTestDataEmptyDirSizeLimit)
+	if cfg != nil && cfg.testDataSizeLimit != nil {
+		limit = cfg.testDataSizeLimit.DeepCopy()
 	}
-	limit := resource.MustParse(sizeLimit)
 	return &corev1.EmptyDirVolumeSource{
 		SizeLimit: &limit,
 	}
@@ -416,7 +415,7 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 	var initContainers []corev1.Container
 	var volumes []corev1.Volume
 
-	// Both S3 and git init containers use the same default resource limits.
+	// Staging init containers share the same resource settings.
 	initResources := corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{
 			corev1.ResourceCPU:    resource.MustParse(defaultInitCPURequest),
@@ -426,6 +425,9 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 			corev1.ResourceCPU:    resource.MustParse(defaultInitCPULimit),
 			corev1.ResourceMemory: resource.MustParse(defaultInitMemoryLimit),
 		},
+	}
+	if cfg.testDataSizeLimit != nil {
+		initResources.Requests[corev1.ResourceEphemeralStorage] = cfg.testDataSizeLimit.DeepCopy()
 	}
 	if cfg.postProcessorDownloads != nil {
 		// Use the shared init executable instead of the ordinary single-source setup.
