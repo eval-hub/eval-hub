@@ -16,8 +16,9 @@ name: k8s-tests on Kind
 # To gate merges on it, require that status in the branch protection rules - and note what that
 # means: admission is per head, so a required status wants a fresh `/ok-to-test` comment after
 # every push, and a pull request nobody admits (a dependency bump, say) waits at "Expected"
-# until someone comments. A run superseded by a newer comment publishes nothing, so the newer
-# run owns the result for that head.
+# until someone comments. A run superseded by a newer comment publishes nothing, and the
+# supersession covers the status jobs as well as the suite, so the newer run owns the result for
+# that head.
 on:
   issue_comment:
     types: [created]
@@ -119,6 +120,13 @@ jobs:
       needs.authorize.result == 'success' && needs.authorize.outputs.allowed == 'true'
     needs: [authorize]
     runs-on: ubuntu-latest
+    # The suite's group, held for the one status call this job makes. It is the first thing an
+    # admitted run puts in the group, so a newer `/ok-to-test` supersedes the older run here -
+    # cancelling a result the older run may still be publishing - before it announces the newer
+    # run as pending, so the older run's result does not land after that announcement.
+    concurrency:
+      group: k8s-tests-${{ github.workflow }}-${{ github.event.issue.number || github.ref }}
+      cancel-in-progress: true
     permissions:
       statuses: write
     env:
@@ -143,12 +151,27 @@ jobs:
     name: k8s-tests on Kind
     # Runs only for an authorized `/ok-to-test` comment or a manual dispatch, which covers forks as
     # well as same-repository branches.
-    needs: [authorize]
-    if: needs.authorize.outputs.allowed == 'true'
+    needs: [authorize, k8s-tests-pending]
+    # Depending on the announcement is what keeps this job's entry into the concurrency group
+    # below behind it, so a run cannot cancel the pending status it announces itself with.
+    # `always()`, because a skipped dependency skips this job by default and the announcement is
+    # skipped for a manual dispatch, which still runs the suite. The needed result is named for
+    # the reason the gate job names the suite's: an announcement cancelled by a newer run is how a
+    # superseded run ends, and starting the suite then would enter the group below and cancel the
+    # run that replaced it. A failed announcement still runs the suite, because a status call must
+    # never fail the suite it announces.
+    if: >-
+      always() && needs.authorize.outputs.allowed == 'true' &&
+      (needs.k8s-tests-pending.result == 'success' ||
+        needs.k8s-tests-pending.result == 'failure' ||
+        needs.k8s-tests-pending.result == 'skipped')
     runs-on: ubuntu-latest
-    # One suite run per pull request; a new `/ok-to-test` or dispatch cancels the run it supersedes,
-    # and the superseded run then publishes nothing (see k8s-tests-gate) so the newer one's status
-    # is the one that stands.
+    # One suite run per pull request. k8s-tests-pending, this job and k8s-tests-gate all hold this
+    # group, with the same value, so a new `/ok-to-test` or dispatch supersedes the run it replaces
+    # in every part that decides what a head reports: the announcement, the suite, and the result
+    # published for it. A job that enters the group cancels the job holding it, so the older run
+    # stops before the newer run publishes, and a superseded run publishes nothing (see
+    # k8s-tests-gate) - the newer one's status is the one that stands.
     concurrency:
       group: k8s-tests-${{ github.workflow }}-${{ github.event.issue.number || github.ref }}
       cancel-in-progress: true
@@ -358,19 +381,33 @@ jobs:
         # reading. The table is the same list report.html holds, rendered from the JUnit report
         # so nothing has to be downloaded to see which checks passed.
         if: always()
-        working-directory: ${{ runner.temp }}/k8s-tests
+        # RUNNER_TEMP, not the k8s-tests checkout: the checkout step is the one that may fail
+        # before the suite starts, and a step whose working-directory does not exist fails before
+        # its script runs - which would leave a failed run with no summary at all. Everything read
+        # from the checkout below is therefore guarded.
+        working-directory: ${{ runner.temp }}
         env:
           # Empty when the upload failed; the summary then says where the report would have been.
           REPORT_URL: ${{ steps.upload-report.outputs.artifact-url }}
         run: |
-          operator_sha=$(git -C "${OPERATOR_REPO}" rev-parse HEAD 2>/dev/null || echo unknown)
+          k8s_tests_dir="${RUNNER_TEMP}/k8s-tests"
+          # OPERATOR_REPO reaches this step through GITHUB_ENV, which the checkout step writes
+          # only once all three clones are done, so it is unset when that step failed.
+          operator_sha=unknown
+          if [ -n "${OPERATOR_REPO:-}" ] && [ -d "${OPERATOR_REPO}" ]; then
+            operator_sha=$(git -C "${OPERATOR_REPO}" rev-parse HEAD 2>/dev/null || echo unknown)
+          fi
           {
             echo "### k8s-tests on Kind (k8s-tests at \`${K8S_TESTS_REF}\`)"
             echo
             echo "Tested [eval-hub at \`${EVALHUB_SHA}\`](https://github.com/${GITHUB_REPOSITORY}/commit/${EVALHUB_SHA}) with [trustyai-service-operator at \`${operator_sha}\`](https://github.com/trustyai-explainability/trustyai-service-operator/commit/${operator_sha})."
             echo
-            uv run k8s-tests summary reports/junit.xml ||
-              echo "_The summary could not be rendered; \`report.html\` in the artifact is the record._"
+            if [ -d "${k8s_tests_dir}" ]; then
+              (cd "${k8s_tests_dir}" && uv run k8s-tests summary reports/junit.xml) ||
+                echo "_The summary could not be rendered; \`report.html\` in the artifact is the record._"
+            else
+              echo "_The k8s-tests checkout is not available, so this run has no list of checks._"
+            fi
             echo
             if [ -n "${REPORT_URL}" ]; then
               echo "The self-contained HTML report is \`report.html\`: [download the report artifact](${REPORT_URL}),"
@@ -388,11 +425,24 @@ jobs:
     # comment or an unauthorized one changes nothing, and a required status with no result waits
     # until a run.
     name: k8s-tests gate
+    # Only a suite that ran to a definite result is published. A cancelled suite is a superseded
+    # run, or one stopped by timeout-minutes, and it publishes nothing; the `if` is also what keeps
+    # such a run out of the concurrency group below, because a job that enters that group cancels
+    # the job holding it - a superseded run's gate getting that far would cancel the suite that
+    # replaced it. The supersession therefore only ever runs from the newer run to the older one.
     if: >-
       always() && github.event_name == 'issue_comment' &&
-      needs.authorize.result == 'success' && needs.authorize.outputs.allowed == 'true'
+      needs.authorize.result == 'success' && needs.authorize.outputs.allowed == 'true' &&
+      (needs.k8s-tests.result == 'success' || needs.k8s-tests.result == 'failure')
     needs: [authorize, k8s-tests]
     runs-on: ubuntu-latest
+    # The suite's group, so a newer admitted run supersedes this publication as well: its
+    # announcement or suite cancels a result this job is still writing, and the newer run publishes
+    # the status that stands. Without it an older run could publish after the newer one started,
+    # leaving the head reporting a run that is no longer the current one for it.
+    concurrency:
+      group: k8s-tests-${{ github.workflow }}-${{ github.event.issue.number || github.ref }}
+      cancel-in-progress: true
     permissions:
       statuses: write
     env:
@@ -403,8 +453,10 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Publish the gate result on the pull request head
-        # A cancelled run publishes nothing. concurrency cancels a superseded run, and the
-        # replacement publishes the result that stands for that head; a run that hits
+        # A cancelled run publishes nothing, and the `if` above normally keeps it from reaching
+        # this step at all; this branch is the backstop for the same rule, so a cancelled result
+        # can never be published as a pass or a failure. concurrency cancels a superseded run, and
+        # the replacement publishes the result that stands for that head; a run that hits
         # timeout-minutes is reported as cancelled too, so publishing either a pass or
         # "still running" here would misreport a suite that never finished. The pending status
         # from k8s-tests-pending, published when the run starts, is what keeps such a head

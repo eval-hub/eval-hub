@@ -25,7 +25,18 @@ stub ``gh``, with no network and no cluster, pinning:
      renamed context silently drops the branch-protection requirement;
   6. no event payload is interpolated into a ``run:`` block, where it would
      become shell rather than data - ``github.event.*`` belongs in ``env:``, as
-     the authorize and summary steps already do.
+     the authorize and summary steps already do;
+  7. every job that publishes the status holds the suite's ``concurrency``
+     group, with the same behaviour, so a newer admitted run supersedes an older
+     run's publication as well as its suite;
+  8. a superseded run's gate job is skipped rather than run: a job that enters
+     the concurrency group cancels the job holding it, so an older run's gate
+     getting that far would cancel the suite of the run that replaced it;
+  9. the suite waits for the announcement, so a run cannot cancel the pending
+     status it announces itself with, and still runs for a manual dispatch,
+     where the announcement is skipped - but not when the announcement was
+     cancelled, which is how a superseded run ends: starting the suite would
+     then enter the group and cancel the run that replaced it.
 
 The blocks are read out of the workflow by marker rather than through a YAML
 parser: ``make test-scripts`` discovers these tests with the standard library
@@ -127,6 +138,59 @@ def run_script(script, **environment):
         return proc, log.read_text().splitlines()
 
 
+def job_block(job):
+    """The lines of the job `job`, from its key to the next job key."""
+    lines = WORKFLOW.read_text().splitlines()
+    try:
+        start = lines.index(f"  {job}:")
+    except ValueError as error:
+        raise AssertionError(f"{job!r} is not a job in {WORKFLOW_NAME}") from error
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if re.fullmatch(r"  [A-Za-z0-9_-]+:", lines[index])
+        ),
+        len(lines),
+    )
+    return lines[start:end]
+
+
+def _mapping(lines, key):
+    """The `key:` mapping of a job block as {setting: value}, or None."""
+    start = next((i for i, line in enumerate(lines) if line.strip() == f"{key}:"), None)
+    if start is None:
+        return None
+    base = len(lines[start]) - len(lines[start].lstrip())
+    settings = {}
+    for line in lines[start + 1 :]:
+        if not line.strip():
+            continue
+        if len(line) - len(line.lstrip()) <= base:
+            break
+        name, _, value = line.strip().partition(":")
+        settings[name.strip()] = value.strip()
+    return settings
+
+
+def _scalar(lines, key):
+    """The `key:` value of a job block, with a folded block joined onto one line."""
+    start = next(
+        (i for i, line in enumerate(lines) if line.strip().startswith(f"{key}:")), None
+    )
+    if start is None:
+        return None
+    base = len(lines[start]) - len(lines[start].lstrip())
+    parts = [lines[start].split(":", 1)[1].strip()]
+    for line in lines[start + 1 :]:
+        if not line.strip():
+            continue
+        if len(line) - len(line.lstrip()) <= base:
+            break
+        parts.append(line.strip())
+    return " ".join(part for part in parts if part and part != ">-")
+
+
 class GateStatusTest(unittest.TestCase):
     """What the gate publishes for each result of the suite job."""
 
@@ -185,6 +249,77 @@ class InFlightStatusTest(unittest.TestCase):
             "continue-on-error: true",
             step,
             "a status call must not fail the suite it announces",
+        )
+
+
+class ConcurrencyTest(unittest.TestCase):
+    """Which jobs may hold the group that decides what a head reports.
+
+    The status is written by two jobs - k8s-tests-pending before the suite and
+    k8s-tests-gate after it - and both have to be superseded by a newer admitted
+    run exactly as the suite is. Holding the suite's group is what does that: a
+    job that enters the group cancels the job holding it, which is the older run.
+    """
+
+    STATUS_JOBS = ("k8s-tests-pending", "k8s-tests-gate")
+
+    def test_the_status_jobs_hold_the_suite_group(self):
+        suite = _mapping(job_block("k8s-tests"), "concurrency")
+        self.assertIsNotNone(suite, "the suite job declares no concurrency")
+        self.assertEqual(suite.get("cancel-in-progress"), "true", suite)
+        for job in self.STATUS_JOBS:
+            self.assertEqual(
+                _mapping(job_block(job), "concurrency"),
+                suite,
+                f"{job} must hold the suite's concurrency group, with the same "
+                "behaviour, so a newer run supersedes its publication too and not "
+                "only the suite",
+            )
+
+    def test_a_superseded_run_never_reaches_the_group(self):
+        condition = _scalar(job_block("k8s-tests-gate"), "if")
+        self.assertIsNotNone(condition, "the gate job has no if:")
+        # A cancelled suite means the run was superseded, or timed out. Such a run
+        # must skip the job rather than start it and exit early: entering the
+        # group cancels whatever holds it, and for a superseded run that is the
+        # suite of the run that replaced it.
+        self.assertIn("needs.k8s-tests.result == 'success'", condition)
+        self.assertIn("needs.k8s-tests.result == 'failure'", condition)
+        self.assertNotIn(
+            "cancelled",
+            condition,
+            "a cancelled suite must skip the gate job, not run it: a job that "
+            "enters the concurrency group cancels the run that replaced it",
+        )
+
+    def test_the_suite_waits_for_the_announcement(self):
+        needs = _scalar(job_block("k8s-tests"), "needs")
+        self.assertIsNotNone(needs, "the suite job has no needs:")
+        # The suite and the announcement share the group, so the suite's entry
+        # would cancel the announcement of its own run without this ordering.
+        self.assertIn(
+            "k8s-tests-pending",
+            needs,
+            "the suite must wait for the pending status, or it cancels the "
+            "announcement of its own run",
+        )
+
+    def test_the_suite_runs_for_a_skipped_announcement_but_not_a_cancelled_one(self):
+        condition = _scalar(job_block("k8s-tests"), "if")
+        self.assertIsNotNone(condition, "the suite job has no if:")
+        # The announcement is skipped for a manual dispatch, which still runs the
+        # suite, and a skipped dependency skips a job by default: `always()` keeps
+        # that case running, and the result is named rather than left to it.
+        self.assertIn("always()", condition)
+        self.assertIn("needs.k8s-tests-pending.result == 'skipped'", condition)
+        # A cancelled announcement means a newer run superseded this one. Starting
+        # the suite then would enter the group and cancel the run that replaced it,
+        # which is the hazard the gate job's `if` avoids in the same way.
+        self.assertNotIn(
+            "cancelled",
+            condition,
+            "a cancelled announcement must skip the suite, not start it: entering "
+            "the concurrency group cancels the run that replaced it",
         )
 
 
