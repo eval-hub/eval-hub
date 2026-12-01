@@ -60,7 +60,9 @@ get:
                   created_at: '2026-10-29T12:00:00Z'
                   updated_at: '2026-10-29T12:00:00Z'
                 request:
-                  evaluation_goal: Assess agent safety and tool-use risks
+                  evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                  collection_name: Model safety checks
+                  collection_description: Evaluate text model safety and resistance to prompt injection.
                   provider_filter: inspect
                   max_benchmarks: 12
                   strictness: moderate
@@ -82,7 +84,9 @@ get:
                   created_at: '2026-10-29T12:00:00Z'
                   updated_at: '2026-10-29T12:00:15Z'
                 request:
-                  evaluation_goal: Assess agent safety and tool-use risks
+                  evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                  collection_name: Model safety checks
+                  collection_description: Evaluate text model safety and resistance to prompt injection.
                   provider_filter: inspect
                   max_benchmarks: 12
                   strictness: moderate
@@ -205,7 +209,9 @@ get:
                   created_at: '2026-10-29T12:00:00Z'
                   updated_at: '2026-10-29T12:00:02Z'
                 request:
-                  evaluation_goal: Assess agent safety and tool-use risks
+                  evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                  collection_name: Model safety checks
+                  collection_description: Evaluate text model safety and resistance to prompt injection.
                   provider_filter: inspect
                   max_benchmarks: 12
                   strictness: moderate
@@ -233,7 +239,9 @@ get:
                   created_at: '2026-10-29T12:00:00Z'
                   updated_at: '2026-10-29T12:00:02Z'
                 request:
-                  evaluation_goal: Assess agent safety and tool-use risks
+                  evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                  collection_name: Model safety checks
+                  collection_description: Evaluate text model safety and resistance to prompt injection.
                   provider_filter: inspect
                   max_benchmarks: 12
                   strictness: moderate
@@ -254,7 +262,7 @@ get:
               summary: No tenant-visible benchmarks match the requested evaluation goal
               value:
                 resource:
-                  id: 550e8400-e29b-41d4-a716-446655440000
+                  id: 550e8400-e29b-41d4-a716-446655440002
                   tenant: team-a
                   owner: user-a
                   created_at: '2026-10-29T12:00:00Z'
@@ -284,7 +292,9 @@ get:
                   created_at: '2026-10-29T12:00:00Z'
                   updated_at: '2026-10-29T12:00:03Z'
                 request:
-                  evaluation_goal: Assess agent safety and tool-use risks
+                  evaluation_goal: Evaluate text model safety and prompt-injection resistance
+                  collection_name: Model safety checks
+                  collection_description: Evaluate text model safety and resistance to prompt injection.
                   provider_filter: inspect
                   max_benchmarks: 12
                   strictness: moderate
@@ -304,6 +314,12 @@ get:
       $ref: ../components/responses/Forbidden.yaml
     '404':
       $ref: ../components/responses/NotFound.yaml
+    '500':
+      description: EvalHub could not read or return the generation job.
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/Error.yaml
 delete:
   tags:
     - Collections
@@ -317,6 +333,8 @@ delete:
     Any authorized user in the same tenant may delete the resource. Cluster
     requests require the existing authenticated/authorized X-Tenant context.
     Kubernetes Job TTL and API-result retention are separate.
+    If runtime cleanup fails, the retained record remains available for retry
+    within its original retention window.
   operationId: delete_collection_generation
   parameters:
     - name: id
@@ -334,3 +352,9 @@ delete:
       $ref: ../components/responses/Forbidden.yaml
     '404':
       $ref: ../components/responses/NotFound.yaml
+    '500':
+      description: Cleanup or removal failed. The generation record remains retryable while retained.
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/Error.yaml

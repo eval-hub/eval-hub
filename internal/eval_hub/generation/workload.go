@@ -15,10 +15,13 @@ import (
 
 	"github.com/eval-hub/eval-hub/internal/agent/loop"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/validation"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	yamlv3 "go.yaml.in/yaml/v3"
+	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
 )
 
@@ -114,8 +117,8 @@ func NormalizeRequest(request api.CollectionGenerationRequest) (api.CollectionGe
 	// the generation control surface and must not become model-controlled runner settings.
 	if auth := modelAuth; auth != nil {
 		secretRef := strings.TrimSpace(auth.SecretRef)
-		if secretRef == "" {
-			return api.CollectionGenerationRequest{}, errors.New("model.auth.secret_ref must not be blank")
+		if len(k8svalidation.IsDNS1123Subdomain(secretRef)) != 0 {
+			return api.CollectionGenerationRequest{}, errors.New("model.auth.secret_ref must be a valid Kubernetes Secret name")
 		}
 		request.Model.Auth = &api.ModelAuth{SecretRef: secretRef}
 	}
@@ -477,7 +480,7 @@ func NewJob(id string, tenant api.Tenant, owner api.User, request api.Collection
 		return nil, fmt.Errorf("encode generation job snapshot: %w", err)
 	}
 	if len(encoded) > maxConfigBytes {
-		return nil, errors.New("collection-generation job snapshot exceeds size limit")
+		return nil, serviceerrors.NewServiceError(messages.RequestValidationFailed, "Error", "generation request exceeds the workload configuration size limit")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()

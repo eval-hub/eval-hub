@@ -2676,11 +2676,11 @@
               },
               "examples": {
                 "goal": {
-                  "summary": "Generate a collection for agent safety",
+                  "summary": "Generate a collection for model safety",
                   "value": {
-                    "evaluation_goal": "Assess agent safety and tool-use risks",
-                    "collection_name": "Agent safety checks",
-                    "collection_description": "Evaluate agent safety and tool-use risks.",
+                    "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
+                    "collection_name": "Model safety checks",
+                    "collection_description": "Evaluate text model safety and resistance to prompt injection.",
                     "provider_filter": "inspect",
                     "max_benchmarks": 12,
                     "strictness": "moderate",
@@ -2697,7 +2697,7 @@
                 "goal_defaults": {
                   "summary": "Let the service default the generation effort and search options",
                   "value": {
-                    "evaluation_goal": "Assess agent safety and tool-use risks",
+                    "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
                     "model": {
                       "name": "generator-model",
                       "url": "https://generator.example/v1"
@@ -2737,9 +2737,9 @@
                         "updated_at": "2026-10-29T12:00:00Z"
                       },
                       "request": {
-                        "evaluation_goal": "Assess agent safety and tool-use risks",
-                        "collection_name": "Agent safety checks",
-                        "collection_description": "Evaluate agent safety and tool-use risks.",
+                        "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
+                        "collection_name": "Model safety checks",
+                        "collection_description": "Evaluate text model safety and resistance to prompt injection.",
                         "provider_filter": "inspect",
                         "max_benchmarks": 12,
                         "strictness": "moderate",
@@ -2768,8 +2768,7 @@
                         "updated_at": "2026-10-29T12:00:00Z"
                       },
                       "request": {
-                        "evaluation_goal": "Assess agent safety and tool-use risks",
-                        "provider_filter": "inspect",
+                        "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
                         "max_benchmarks": 12,
                         "strictness": "moderate",
                         "model": {
@@ -2788,7 +2787,7 @@
             }
           },
           "400": {
-            "description": "Invalid request, model connection, or inaccessible model Secret reference.",
+            "description": "Invalid request or model connection, a missing or invalid tenant Secret reference, or a request that exceeds the workload configuration size limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2803,8 +2802,35 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "413": {
+            "description": "The request body exceeds the service's configured size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "EvalHub could not persist or return the generation job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
+            "description": "Generation is unconfigured, or EvalHub could not verify the tenant's model Secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -2848,7 +2874,9 @@
                         "updated_at": "2026-10-29T12:00:00Z"
                       },
                       "request": {
-                        "evaluation_goal": "Assess agent safety and tool-use risks",
+                        "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
+                        "collection_name": "Model safety checks",
+                        "collection_description": "Evaluate text model safety and resistance to prompt injection.",
                         "provider_filter": "inspect",
                         "max_benchmarks": 12,
                         "strictness": "moderate",
@@ -2877,7 +2905,9 @@
                         "updated_at": "2026-10-29T12:00:15Z"
                       },
                       "request": {
-                        "evaluation_goal": "Assess agent safety and tool-use risks",
+                        "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
+                        "collection_name": "Model safety checks",
+                        "collection_description": "Evaluate text model safety and resistance to prompt injection.",
                         "provider_filter": "inspect",
                         "max_benchmarks": 12,
                         "strictness": "moderate",
@@ -3019,7 +3049,9 @@
                         "updated_at": "2026-10-29T12:00:02Z"
                       },
                       "request": {
-                        "evaluation_goal": "Assess agent safety and tool-use risks",
+                        "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
+                        "collection_name": "Model safety checks",
+                        "collection_description": "Evaluate text model safety and resistance to prompt injection.",
                         "provider_filter": "inspect",
                         "max_benchmarks": 12,
                         "strictness": "moderate",
@@ -3055,7 +3087,9 @@
                         "updated_at": "2026-10-29T12:00:02Z"
                       },
                       "request": {
-                        "evaluation_goal": "Assess agent safety and tool-use risks",
+                        "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
+                        "collection_name": "Model safety checks",
+                        "collection_description": "Evaluate text model safety and resistance to prompt injection.",
                         "provider_filter": "inspect",
                         "max_benchmarks": 12,
                         "strictness": "moderate",
@@ -3083,7 +3117,7 @@
                     "summary": "No tenant-visible benchmarks match the requested evaluation goal",
                     "value": {
                       "resource": {
-                        "id": "550e8400-e29b-41d4-a716-446655440000",
+                        "id": "550e8400-e29b-41d4-a716-446655440002",
                         "tenant": "team-a",
                         "owner": "user-a",
                         "created_at": "2026-10-29T12:00:00Z",
@@ -3121,7 +3155,9 @@
                         "updated_at": "2026-10-29T12:00:03Z"
                       },
                       "request": {
-                        "evaluation_goal": "Assess agent safety and tool-use risks",
+                        "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
+                        "collection_name": "Model safety checks",
+                        "collection_description": "Evaluate text model safety and resistance to prompt injection.",
                         "provider_filter": "inspect",
                         "max_benchmarks": 12,
                         "strictness": "moderate",
@@ -3153,6 +3189,16 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "description": "EvalHub could not read or return the generation job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       },
@@ -3161,7 +3207,7 @@
           "Collections"
         ],
         "summary": "Delete Collection Generation",
-        "description": "Cancel an active generation and remove its retained resource. A delayed\ncallback cannot recreate a deleted or cancelled result. A second DELETE\nor an unknown, wrong-type, expired, or cross-tenant ID returns 404.\nOnce DELETE succeeds, subsequent GET also returns 404; DELETE does not\nleave a pollable cancelled resource.\nAny authorized user in the same tenant may delete the resource. Cluster\nrequests require the existing authenticated/authorized X-Tenant context.\nKubernetes Job TTL and API-result retention are separate.\n",
+        "description": "Cancel an active generation and remove its retained resource. A delayed\ncallback cannot recreate a deleted or cancelled result. A second DELETE\nor an unknown, wrong-type, expired, or cross-tenant ID returns 404.\nOnce DELETE succeeds, subsequent GET also returns 404; DELETE does not\nleave a pollable cancelled resource.\nAny authorized user in the same tenant may delete the resource. Cluster\nrequests require the existing authenticated/authorized X-Tenant context.\nKubernetes Job TTL and API-result retention are separate.\nIf runtime cleanup fails, the retained record remains available for retry\nwithin its original retention window.\n",
         "operationId": "delete_collection_generation",
         "parameters": [
           {
@@ -3186,6 +3232,16 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "description": "Cleanup or removal failed. The generation record remains retryable while retained.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -6865,7 +6921,8 @@
           "provider_filter": {
             "type": "string",
             "minLength": 1,
-            "description": "Optional comma-separated provider IDs. Omit to search all providers visible to the tenant."
+            "pattern": "\\S",
+            "description": "Optional comma-separated provider IDs with no empty entries. Omit to search all providers visible to the tenant."
           },
           "max_benchmarks": {
             "type": "integer",
@@ -7724,25 +7781,6 @@
             "examples": {
               "ConflictError": {
                 "$ref": "#/components/examples/ConflictError"
-              }
-            }
-          }
-        }
-      },
-      "ServiceUnavailable": {
-        "description": "Required collection-generation configuration is unavailable before admission.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "examples": {
-              "generation_not_configured": {
-                "summary": "Collection generation cannot be admitted",
-                "value": {
-                  "message_code": "collection_generation_not_configured",
-                  "message": "Collection generation is not configured."
-                }
               }
             }
           }

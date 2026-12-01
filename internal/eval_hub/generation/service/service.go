@@ -44,32 +44,43 @@ type GenerationCleanupProtector interface {
 	DeleteCleanedCollectionGenerationJob(string) error
 }
 
-// Service admits and owns the lifecycle of internal collection-generation workloads.
-// Public HTTP routing and proposal orchestration are provided by separate work items.
+// Service admits and owns the lifecycle of collection-generation workloads.
 type Service struct {
-	storage abstractions.Storage
-	runtime abstractions.Runtime
-	config  *config.GenerationConfig
-	logger  *slog.Logger
-	now     func() time.Time
-	newID   func() string
+	storage         abstractions.Storage
+	runtime         abstractions.Runtime
+	config          *config.GenerationConfig
+	logger          *slog.Logger
+	guardrailsReady func() bool
+	now             func() time.Time
+	newID           func() string
 }
 
-func NewService(storage abstractions.Storage, runtime abstractions.Runtime, cfg *config.GenerationConfig, logger *slog.Logger) *Service {
+// NewService creates a generation service. A nil readiness check disables new
+// admissions while allowing callers to read or delete existing jobs.
+func NewService(storage abstractions.Storage, runtime abstractions.Runtime, cfg *config.GenerationConfig, logger *slog.Logger, guardrailsReady func() bool) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if cfg == nil {
 		cfg = &config.GenerationConfig{}
 	}
-	return &Service{storage: storage, runtime: runtime, config: cfg, logger: logger, now: time.Now, newID: uuid.NewString}
+	return &Service{
+		storage: storage, runtime: runtime, config: cfg, logger: logger,
+		guardrailsReady: guardrailsReady, now: time.Now, newID: uuid.NewString,
+	}
 }
 
 // Admit normalizes the request, resolves all server-owned controls, validates any
 // tenant Secret reference, persists one generation workload row, and starts its worker.
 func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, request api.CollectionGenerationRequest) (*api.EvaluationJobResource, error) {
-	if s == nil || s.storage == nil || s.runtime == nil {
-		return nil, errors.New("collection generation is not configured")
+	if s == nil || s.storage == nil || s.config == nil {
+		return nil, serviceerrors.NewServiceError(messages.CollectionGenerationNotConfigured)
+	}
+	image := strings.TrimSpace(s.config.RunnerImage)
+	runtime, ok := s.runtime.(generationRuntime)
+	if image == "" || !ok || !runtime.SupportsCollectionGeneration() ||
+		s.guardrailsReady == nil || !s.guardrailsReady() {
+		return nil, serviceerrors.NewServiceError(messages.CollectionGenerationNotConfigured)
 	}
 	if tenant.IsEmpty() || strings.TrimSpace(owner.String()) == "" {
 		return nil, errors.New("tenant and owner are required for collection generation")
@@ -80,14 +91,6 @@ func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, 
 	normalized, err := generation.NormalizeRequest(request)
 	if err != nil {
 		return nil, err
-	}
-	image := strings.TrimSpace(s.config.RunnerImage)
-	if image == "" {
-		return nil, errors.New("collection-generation runner image is not configured")
-	}
-	runtime, ok := s.runtime.(generationRuntime)
-	if !ok || !runtime.SupportsCollectionGeneration() {
-		return nil, errors.New("runtime does not support collection generation")
 	}
 	if auth := normalized.Model.Auth; auth != nil {
 		if err := runtime.ValidateModelSecret(ctx, tenant.String(), auth.SecretRef); err != nil {
@@ -121,7 +124,14 @@ func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, 
 			return nil, fmt.Errorf("persist collection-generation launch failure: %w", failErr)
 		}
 	}
-	return store.GetEvaluationJob(job.Resource.ID)
+	current, err := store.GetEvaluationJob(job.Resource.ID)
+	if err != nil {
+		// The job is already persisted and its worker may be running. Return the
+		// admitted ID so the caller can poll the same job for current status.
+		s.logger.Warn("Could not refresh admitted collection-generation job", "job_id", job.Resource.ID)
+		return job, nil
+	}
+	return current, nil
 }
 
 // Get returns an unexpired generation job within the caller's tenant.
