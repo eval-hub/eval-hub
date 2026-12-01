@@ -83,9 +83,18 @@ func (f *fakeStorage) CreateEvaluationJob(_ *api.EvaluationJobResource) error {
 }
 
 func (f *fakeStorage) UpdateEvaluationJobStatus(id string, state api.OverallState, message *api.MessageInfo) error {
+	_, err := f.UpdateEvaluationJobStatusWithOutcome(id, state, message)
+	return err
+}
+
+func (f *fakeStorage) UpdateEvaluationJobStatusWithOutcome(id string, state api.OverallState, _ *api.MessageInfo) (abstractions.EvaluationJobUpdateOutcome, error) {
 	f.lastStatusID = id
 	f.lastStatus = state
-	return nil
+	var previousState api.OverallState
+	if f.job != nil && f.job.Status != nil {
+		previousState = f.job.Status.State
+	}
+	return abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: state}, nil
 }
 
 func (f *fakeStorage) GetEvaluationJob(id string) (*api.EvaluationJobResource, error) {

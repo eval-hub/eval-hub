@@ -88,8 +88,11 @@ type Storage interface {
 	// transaction. It returns the outcome after a successful commit and a zero
 	// outcome on error.
 	UpdateEvaluationJobWithOutcome(id string, event *api.StatusEvent) (EvaluationJobUpdateOutcome, error)
-	// UpdateEvaluationJobStatus is used to update the status of an evaluation job and is internal - do we need it here?
+	// UpdateEvaluationJobStatus sets the overall status of an evaluation job.
 	UpdateEvaluationJobStatus(id string, state api.OverallState, message *api.MessageInfo) error
+	// UpdateEvaluationJobStatusWithOutcome also returns the overall states before
+	// and after the committed update. It returns a zero outcome on error.
+	UpdateEvaluationJobStatusWithOutcome(id string, state api.OverallState, message *api.MessageInfo) (EvaluationJobUpdateOutcome, error)
 	// UpdateEvaluationJobOCI merges service-owned OCI progress and optional published card/bundle references
 	// without replacing benchmark results or the evaluation completion status.
 	// Callers must provide a non-nil, validated status and validate any supplied card and bundle.
@@ -130,8 +133,9 @@ type Storage interface {
 	Close() error
 }
 
-// EvaluationJobUpdateOutcome describes the overall job state before and after a committed status event.
+// EvaluationJobUpdateOutcome identifies the job's tenant and overall states for a committed update.
 type EvaluationJobUpdateOutcome struct {
+	Tenant        api.Tenant
 	PreviousState api.OverallState
 	NewState      api.OverallState
 }

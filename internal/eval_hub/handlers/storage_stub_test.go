@@ -45,6 +45,9 @@ func (noopStorage) UpdateEvaluationJobWithOutcome(_ string, _ *api.StatusEvent) 
 func (noopStorage) UpdateEvaluationJobStatus(_ string, _ api.OverallState, _ *api.MessageInfo) error {
 	return nil
 }
+func (noopStorage) UpdateEvaluationJobStatusWithOutcome(_ string, _ api.OverallState, _ *api.MessageInfo) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected job status update")
+}
 func (noopStorage) UpdateEvaluationJobResolvedSHA(_ string, _ int, _ string) error { return nil }
 func (noopStorage) CreateCollection(_ *api.CollectionResource) error               { return nil }
 func (noopStorage) GetCollection(_ string) (*api.CollectionResource, error) {

@@ -9,20 +9,30 @@ import (
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
-// recordEvaluationJobStateAfterUpdate records metrics for a committed job update.
-// Both job and job.Status must be non-nil.
-func recordEvaluationJobStateAfterUpdate(
+// recordEvaluationJobUpdateMetrics uses the committed outcome alone so a failed
+// follow-up read does not lose the completion or gauge updates.
+func recordEvaluationJobUpdateMetrics(ctx context.Context, outcome abstractions.EvaluationJobUpdateOutcome) {
+	tenant := outcome.Tenant.String()
+	metrics.RecordEvaluationJobTerminalState(ctx, outcome.PreviousState, outcome.NewState, tenant)
+
+	becameTerminal := outcome.BecameTerminal()
+	if becameTerminal {
+		metrics.DecActiveJobs(ctx, tenant)
+	}
+	if outcome.PreviousState == api.OverallStatePending && (outcome.NewState == api.OverallStateRunning || becameTerminal) {
+		metrics.DecQueueDepth(ctx, tenant)
+	}
+}
+
+// recordEvaluationJobDetailsAfterUpdate records metrics that require the job
+// resource after a committed state change. Both job and job.Status must be non-nil.
+func recordEvaluationJobDetailsAfterUpdate(
 	ctx context.Context,
 	job *api.EvaluationJobResource,
 	outcome abstractions.EvaluationJobUpdateOutcome,
 ) {
 	tenant := job.Resource.Tenant.String()
-	previousState, newState := outcome.PreviousState, outcome.NewState
-	metrics.RecordEvaluationJobTerminalState(ctx, previousState, newState, tenant)
-
-	if previousState == newState {
-		return
-	}
+	newState := outcome.NewState
 
 	collectionID := jobCollectionID(&job.EvaluationJobConfig)
 	providerIDs := jobProviderIDs(nil, &job.EvaluationJobConfig)
@@ -40,16 +50,7 @@ func recordEvaluationJobStateAfterUpdate(
 		metrics.RecordEvaluationJobStateTransition(ctx, pid, collectionID, string(newState), tenant)
 	}
 
-	if previousState == api.OverallStatePending && newState == api.OverallStateRunning {
-		metrics.DecQueueDepth(ctx, tenant)
-	}
-
 	if outcome.BecameTerminal() {
-		metrics.DecActiveJobs(ctx, tenant)
-		if previousState == api.OverallStatePending {
-			metrics.DecQueueDepth(ctx, tenant)
-		}
-
 		durationSeconds := time.Since(job.Resource.CreatedAt).Seconds()
 		for _, pid := range providerIDs {
 			metrics.ObserveEvaluationJobDuration(ctx, pid, collectionID, durationSeconds, tenant)

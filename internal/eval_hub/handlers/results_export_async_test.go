@@ -170,7 +170,11 @@ func (s *detachedExportStorage) UpdateEvaluationJobWithOutcome(string, *api.Stat
 	if s.updated != nil {
 		s.updated()
 	}
-	return abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: s.job.Status.State}, nil
+	return abstractions.EvaluationJobUpdateOutcome{
+		Tenant:        s.job.Resource.Tenant,
+		PreviousState: previousState,
+		NewState:      s.job.Status.State,
+	}, nil
 }
 func (s *detachedExportStorage) UpdateEvaluationJobOCI(_ string, status *api.OCIProcessingStatus, card, bundle *api.OCIArtifactReference) error {
 	if status.State == api.OCIProcessingRunning && s.runningStarted != nil {

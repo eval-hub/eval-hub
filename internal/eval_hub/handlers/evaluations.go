@@ -818,7 +818,6 @@ func (h *Handlers) HandleCancelEvaluation(ctx *executioncontext.ExecutionContext
 	// Snapshot the job, then signal cancel/delete in storage BEFORE K8s cleanup so
 	// create loops on every replica observe the change and stop creating Jobs.
 	var jobSnapshot *api.EvaluationJobResource
-	var previousState api.OverallState
 	alreadyCancelled := false
 	err = h.withSpan(
 		ctx,
@@ -829,10 +828,6 @@ func (h *Handlers) HandleCancelEvaluation(ctx *executioncontext.ExecutionContext
 				return getErr
 			}
 			jobSnapshot = job
-			if job != nil && job.Status != nil {
-				previousState = job.Status.State
-				alreadyCancelled = previousState == api.OverallStateCancelled
-			}
 			if hardDelete {
 				if delErr := scopedContext.DeleteEvaluationJob(evaluationJobID); delErr != nil {
 					ctx.Logger.Info("Failed to delete evaluation job", "error", delErr.Error(), "id", evaluationJobID)
@@ -840,24 +835,30 @@ func (h *Handlers) HandleCancelEvaluation(ctx *executioncontext.ExecutionContext
 				}
 				return nil
 			}
-			if alreadyCancelled {
+			if job != nil && job.Status != nil && job.Status.State == api.OverallStateCancelled {
+				alreadyCancelled = true
 				return nil
 			}
-			if cancelErr := scopedContext.UpdateEvaluationJobStatus(evaluationJobID, api.OverallStateCancelled, api.WithMessageOrigin(&api.MessageInfo{
+			outcome, cancelErr := scopedContext.UpdateEvaluationJobStatusWithOutcome(evaluationJobID, api.OverallStateCancelled, api.WithMessageOrigin(&api.MessageInfo{
 				Message:     "Evaluation job cancelled",
 				MessageCode: constants.MessageCodeEvaluationJobCancelled,
-			}, api.MessageOriginServer)); cancelErr != nil {
+			}, api.MessageOriginServer))
+			if cancelErr != nil {
 				ctx.Logger.Info("Failed to cancel evaluation job", "error", cancelErr.Error(), "id", evaluationJobID)
 				return cancelErr
 			}
-			tenant := ctx.Tenant.String()
+			alreadyCancelled = outcome.PreviousState == api.OverallStateCancelled
+			if !outcome.BecameTerminal() {
+				return nil
+			}
+			tenant := outcome.Tenant.String()
 			metrics.RecordEvaluationJobCancelled(ctx.Ctx, tenant)
-			if job != nil && !previousState.IsTerminalState() {
+			if job != nil {
 				cID := jobCollectionID(&job.EvaluationJobConfig)
 				pids := jobProviderIDs(nil, &job.EvaluationJobConfig)
-				recordEvaluationJobTerminalTransition(ctx.Ctx, previousState, api.OverallStateCancelled, pids, cID, job.Resource.CreatedAt, tenant)
+				recordEvaluationJobTerminalTransition(ctx.Ctx, outcome.PreviousState, outcome.NewState, pids, cID, job.Resource.CreatedAt, tenant)
 			} else {
-				metrics.RecordEvaluationJobTerminalState(ctx.Ctx, previousState, api.OverallStateCancelled, tenant)
+				metrics.RecordEvaluationJobTerminalState(ctx.Ctx, outcome.PreviousState, outcome.NewState, tenant)
 			}
 			return nil
 		},
@@ -887,7 +888,7 @@ func (h *Handlers) HandleCancelEvaluation(ctx *executioncontext.ExecutionContext
 		)
 	} else if h.runtime != nil {
 		if alreadyCancelled {
-			ctx.Logger.Info(fmt.Sprintf("Evaluation job has status %s so not deleting runtime resources", previousState), "id", evaluationJobID)
+			ctx.Logger.Info("Evaluation job is already cancelled, skipping runtime cleanup", "id", evaluationJobID)
 		} else {
 			ctx.Logger.Info("Evaluation job status not found so not deleting runtime resources", "id", evaluationJobID)
 		}

@@ -46,9 +46,15 @@ func messageInfosEquivalent(a, b *api.MessageInfo) bool {
 }
 
 func (s *sqlStorage) UpdateEvaluationJobStatus(id string, state api.OverallState, message *api.MessageInfo) error {
+	_, err := s.UpdateEvaluationJobStatusWithOutcome(id, state, message)
+	return err
+}
+
+func (s *sqlStorage) UpdateEvaluationJobStatusWithOutcome(id string, state api.OverallState, message *api.MessageInfo) (abstractions.EvaluationJobUpdateOutcome, error) {
 	api.WithMessageOrigin(message, api.MessageOriginServer)
 	// we have to get the evaluation job and update the status so we need a transaction
 	s.logger.Debug("Updating evaluation job status", "id", id, "state", state, "message", message)
+	var outcome abstractions.EvaluationJobUpdateOutcome
 	err := s.withTransaction("update evaluation job status", id, func(txn *sql.Tx) error {
 		// get the evaluation job
 		evaluationJob, err := s.getEvaluationJobTransactionalForUpdate(txn, id)
@@ -57,9 +63,16 @@ func (s *sqlStorage) UpdateEvaluationJobStatus(id string, state api.OverallState
 		}
 
 		// check the state
-		sameState, err := s.checkEvaluationJobState(evaluationJob.Resource.ID, evaluationJob.Status.State, state)
+		previousState := evaluationJob.Status.State
+		sameState, err := s.checkEvaluationJobState(evaluationJob.Resource.ID, previousState, state)
 		if err != nil {
 			return err
+		}
+		// Each attempt uses the state read under its own transaction lock.
+		outcome = abstractions.EvaluationJobUpdateOutcome{
+			Tenant:        evaluationJob.Resource.Tenant,
+			PreviousState: previousState,
+			NewState:      state,
 		}
 		if sameState {
 			if message == nil || messageInfosEquivalent(evaluationJob.Status.Message, message) {
@@ -114,7 +127,10 @@ func (s *sqlStorage) UpdateEvaluationJobStatus(id string, state api.OverallState
 
 		return s.updateEvaluationJobTxn(txn, id, state, &entity)
 	})
-	return err
+	if err != nil {
+		return abstractions.EvaluationJobUpdateOutcome{}, err
+	}
+	return outcome, nil
 }
 
 func (s *sqlStorage) updateEvaluationJobTxn(txn *sql.Tx, id string, status api.OverallState, evaluationJob *EvaluationJobEntity) error {
@@ -330,7 +346,11 @@ func (s *sqlStorage) UpdateEvaluationJobWithOutcome(id string, runStatus *api.St
 			if err := s.updateCollectionGenerationJob(txn, job, &api.StatusEvent{BenchmarkStatusEvent: &event}, receivedAt); err != nil {
 				return err
 			}
-			updateOutcome = abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: job.Status.State}
+			updateOutcome = abstractions.EvaluationJobUpdateOutcome{
+				Tenant:        job.Resource.Tenant,
+				PreviousState: previousState,
+				NewState:      job.Status.State,
+			}
 			committedGenerationState = event.Status
 			return nil
 		}
@@ -425,7 +445,11 @@ func (s *sqlStorage) UpdateEvaluationJobWithOutcome(id string, runStatus *api.St
 			}
 		}
 
-		updateOutcome = abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: overallState}
+		updateOutcome = abstractions.EvaluationJobUpdateOutcome{
+			Tenant:        job.Resource.Tenant,
+			PreviousState: previousState,
+			NewState:      overallState,
+		}
 		return nil
 	})
 	if err != nil {

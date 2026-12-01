@@ -19,6 +19,7 @@ func (h *Handlers) onEvaluationJobUpdated(
 	if outcome.PreviousState == outcome.NewState {
 		return
 	}
+	recordEvaluationJobUpdateMetrics(ctx, outcome)
 
 	// The update is committed. Cancellation of the event request must not cancel
 	// the handoff read; retain identity and tracing values with a separate bound.
@@ -34,7 +35,7 @@ func (h *Handlers) onEvaluationJobUpdated(
 	if job == nil || job.Status == nil {
 		return
 	}
-	recordEvaluationJobStateAfterUpdate(ctx, job, outcome)
+	recordEvaluationJobDetailsAfterUpdate(ctx, job, outcome)
 	if !outcome.BecameTerminal() {
 		return
 	}

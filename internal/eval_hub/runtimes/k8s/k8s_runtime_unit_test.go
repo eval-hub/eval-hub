@@ -74,6 +74,10 @@ func (f *fakeStorage) UpdateEvaluationJobWithOutcome(_ string, _ *api.StatusEven
 	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected benchmark update with outcome")
 }
 
+func (f *fakeStorage) UpdateEvaluationJobStatusWithOutcome(_ string, _ api.OverallState, _ *api.MessageInfo) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected job status update with outcome")
+}
+
 func (f *fakeStorage) Ping(_ time.Duration) error { return nil }
 func (f *fakeStorage) CreateEvaluationJob(_ *api.EvaluationJobResource) error {
 	return nil
