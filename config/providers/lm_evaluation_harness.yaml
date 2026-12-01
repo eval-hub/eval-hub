@@ -3176,26 +3176,6 @@ benchmarks:
     lower_is_better: false
   pass_criteria:
     threshold: 0.25
-- id: humaneval_instruct
-  name: Python function generation (chat format)
-  description: Writes Python functions from natural language instructions in chat format.
-  category: code
-  domains: [software]
-  tasks: [code_generation]
-  modalities: [text]
-  evaluation_targets: [model]
-  metrics:
-  - acc
-  num_few_shot: 0
-  dataset_size: 1000
-  tags:
-  - code
-  - lm_eval
-  primary_score:
-    metric: acc
-    lower_is_better: false
-  pass_criteria:
-    threshold: 0.25
 - id: leaderboard_ifeval
   name: Precise instruction adherence
   description: |-
