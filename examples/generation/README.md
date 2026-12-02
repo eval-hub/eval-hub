@@ -51,8 +51,7 @@ curl -fsS http://127.0.0.1:11434/v1/chat/completions \
 ## Deploy the Kind stack
 
 Use a TrustyAI Operator checkout containing the generation guardrails
-integration. Until it merges, use the branch from
-[operator PR #1163](https://github.com/trustyai-explainability/trustyai-service-operator/pull/1163).
+integration.
 Run `make dev-deploy-help` for the standard Kind deployment inputs and prerequisites. You
 also need `jq`. Keep Kind on the same engine as Ollama so deployment can
 attach the container to the Kind network and discover the in-cluster URL.

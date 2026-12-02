@@ -34,6 +34,11 @@ func TestNeMoDecisions(t *testing.T) {
 		return strings.Replace(result("blocked", role, `{"`+rail+`":{"status":"blocked"}}`),
 			`"activated_rails":[]`, `"activated_rails":["`+rail+`"]`, 1)
 	}
+	multipleInputBlocks := func(activated string) string {
+		body := result("blocked", InputRole,
+			`{"inject":{"status":"blocked"},"exfil":{"status":"blocked"}}`)
+		return strings.Replace(body, `"activated_rails":[]`, `"activated_rails":`+activated, 1)
+	}
 	tests := []decisionCase{
 		{name: "input pass", role: InputRole, body: result("success", InputRole, success)},
 		{name: "output pass", role: OutputRole, body: result("success", OutputRole, output)},
@@ -52,6 +57,14 @@ func TestNeMoDecisions(t *testing.T) {
 		{name: "inconsistent aggregate", body: strings.Replace(result("success", InputRole, success), `"language":{"status":"success"}`, `"language":{"status":"blocked"}`, 1), unavailable: true},
 		{name: "activation disagrees with message", body: strings.Replace(blocked(InputRole, "topic"), `"activated_rails":["topic"]`, `"activated_rails":["exfil"]`, 1), unavailable: true},
 		{name: "activation object from different API", body: strings.Replace(blocked(InputRole, "topic"), `"activated_rails":["topic"]`, `"activated_rails":[{"name":"topic"}]`, 1), unavailable: true},
+		{name: "multiple blocked rails use NeMo activation", role: InputRole, body: multipleInputBlocks(`["exfil"]`), category: Exfiltration},
+		{name: "multiple activated categories use NeMo order", role: InputRole, body: multipleInputBlocks(`["exfil","inject"]`), category: Exfiltration},
+		{name: "multiple activated categories honor reversed NeMo order", role: InputRole, body: multipleInputBlocks(`["inject","exfil"]`), category: PromptInjection},
+		{name: "invalid later activation still invalidates response", role: InputRole, body: multipleInputBlocks(`["exfil","topic"]`), unavailable: true},
+		{name: "multiple blocked rails without activation use stable fallback", role: InputRole, body: multipleInputBlocks(`[]`), category: PromptInjection},
+		{name: "multiple blocked rails without guardrails data use stable fallback", role: InputRole, body: strings.Replace(multipleInputBlocks(`[]`), `,"guardrails_data":{"log":{"activated_rails":[],"stats":{"total_duration":1.62}}}`, "", 1), category: PromptInjection},
+		{name: "multiple blocked rails sharing a category", role: OutputRole, body: result("blocked", OutputRole, `{"safety":{"status":"blocked"},"private data":{"status":"blocked"}}`), category: UnsafeOutput},
+		{name: "multiple activated rails sharing a category", role: OutputRole, body: strings.Replace(result("blocked", OutputRole, `{"safety":{"status":"blocked"},"private data":{"status":"blocked"}}`), `"activated_rails":[]`, `"activated_rails":["safety","private data"]`, 1), category: UnsafeOutput},
 		{name: "unrecognized output data", body: strings.Replace(blocked(InputRole, "topic"), `"guardrails_data":{`, `"guardrails_data":{"output_data":"replacement",`, 1), unavailable: true},
 		{name: "success with a blocked rail", body: result("success", InputRole, `{"topic":{"status":"blocked"}}`), unavailable: true},
 		{name: "server error", code: http.StatusServiceUnavailable, body: "private error", unavailable: true},

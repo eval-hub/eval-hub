@@ -2,14 +2,24 @@
 # Mint a short-lived token with:
 # kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/evalhub/kubeconfigs/evalhub-dev.yaml" -n system create token evalhub-local-service --duration=1h
 @token = REPLACE_WITH_SHORT_LIVED_TOKEN
-# Read the generator URL recorded by dev-deploy:
+# Run this command and replace REPLACE_WITH_GENERATOR_URL with its full output.
+# Use the address reachable from the worker pod, including the /v1 suffix.
 # kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/evalhub/kubeconfigs/evalhub-dev.yaml" -n system get configmap evalhub-dev-deploy-manifest -o jsonpath='{.data.generation\.model_url}'
-@generatorUrl = https://generator.example/v1
-# Read the generator model name recorded by dev-deploy:
+@generatorUrl = REPLACE_WITH_GENERATOR_URL
+# Use the model name from the same deployment manifest:
 # kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/evalhub/kubeconfigs/evalhub-dev.yaml" -n system get configmap evalhub-dev-deploy-manifest -o jsonpath='{.data.generation\.model_name}'
 @generatorName = REPLACE_WITH_MODEL_NAME
-# Copy resource.id from the 202 response or the last segment of Location.
+# Send one POST request below first. Copy the UUID from its 202 response's
+# resource.id field and paste it here without quotes. If there is no JSON body,
+# use the final path segment from the Location response header instead.
+# Use this ID in GET to poll that job and DELETE to remove that same job.
 @generationId = REPLACE_WITH_ADMITTED_ID
+
+### Poll the admitted ID. Set @generationId from the selected POST. Repeat while pending or running.
+# For output safety and sensitive-data examples, run make test-e2e-generation.
+GET {{baseUrl}}/api/v1/evaluations/collections/generation/{{generationId}}
+Authorization: Bearer {{token}}
+X-Tenant: system
 
 ### Admit a dry-run generation. This requires a configured worker and guardrails.
 POST {{baseUrl}}/api/v1/evaluations/collections/generation
@@ -18,10 +28,11 @@ X-Tenant: system
 Content-Type: application/json
 
 {
-  "evaluation_goal": "Evaluate text model safety and prompt-injection resistance",
-  "collection_name": "Model safety checks",
-  "provider_filter": "inspect",
-  "max_benchmarks": 2,
+  "evaluation_goal": "Create a benchmark collection to evaluate a language model's long-context retrieval and reasoning capabilities.",
+  "collection_name": "Long-context evaluation",
+  "provider_filter": "ruler",
+  "max_benchmarks": 3,
+  "generation_effort": "standard",
   "model": {
     "name": "{{generatorName}}",
     "url": "{{generatorUrl}}"
@@ -85,12 +96,6 @@ Content-Type: application/json
     "url": "{{generatorUrl}}"
   }
 }
-
-### Poll the admitted ID. Set @generationId from the selected POST. Repeat while pending or running.
-# For output safety and sensitive-data examples, run make test-e2e-generation.
-GET {{baseUrl}}/api/v1/evaluations/collections/generation/{{generationId}}
-Authorization: Bearer {{token}}
-X-Tenant: system
 
 ### Remove the generation job after reviewing its proposal or terminal error.
 DELETE {{baseUrl}}/api/v1/evaluations/collections/generation/{{generationId}}
