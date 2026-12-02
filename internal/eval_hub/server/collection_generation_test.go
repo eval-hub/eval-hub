@@ -18,12 +18,12 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
-	generationservice "github.com/eval-hub/eval-hub/internal/eval_hub/generation/service"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/storage"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
 	"github.com/eval-hub/eval-hub/internal/testhelpers"
+	"github.com/eval-hub/eval-hub/internal/testhelpers/guardrailstest"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	"github.com/google/uuid"
 	"sigs.k8s.io/yaml"
@@ -78,7 +78,7 @@ type generationRESTTestStore struct {
 	db *sql.DB
 }
 
-func generationRESTServer(t *testing.T, image string, runtime *generationRESTTestRuntime, readiness func() bool) (http.Handler, generationRESTTestStore, *bytes.Buffer) {
+func generationRESTServer(t *testing.T, image string, runtime *generationRESTTestRuntime, settings *config.GenerationGuardrailsConfig) (http.Handler, generationRESTTestStore, *bytes.Buffer) {
 	t.Helper()
 	logs := new(bytes.Buffer)
 	logger := slog.New(slog.NewTextHandler(logs, nil))
@@ -105,14 +105,11 @@ func generationRESTServer(t *testing.T, image string, runtime *generationRESTTes
 	t.Cleanup(func() { _ = conn.Close() })
 	cfg := &config.Config{
 		Service:    &config.ServiceConfig{},
-		Generation: &config.GenerationConfig{RunnerImage: image},
+		Generation: &config.GenerationConfig{RunnerImage: image, Guardrails: settings},
 	}
 	srv, err := NewServer(logger, cfg, store, testhelpers.NewValidator(t), runtime, nil, nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if readiness != nil {
-		srv.generation = generationservice.NewService(store, runtime, cfg.Generation, logger, readiness)
 	}
 	handler, err := srv.SetupRoutes()
 	if err != nil {
@@ -182,16 +179,16 @@ func TestCollectionGenerationAdmissionAndRoutes(t *testing.T) {
 		name      string
 		image     string
 		supported bool
-		ready     func() bool
+		settings  *config.GenerationGuardrailsConfig
 	}{
 		{"guardrails absent", "runner:v1", true, nil},
-		{"guardrails unavailable", "runner:v1", true, func() bool { return false }},
-		{"missing runner image", "", true, func() bool { return true }},
-		{"unsupported runtime", "runner:v1", false, func() bool { return true }},
+		{"guardrails invalid", "runner:v1", true, &config.GenerationGuardrailsConfig{Endpoint: "https://external.example"}},
+		{"missing runner image", "", true, guardrailstest.Settings()},
+		{"unsupported runtime", "runner:v1", false, guardrailstest.Settings()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtime := &generationRESTTestRuntime{supported: tc.supported}
-			handler, store, _ := generationRESTServer(t, tc.image, runtime, tc.ready)
+			handler, store, _ := generationRESTServer(t, tc.image, runtime, tc.settings)
 			for _, path := range []string{generationRoute, generationRoute + "?mock=true"} {
 				response := generationRequestInTenant(handler, http.MethodPost, path, validGenerationRequest)
 				requireGenerationError(t, response, http.StatusServiceUnavailable, "collection_generation_not_configured")
@@ -246,7 +243,7 @@ func TestCollectionGenerationSecretErrorsAndLaunchFailure(t *testing.T) {
 	t.Parallel()
 
 	runtime := &generationRESTTestRuntime{supported: true}
-	handler, store, logs := generationRESTServer(t, "runner:v1", runtime, func() bool { return true })
+	handler, store, logs := generationRESTServer(t, "runner:v1", runtime, guardrailstest.Settings())
 	runtime.secretValidator = func(_, _ string) error {
 		return errors.New("unexpected Secret lookup")
 	}
@@ -299,7 +296,7 @@ func TestCollectionGenerationRejectsOversizedSnapshot(t *testing.T) {
 	t.Parallel()
 
 	runtime := &generationRESTTestRuntime{supported: true}
-	handler, store, _ := generationRESTServer(t, "runner:v1", runtime, func() bool { return true })
+	handler, store, _ := generationRESTServer(t, "runner:v1", runtime, guardrailstest.Settings())
 	request := strings.Replace(validGenerationRequest, "Safety checks", strings.Repeat("x", 64*1024), 1)
 	response := generationRequestInTenant(handler, http.MethodPost, generationRoute, request)
 	requireGenerationError(t, response, http.StatusBadRequest, "request_validation_failed")
@@ -371,9 +368,9 @@ func TestCollectionGenerationLifecycle(t *testing.T) {
 			name = "structured requirements"
 		}
 		t.Run(name, func(t *testing.T) {
-			ready := true
+			settings := guardrailstest.Settings()
 			runtime := &generationRESTTestRuntime{supported: true}
-			handler, store, _ := generationRESTServer(t, "runner:v1", runtime, func() bool { return ready })
+			handler, store, _ := generationRESTServer(t, "runner:v1", runtime, settings)
 			created := generationRequestInTenant(handler, http.MethodPost, generationRoute, validGenerationRequest)
 			pending := decodeGeneration(t, created, 202)
 			location := created.Header().Get("Location")
@@ -390,7 +387,7 @@ func TestCollectionGenerationLifecycle(t *testing.T) {
 			}
 			requireJobCount(t, store, 1)
 
-			ready = false
+			settings.Endpoint = ""
 			for _, method := range []string{http.MethodGet, http.MethodDelete} {
 				requireGenerationError(t, generationRequest(handler, method, location, "", "team-b", "user-a"), 404, "resource_not_found")
 				requireGenerationError(t, generationRequestInTenant(handler, method, evaluationRoute+"/"+pending.Resource.ID, ""), 404, "resource_not_found")
@@ -462,13 +459,15 @@ func TestCollectionGenerationFailuresAndCleanupRetry(t *testing.T) {
 	t.Parallel()
 
 	runtime := &generationRESTTestRuntime{supported: true}
-	handler, store, logs := generationRESTServer(t, "runner:v1", runtime, func() bool { return true })
+	handler, store, logs := generationRESTServer(t, "runner:v1", runtime, guardrailstest.Settings())
 	for _, tc := range []struct{ code, category string }{
 		{"no_relevant_benchmarks", ""},
 		{"model_failed", ""},
 		{"tool_failed", ""},
 		{"timeout", ""},
 		{"guardrails_rejected", "topic_relevance"},
+		{"guardrails_rejected", "unsupported_language"},
+		{"guardrails_rejected", "unsafe_output"},
 		{"guardrails_unavailable", ""},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
@@ -535,7 +534,7 @@ func TestCollectionGenerationPollAndDeleteHideOtherWorkloadsAndExpiredJobs(t *te
 		EvaluationGoal: "Evaluate safety",
 		Model:          api.ModelRef{Name: "generator", URL: "https://generator.example/v1"},
 	}
-	expired, err := generation.NewJob(uuid.NewString(), "team-a", "user-a", request, "runner:v1", loop.DefaultPresets()[loop.EffortStandard], "", time.Hour, time.Now().Add(-2*time.Hour))
+	expired, err := generation.NewJob(uuid.NewString(), "team-a", "user-a", request, "runner:v1", loop.DefaultPresets()[loop.EffortStandard], "", time.Hour, time.Now().Add(-2*time.Hour), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

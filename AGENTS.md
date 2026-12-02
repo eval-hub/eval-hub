@@ -72,10 +72,10 @@ Prefer `POSTGRES_USE_IMAGE=true` when running pre-commit hooks (including via
 
 Rules for a waiver:
 
-- It is only for a fix that **already exists upstream** but is not yet in the toolchain or module we consume — for example `GO-2026-6859` (`net/http` HTTP/1 `MaxBytesReader` header race) is fixed in go1.27.4/go1.26.11, which `registry.access.redhat.com/ubi10/go-toolset` does not publish yet, so `go.mod` cannot move (see **Go Version**).
+- It is only for a fix that **already exists upstream** but is not yet in the toolchain or module we consume — for example a standard-library CVE that a Go patch release already fixes while `registry.access.redhat.com/ubi10/go-toolset` publishes only an earlier patch, so `go.mod` cannot move yet (see **Go Version**).
 - Every entry needs `ignoreUntil` (a TOML date) and `reason`. The gate **fails** once `ignoreUntil` passes, so a waiver cannot be forgotten, and it warns when an entry no longer matches any finding (stale).
 - Never bypass the gate instead: do not add `|| true`, do not drop the step, and do not point `GOTOOLCHAIN` at a toolchain we do not ship just to make the scan green.
-- Removal trigger for the current entry: run `podman run --rm registry.access.redhat.com/ubi10/go-toolset:1.27 go version`. When it reports go1.27.4 or newer, bump `go.mod` and `Containerfile`, delete the `GO-2026-6859` entry, and confirm `make govulncheck` still passes.
+- Removal trigger: record in each `reason` how to tell when the entry can go. For a toolchain waiver, run `podman run --rm registry.access.redhat.com/ubi10/go-toolset:1.27 go version`; once it reports the Go patch that carries the fix, bump `go.mod` and `Containerfile`, delete the entry, and confirm `make govulncheck` still passes. `GO-2026-6859` (`net/http` HTTP/1 `MaxBytesReader` header race, fixed in go1.27.4/go1.26.11) followed that path and was removed when go-toolset began publishing go1.27.4, which is now the `go.mod` version.
 
 ### Go Version
 

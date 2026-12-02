@@ -46,18 +46,16 @@ type GenerationCleanupProtector interface {
 
 // Service admits and owns the lifecycle of collection-generation workloads.
 type Service struct {
-	storage         abstractions.Storage
-	runtime         abstractions.Runtime
-	config          *config.GenerationConfig
-	logger          *slog.Logger
-	guardrailsReady func() bool
-	now             func() time.Time
-	newID           func() string
+	storage abstractions.Storage
+	runtime abstractions.Runtime
+	config  *config.GenerationConfig
+	logger  *slog.Logger
+	now     func() time.Time
+	newID   func() string
 }
 
-// NewService creates a generation service. A nil readiness check disables new
-// admissions while allowing callers to read or delete existing jobs.
-func NewService(storage abstractions.Storage, runtime abstractions.Runtime, cfg *config.GenerationConfig, logger *slog.Logger, guardrailsReady func() bool) *Service {
+// NewService creates a generation service with deployment-owned admission settings.
+func NewService(storage abstractions.Storage, runtime abstractions.Runtime, cfg *config.GenerationConfig, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -66,7 +64,7 @@ func NewService(storage abstractions.Storage, runtime abstractions.Runtime, cfg 
 	}
 	return &Service{
 		storage: storage, runtime: runtime, config: cfg, logger: logger,
-		guardrailsReady: guardrailsReady, now: time.Now, newID: uuid.NewString,
+		now: time.Now, newID: uuid.NewString,
 	}
 }
 
@@ -78,8 +76,8 @@ func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, 
 	}
 	image := strings.TrimSpace(s.config.RunnerImage)
 	runtime, ok := s.runtime.(generationRuntime)
-	if image == "" || !ok || !runtime.SupportsCollectionGeneration() ||
-		s.guardrailsReady == nil || !s.guardrailsReady() {
+	safety, safetyReady := s.config.EffectiveGuardrails()
+	if image == "" || !ok || !runtime.SupportsCollectionGeneration() || !safetyReady {
 		return nil, serviceerrors.NewServiceError(messages.CollectionGenerationNotConfigured)
 	}
 	if tenant.IsEmpty() || strings.TrimSpace(owner.String()) == "" {
@@ -110,7 +108,7 @@ func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, 
 		return nil, err
 	}
 	reasoningEffort := s.config.ResolveReasoningEffort(normalized.Model.URL, normalized.Model.Name, normalized.GenerationEffort)
-	job, err := generation.NewJob(s.newID(), tenant, owner, normalized, image, budget, reasoningEffort, s.config.EffectiveRetention(), s.now().UTC())
+	job, err := generation.NewJob(s.newID(), tenant, owner, normalized, image, budget, reasoningEffort, s.config.EffectiveRetention(), s.now().UTC(), &generation.GuardrailSnapshot{Mode: safety.Mode, PolicyVersion: safety.Policy.Version})
 	if err != nil {
 		return nil, err
 	}

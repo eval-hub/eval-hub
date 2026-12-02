@@ -169,7 +169,7 @@ func createRunningGenerationJob(t *testing.T, store abstractions.Storage, tenant
 	job, err := generation.NewJob(id, tenant, owner, api.CollectionGenerationRequest{
 		EvaluationGoal: "Assess safe tool use",
 		Model:          api.ModelRef{URL: "https://model.example/v1", Name: "generator"},
-	}, "evalhub:worker", loop.DefaultPresets()[loop.EffortStandard], "", 24*time.Hour, time.Now().UTC())
+	}, "evalhub:worker", loop.DefaultPresets()[loop.EffortStandard], "", 24*time.Hour, time.Now().UTC(), nil)
 	if err != nil {
 		t.Fatalf("create generation job: %v", err)
 	}
