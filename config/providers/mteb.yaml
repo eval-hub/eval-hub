@@ -146,7 +146,7 @@ parameters:
     type: integer
     default: null
     description: >-
-      Maximum evaluation examples per task; null evaluates the full dataset.
+      Maximum examples per evaluation split and subset for each task; null evaluates the full dataset.
       Retrieval limits queries and qrels but still processes the full corpus.
 
   - name: device
