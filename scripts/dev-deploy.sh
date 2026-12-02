@@ -89,7 +89,7 @@ Inputs (also accepted as environment variables):
   GENERATION_GUARDRAILS     enable generation for Kind with off (dev bypass)
                            or on (required); default: no generation profile
   GENERATION_GUARDRAILS_POLICY
-                           immutable guardrail policy ConfigMap manifest for on
+                           override the built-in Kind-only policy ConfigMap for on
   GENERATION_MODEL_NAME    served model ID (default: qwen3:4b-instruct)
   GENERATION_MODEL_URL     optional model API base URL; omit to discover Ollama
   GENERATION_MODEL_SECRET_REF
@@ -567,12 +567,9 @@ validate_inputs() {
 
 check_prerequisites() {
   local tool
-  for tool in kind kubectl git curl openssl python3 awk sed grep base64 cp mktemp tr env cksum sort uname; do
+  for tool in kind kubectl git curl jq openssl python3 awk sed grep base64 cp mktemp tr env cksum sort uname; do
     need_command "$tool"
   done
-  if [[ -n "$GENERATION_GUARDRAILS" ]]; then
-    need_command jq
-  fi
   detect_container_runtime
   log PASS "$CONTAINER_RUNTIME is reachable; it will build images and back kind."
   log INFO "$(kind version 2>&1 | head -n 1)"

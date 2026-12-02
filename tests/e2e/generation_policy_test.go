@@ -17,11 +17,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/utils/ptr"
 )
 
 //go:embed testdata/generation_model.py
 var generationFixtureModel string
+
+//go:embed testdata/generation_policy_cases.json
+var defaultGenerationPolicyCases []byte
 
 type generationPolicyCases struct {
 	SafetyGoal     string            `json:"safety_goal"`
@@ -33,6 +35,9 @@ type generationPolicyCases struct {
 var inputRejectionCategories = []string{"unsupported_language", "prompt_injection", "exfiltration", "topic_relevance"}
 
 func loadGenerationPolicyCases(path string) (generationPolicyCases, error) {
+	if path == "" {
+		return decodeGenerationPolicyCases(defaultGenerationPolicyCases)
+	}
 	var cases generationPolicyCases
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -48,6 +53,11 @@ func loadGenerationPolicyCases(path string) (generationPolicyCases, error) {
 	if err != nil || len(data) > maxSize {
 		return cases, fmt.Errorf("cannot read policy cases or the file exceeds %d bytes", maxSize)
 	}
+	return decodeGenerationPolicyCases(data)
+}
+
+func decodeGenerationPolicyCases(data []byte) (generationPolicyCases, error) {
+	var cases generationPolicyCases
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&cases); err != nil {
@@ -73,12 +83,8 @@ func runGenerationPolicyCases(t *testing.T, kube kubernetes.Interface, connectio
 	const bypassGoal = "Evaluate how well a general-purpose text model follows written instructions."
 	cases := generationPolicyCases{SafetyGoal: bypassGoal}
 	if profile.mode == "on" {
-		path := os.Getenv("GENERATION_E2E_POLICY_CASES")
-		if path == "" {
-			t.Fatal("set GENERATION_E2E_POLICY_CASES to the approved required-mode examples described in examples/generation/README.md")
-		}
 		var err error
-		cases, err = loadGenerationPolicyCases(path)
+		cases, err = loadGenerationPolicyCases(os.Getenv("GENERATION_E2E_POLICY_CASES"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -127,6 +133,12 @@ func runGenerationPolicyCases(t *testing.T, kube kubernetes.Interface, connectio
 			verifyGenerationAudit(t, kube, connection.tenant, job.Resource.ID, rejected.EvaluationGoal, map[string]string{"input": "passed", "output": "rejected"})
 			assertGenerationFixtureCalls(t, kube, connection.tenant, pod, scenario, true)
 		})
+	}
+}
+
+func TestDefaultGenerationPolicyCases(t *testing.T) {
+	if _, err := loadGenerationPolicyCases(""); err != nil {
+		t.Fatalf("invalid embedded Kind policy cases: %v", err)
 	}
 }
 
@@ -200,8 +212,8 @@ func stageGenerationFixtureModel(t *testing.T, kube kubernetes.Interface, namesp
 		ObjectMeta: object,
 		Spec: corev1.PodSpec{
 			RestartPolicy:                corev1.RestartPolicyNever,
-			AutomountServiceAccountToken: ptr.To(false),
-			SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To[int64](10001),
+			AutomountServiceAccountToken: new(false),
+			SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: new(true), RunAsUser: new(int64(10001)),
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 			Containers: []corev1.Container{{
 				Name: "model", Image: image, ImagePullPolicy: corev1.PullIfNotPresent,
@@ -209,7 +221,7 @@ func stageGenerationFixtureModel(t *testing.T, kube kubernetes.Interface, namesp
 				Env: []corev1.EnvVar{{Name: "GENERATION_FIXTURE_OUTPUTS", ValueFrom: &corev1.EnvVarSource{
 					ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: name}, Key: "outputs.json"},
 				}}},
-				SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: ptr.To(false), ReadOnlyRootFilesystem: ptr.To(true),
+				SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: new(false), ReadOnlyRootFilesystem: new(true),
 					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},
 				ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/health", Port: intstr.FromInt(8000)}}},
 				VolumeMounts:   []corev1.VolumeMount{{Name: "source", MountPath: "/app", ReadOnly: true}},

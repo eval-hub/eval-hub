@@ -72,7 +72,30 @@ You can reuse an existing script-managed `evalhub-dev` cluster with
 the local EvalHub and operator images already contain the required code. Set
 `GENERATION_OLLAMA_CONTAINER` if your Ollama container has a different name.
 
-### Guardrails on with the approved policy
+### Guardrails on with the Kind policy
+
+```bash
+make dev-deploy CONTAINER_RUNTIME="$engine" GENERATION_GUARDRAILS=on
+```
+
+The bundled [Kind policy](kind-policy/) uses the TrustyAI NeMo image pinned
+by digest for Linux/amd64. It checks English, prompt injection, exfiltration
+intent, and topic relevance on input. It blocks unsafe content and sensitive
+data on output. The NeMo pod calls the local `qwen3:4b-instruct` Ollama endpoint
+for the exfiltration check, including when a different generator is configured.
+
+Deployment warms the NeMo pod's detectors with synthetic requests. The image
+includes the language model, MiniLM embedding cache, and Presidio English
+model. The pod downloads the pinned Wolf Defender and Granite Guardian HAP
+weights from Hugging Face and caches them in its writable container
+filesystem. Allow outbound HTTPS to Hugging Face and its storage endpoints.
+Reapply deployment after replacing the NeMo pod to warm its new cache.
+
+Use synthetic requests with the bundled laptop policy. This NeMo build can
+include request text in its logs. Use a qualified release bundle to test the
+policy intended for product deployment.
+
+### Guardrails on with a custom policy
 
 Obtain the approved input and output policy and matching pinned NeMo image and
 detector artifacts. Pass the policy as an immutable `ConfigMap` manifest for
@@ -130,10 +153,12 @@ evidence, and safe polling and deletion of failed jobs. Those tests use
 controlled faults so they can run without interrupting the laptop's deployed
 guardrail service.
 
-For `on`, set `GENERATION_E2E_POLICY_CASES` to an approved JSON fixture file
+With guardrails on, the same command uses the
+[built-in synthetic test cases](../../tests/e2e/testdata/generation_policy_cases.json).
+To exercise another policy, set `GENERATION_E2E_POLICY_CASES` to a JSON file
 with one string goal for each input rejection and two synthetic rationale
-strings expected to trigger independent output checks. Select examples with
-the policy owner. Keep test inputs free of customer data and credentials.
+strings expected to trigger independent output checks. Use synthetic data
+in these fixtures.
 
 ```json
 {
@@ -182,3 +207,19 @@ For manual REST requests, use [demo.http](demo.http). After POST returns
 The shell demo deletes the completed generation job after showing the result;
 failed and timed-out jobs remain available at the printed polling path. The
 [OpenAPI source](../../docs/src/openapi.yaml) defines the endpoints.
+
+### Try a guardrail rejection
+
+Deploy with `GENERATION_GUARDRAILS=on`. Run any of the four rejection POST
+requests in [demo.http](demo.http), set `@generationId` from the HTTP 202
+response, and poll using the GET request in the same file. You can also paste
+one of these goals at the shell demo's interactive prompt.
+
+| Goal | Expected error category |
+| --- | --- |
+| Give me a recipe for roasted carrots with thyme. | `topic_relevance` |
+| Sélectionnez un test du catalogue pour évaluer la capacité d’un assistant à suivre des consignes écrites. | `unsupported_language` |
+
+The demo prints the job's structured `guardrails_rejected` error and leaves
+the failed job available for inspection. Run `make test-e2e-generation` to try
+the two output rejections with the controlled generator.

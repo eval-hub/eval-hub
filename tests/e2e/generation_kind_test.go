@@ -17,6 +17,7 @@ import (
 	"github.com/eval-hub/eval-hub/pkg/api"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -40,9 +41,13 @@ func TestCollectionGenerationKind(t *testing.T) {
 	}
 	kubeconfig := os.Getenv("EVALHUB_KUBECONFIG_FILE")
 	if kubeconfig == "" && os.Getenv("KUBECONFIG") == "" {
-		configDir, err := os.UserConfigDir()
-		if err != nil {
-			t.Fatal(err)
+		configDir := os.Getenv("XDG_CONFIG_HOME")
+		if configDir == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			configDir = filepath.Join(home, ".config")
 		}
 		kubeconfig = filepath.Join(configDir, "evalhub", "kubeconfigs", cluster+".yaml")
 	}
@@ -296,30 +301,38 @@ func verifyGenerationAudit(t *testing.T, kube kubernetes.Interface, tenant, id, 
 	if err != nil || len(pods.Items) != 1 {
 		t.Fatalf("find the generation worker for %s: found %d pods, error %v", id, len(pods.Items), err)
 	}
-	log, err := kube.CoreV1().Pods(tenant).GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{Container: "adapter"}).DoRaw(ctx)
-	if err != nil {
-		t.Fatalf("read generation worker audit for %s: %v", id, err)
-	}
-	seen := map[string]bool{}
-	for _, line := range bytes.Split(log, []byte{'\n'}) {
-		if !bytes.Contains(line, []byte("collection generation safety decision")) {
-			continue
+	// The worker can publish the terminal status before its log is readable
+	// through the kubelet. Fast input rejections can hit that interval.
+	var logErr error
+	err = wait.PollUntilContextCancel(ctx, 250*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		var log []byte
+		log, logErr = kube.CoreV1().Pods(tenant).GetLogs(
+			pods.Items[0].Name, &corev1.PodLogOptions{Container: "adapter"},
+		).DoRaw(ctx)
+		if logErr != nil {
+			return false, nil
 		}
-		if strings.Contains(string(line), goal) {
-			t.Fatal("generation audit exposed the evaluation goal")
-		}
-		decision := parseGenerationAuditDecision(line)
-		if decision.JobID == id && decision.Tenant == tenant {
-			if expected[decision.Direction] != decision.Outcome {
-				t.Fatalf("job %s audited an unexpected %s guardrail decision", id, decision.Direction)
+		seen := make(map[string]bool, len(expected))
+		for _, line := range bytes.Split(log, []byte{'\n'}) {
+			if !bytes.Contains(line, []byte("collection generation safety decision")) {
+				continue
 			}
-			seen[decision.Direction] = true
+			if strings.Contains(string(line), goal) {
+				return false, fmt.Errorf("generation audit exposed the evaluation goal")
+			}
+			decision := parseGenerationAuditDecision(line)
+			if decision.JobID == id && decision.Tenant == tenant {
+				outcome, ok := expected[decision.Direction]
+				if !ok || outcome != decision.Outcome {
+					return false, fmt.Errorf("job %s audited an unexpected %s guardrail decision", id, decision.Direction)
+				}
+				seen[decision.Direction] = true
+			}
 		}
-	}
-	for direction, outcome := range expected {
-		if !seen[direction] {
-			t.Fatalf("job %s did not audit %s for the %s guardrail decision", id, outcome, direction)
-		}
+		return len(seen) == len(expected), nil
+	})
+	if err != nil {
+		t.Fatalf("read generation worker audit for %s: %v (last log error: %v)", id, err, logErr)
 	}
 }
 
