@@ -38,14 +38,11 @@ func hasModelRoleURL(data map[string][]byte) bool {
 	return false
 }
 
-// incompleteModelRoleURLKeys returns the sorted <role>_url keys in the secret
-// data that declare a non-empty endpoint but have no usable credential
-// reference for that role. A role is usable when it pairs a <role>_url with
-// either a <role>_api-key or a <role>_sa_token entry. An empty _api-key
-// means no authorization; an empty _sa_token uses the job's service-account token. Without the pairing the
-// sidecar proxy cannot route or authenticate the role when no model URL
-// configures a default target, so callers fail these setups loudly instead of
-// rewriting an endpoint the adapter cannot use.
+// incompleteModelRoleURLKeys returns the sorted, non-empty <role>_url keys
+// that lack a matching <role>_api-key or <role>_sa_token entry. In the absence
+// of a default endpoint, the proxy uses that reference to select the role URL.
+// An empty _api-key sends no Authorization header. An empty _sa_token uses
+// the job's service-account token.
 func incompleteModelRoleURLKeys(data map[string][]byte) []string {
 	var incomplete []string
 	for key, value := range data {

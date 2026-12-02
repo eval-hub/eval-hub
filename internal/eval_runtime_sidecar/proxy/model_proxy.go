@@ -65,15 +65,24 @@ func loggerForRequest(logger *slog.Logger, req *http.Request) *slog.Logger {
 // in-memory cache. The mount is a static Kubernetes secret volume — files do not change
 // for the pod's lifetime — so per-request file reads are unnecessary.
 //
-// A credential reference such as "Bearer judge_api-key:ref" resolves to the
-// cached credential and its matching endpoint (judge_url). An empty *_sa_token
-// entry uses the Pod's service account token.
+// A reference such as "Bearer judge_api-key:ref" selects the credential and
+// its matching role endpoint (judge_url). A role reference falls back to the
+// default target when its endpoint is absent or invalid. An empty *_sa_token
+// entry requests the Pod's service account token (for example, kfp_sa_token).
 //
-// With a default target, requests can fall back to that target and use an
-// explicit "Bearer token:<secret>" or the injected service account token.
-// Without a default target, requests must carry a credential reference with
-// a matching HTTP or HTTPS endpoint. Failed resolution returns HTTP 400
-// without forwarding the request.
+// With a default target, "Bearer token:<secret>" forwards the explicit token
+// after stripping the prefix. Other non-reference requests use the Pod's
+// service account token when available, including adapter placeholders such as
+// "Bearer local". The sidecar reads that token on behalf of the adapter.
+//
+// Without a default target, the request must carry a role credential reference
+// with a matching HTTP or HTTPS endpoint. An empty *_api-key in this mode
+// selects the endpoint and removes Authorization before forwarding. An empty
+// API key with a default target is rejected.
+//
+// Resolved credentials are forwarded to HTTP and HTTPS upstreams, including
+// in-cluster HTTP endpoints that require authentication. Failed resolution
+// returns HTTP 400 without forwarding.
 func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *slog.Logger, secretMountPath, saTokenPath string) *httputil.ReverseProxy {
 	secretCache := loadSecretCache(secretMountPath, logger)
 

@@ -530,16 +530,12 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 		"mlflow_ca_bundle_configmap", jobConfig.mlflowCABundleConfigMap,
 		"eval_hub_url", jobConfig.evalHubURL,
 	)
-	// When a model URL is present, redirect the adapter through the sidecar model proxy so
-	// all model traffic (open and authenticated) flows through the sidecar. For pre-recorded-data
-	// jobs the model URL is empty; the model proxy then serves the role endpoints the auth
-	// secret declares under <role>_url keys - any prefix (judge_url, grader_url, sdg_url,
-	// some_other_model_url, ...) - the same keys adapters resolve through the internal ref
-	// secret. Each declared <role>_url must pair with a <role>_api-key or a
-	// <role>_sa_token entry (an empty _sa_token uses the job's service-account token);
-	// an unpaired role URL fails job creation with a setup error rather than handing the
-	// adapter an endpoint it cannot authenticate against. Without any <role>_url the entire
-	// model proxy / auth pipeline is skipped as before.
+	// A primary model URL gives the sidecar a default target for all model requests.
+	// With no primary URL, non-empty <role>_url keys such as judge_url and sdg_url
+	// enable routing by credential reference. Each role URL requires a matching
+	// <role>_api-key or <role>_sa_token key. An empty API key sends no Authorization
+	// header, and an empty SA token entry uses the job's service-account token.
+	// Without a role URL, a job with no primary URL skips the model proxy.
 	var secretInfo modelSecretInfo
 	if jobConfig.modelTargetURL != "" {
 		rewrittenModelURL, err := rewriteModelURLForSidecar(jobConfig.sidecarBaseURL, jobConfig.modelTargetURL)
