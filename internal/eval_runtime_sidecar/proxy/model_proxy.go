@@ -182,24 +182,26 @@ func (t *modelRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 			"request_id", getOrCreateRequestID(req), "error", errMsg)
 		return newSyntheticResponse(req, http.StatusBadRequest, strings.NewReader(errMsg+"\n")), nil
 	}
-	// ReverseProxy only forwards Upgrade when Connection contains the upgrade token.
-	if t.client.Timeout > 0 && strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
-		return t.doWebSocketUpgrade(req)
-	}
-	return t.client.Do(req)
+	return doModelProxyRequest(t.client, req)
 }
 
-func (t *modelRoundTripper) doWebSocketUpgrade(req *http.Request) (*http.Response, error) {
+// doModelProxyRequest forwards requests for both the per-job and local model proxies.
+func doModelProxyRequest(client *http.Client, req *http.Request) (*http.Response, error) {
+	// ReverseProxy only forwards Upgrade when Connection contains the upgrade token.
+	if client.Timeout <= 0 || !strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
+		return client.Do(req)
+	}
+
 	// Client.Timeout hides the Write method ReverseProxy needs on a 101 body.
 	// Keep the same transport and redirect policy, but enforce the budget via
 	// the request context so we can stop the timer once the upgrade succeeds.
-	client := *t.client
-	client.Timeout = 0
+	upgradeClient := *client
+	upgradeClient.Timeout = 0
 	ctx, cancel := context.WithCancelCause(req.Context())
-	timer := time.AfterFunc(t.client.Timeout, func() { cancel(context.DeadlineExceeded) })
+	timer := time.AfterFunc(client.Timeout, func() { cancel(context.DeadlineExceeded) })
 	stopOnCancel := context.AfterFunc(ctx, func() { timer.Stop() })
 
-	resp, err := client.Do(req.WithContext(ctx))
+	resp, err := upgradeClient.Do(req.WithContext(ctx))
 	if err != nil {
 		cancel(err)
 		return nil, err

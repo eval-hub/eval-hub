@@ -15,17 +15,32 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/shared"
 )
 
 const modelWebSocketTestTimeout = 250 * time.Millisecond
 
-func TestModelProxyRelaysWebSocketUpgrade(t *testing.T) {
+func TestModelProxyWebSocket(t *testing.T) {
+	for _, mode := range []struct {
+		name  string
+		local bool
+	}{{"per-job", false}, {"local", true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			t.Run("relay", func(t *testing.T) { testModelProxyRelaysWebSocketUpgrade(t, mode.local) })
+			t.Run("stalled_handshake", func(t *testing.T) { testModelProxyStalledUpgradeHandshakeTimesOut(t, mode.local) })
+			t.Run("rejected_body", func(t *testing.T) { testModelProxyRejectedUpgradeBodyTimesOut(t, mode.local) })
+		})
+	}
+}
+
+func testModelProxyRelaysWebSocketUpgrade(t *testing.T, localMode bool) {
+	t.Helper()
 	// RFC 6455 example handshake and masked/unmasked "Hello" frames.
 	const accept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
 	const maskedHello = "\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58"
 	const hello = "\x81\x05Hello"
 
-	conn, reader, resp := requestModelWebSocketUpgrade(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	conn, reader, resp := requestModelWebSocketUpgrade(t, localMode, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ws" {
 			http.Redirect(w, r, "/echo", http.StatusFound)
 			return
@@ -73,8 +88,9 @@ func TestModelProxyRelaysWebSocketUpgrade(t *testing.T) {
 	}
 }
 
-func TestModelProxyStalledUpgradeHandshakeTimesOut(t *testing.T) {
-	_, _, resp := requestModelWebSocketUpgrade(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+func testModelProxyStalledUpgradeHandshakeTimesOut(t *testing.T, localMode bool) {
+	t.Helper()
+	_, _, resp := requestModelWebSocketUpgrade(t, localMode, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	}))
 	body, err := io.ReadAll(resp.Body)
@@ -87,8 +103,9 @@ func TestModelProxyStalledUpgradeHandshakeTimesOut(t *testing.T) {
 	}
 }
 
-func TestModelProxyRejectedUpgradeBodyTimesOut(t *testing.T) {
-	_, _, resp := requestModelWebSocketUpgrade(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func testModelProxyRejectedUpgradeBodyTimesOut(t *testing.T, localMode bool) {
+	t.Helper()
+	_, _, resp := requestModelWebSocketUpgrade(t, localMode, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream") // Flush partial bodies through the proxy.
 		w.Header().Set("Content-Length", "2")
 		w.WriteHeader(http.StatusBadRequest)
@@ -104,27 +121,15 @@ func TestModelProxyRejectedUpgradeBodyTimesOut(t *testing.T) {
 	}
 }
 
-func requestModelWebSocketUpgrade(t *testing.T, handler http.Handler) (net.Conn, *bufio.Reader, *http.Response) {
+func requestModelWebSocketUpgrade(t *testing.T, localMode bool, handler http.Handler) (net.Conn, *bufio.Reader, *http.Response) {
 	t.Helper()
-	UpdateCachedToken(AuthTokenInput{TargetEndpoint: "model-sa"}, "")
 	upstream := httptest.NewServer(handler)
 	t.Cleanup(upstream.Close)
-	target, err := url.Parse(upstream.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	client, err := NewModelHTTPClient(&config.Config{Sidecar: &config.SidecarConfig{
-		Model: &config.SidecarModelConfig{URL: upstream.URL, HTTPTimeout: modelWebSocketTestTimeout},
-	}}, false, logger)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(client.CloseIdleConnections)
-	server := httptest.NewServer(NewModelReverseProxy(target, client, logger, t.TempDir(), ""))
+	modelProxy, path := newWebSocketTestProxy(t, localMode, upstream.URL)
+	server := httptest.NewServer(modelProxy)
 	t.Cleanup(server.Close)
 
-	req, err := http.NewRequest(http.MethodGet, server.URL+"/ws", nil)
+	req, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,4 +157,31 @@ func requestModelWebSocketUpgrade(t *testing.T, handler http.Handler) (net.Conn,
 		t.Cleanup(func() { _ = resp.Body.Close() })
 	}
 	return conn, reader, resp
+}
+
+func newWebSocketTestProxy(t *testing.T, localMode bool, upstreamURL string) (http.Handler, string) {
+	t.Helper()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	model := &config.SidecarModelConfig{URL: upstreamURL, HTTPTimeout: modelWebSocketTestTimeout}
+	if localMode {
+		const jobID = "websocket-job"
+		jobsDir := t.TempDir()
+		if _, err := shared.WriteSidecarJobInfo(jobsDir, jobID, &shared.SidecarJobInfo{Model: model}); err != nil {
+			t.Fatal(err)
+		}
+		cache := NewJobInfoCache(jobsDir, DefaultJobCacheTTL, logger)
+		return NewLocalModelReverseProxy(cache, logger), "/model/" + jobID + "/ws"
+	}
+
+	UpdateCachedToken(AuthTokenInput{TargetEndpoint: "model-sa"}, "")
+	target, err := url.Parse(upstreamURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewModelHTTPClient(&config.Config{Sidecar: &config.SidecarConfig{Model: model}}, false, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.CloseIdleConnections)
+	return NewModelReverseProxy(target, client, logger, t.TempDir(), ""), "/ws"
 }
