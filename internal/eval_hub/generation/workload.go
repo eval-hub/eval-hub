@@ -19,6 +19,7 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/validation"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	yamlv3 "go.yaml.in/yaml/v3"
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
@@ -53,11 +54,19 @@ func init() {
 // JobConfig is the admission-time immutable runner snapshot persisted with the job.
 // It contains only the normalized request and trusted controls, never Secret contents.
 type JobConfig struct {
+	Guardrails      *GuardrailSnapshot              `json:"guardrails,omitempty"`
 	Request         api.CollectionGenerationRequest `json:"request"`
 	Limits          loop.Limits                     `json:"limits"`
 	ReasoningEffort string                          `json:"reasoning_effort,omitempty"`
 	RunnerImage     string                          `json:"runner_image"`
 	Retention       time.Duration                   `json:"retention"`
+}
+
+// GuardrailSnapshot binds a worker to the trusted policy and mode resolved at
+// admission. Upstream routing and credentials are only configured in the sidecar.
+type GuardrailSnapshot struct {
+	Mode          string `json:"mode"`
+	PolicyVersion string `json:"policy_version,omitempty"`
 }
 
 // NormalizeRequest applies API defaults and removes model fields that are not part of
@@ -321,8 +330,11 @@ func SafeFailure(code, category string) (api.CollectionGenerationError, error) {
 	if code != "guardrails_rejected" && category != "" {
 		return api.CollectionGenerationError{}, errors.New("only guardrail rejections can include a failure category")
 	}
-	if category != "" && category != "prompt_injection" && category != "exfiltration" && category != "topic_relevance" && category != "unsupported_capability" {
+	if category != "" && category != "unsupported_capability" && !guardrails.ValidRejection(guardrails.InputRole, category) && !guardrails.ValidRejection(guardrails.OutputRole, category) {
 		return api.CollectionGenerationError{}, errors.New("unsupported collection-generation failure category")
+	}
+	if category == guardrails.UnsafeOutput {
+		message = "The generated proposal was rejected by generation safety checks."
 	}
 	return api.CollectionGenerationError{Code: code, Message: message, Category: category}, nil
 }
@@ -457,7 +469,7 @@ func ProgressFromEvent(event api.CollectionGenerationProgressEvent, previous *ap
 }
 
 // NewJob creates the one-row backing evaluation job for an admitted generation.
-func NewJob(id string, tenant api.Tenant, owner api.User, request api.CollectionGenerationRequest, runnerImage string, budget loop.Budget, reasoningEffort string, retention time.Duration, now time.Time) (*api.EvaluationJobResource, error) {
+func NewJob(id string, tenant api.Tenant, owner api.User, request api.CollectionGenerationRequest, runnerImage string, budget loop.Budget, reasoningEffort string, retention time.Duration, now time.Time, safety *GuardrailSnapshot) (*api.EvaluationJobResource, error) {
 	if id == "" || tenant.IsEmpty() || owner == "" {
 		return nil, errors.New("job ID, tenant, and owner are required")
 	}
@@ -474,7 +486,7 @@ func NewJob(id string, tenant api.Tenant, owner api.User, request api.Collection
 	if retention < 0 {
 		return nil, errors.New("collection-generation retention must not be negative")
 	}
-	jobConfig := JobConfig{Request: request, Limits: budget.Limits, ReasoningEffort: reasoningEffort, RunnerImage: runnerImage, Retention: retention}
+	jobConfig := JobConfig{Guardrails: safety, Request: request, Limits: budget.Limits, ReasoningEffort: reasoningEffort, RunnerImage: runnerImage, Retention: retention}
 	encoded, err := json.Marshal(jobConfig)
 	if err != nil {
 		return nil, fmt.Errorf("encode generation job snapshot: %w", err)

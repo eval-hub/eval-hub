@@ -101,7 +101,7 @@ func NewServer(logger *slog.Logger,
 	})
 
 	// Admission stays unavailable until guardrail integration supplies a readiness check.
-	generation := generationservice.NewService(storage, runtime, serviceConfig.Generation, logger, nil)
+	generation := generationservice.NewService(storage, runtime, serviceConfig.Generation, logger)
 	return &Server{
 		port:                   serviceConfig.Service.Port,
 		logger:                 logger,

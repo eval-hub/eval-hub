@@ -26,8 +26,14 @@ func mergeVolumesByName(slices ...[]corev1.Volume) []corev1.Volume {
 	return out
 }
 
-func testDataEmptyDirVolumeSource() *corev1.EmptyDirVolumeSource {
+// testDataEmptyDirVolumeSource sizes the test-data emptyDir from
+// cfg.testDataSizeLimit (service.init.test_data_size_limit), keeping the
+// historic default when unset so hand-built jobConfigs keep working.
+func testDataEmptyDirVolumeSource(cfg *jobConfig) *corev1.EmptyDirVolumeSource {
 	limit := resource.MustParse(defaultTestDataEmptyDirSizeLimit)
+	if cfg != nil && cfg.testDataSizeLimit != nil {
+		limit = cfg.testDataSizeLimit.DeepCopy()
+	}
 	return &corev1.EmptyDirVolumeSource{
 		SizeLimit: &limit,
 	}
@@ -205,7 +211,7 @@ func buildRuntimeContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]
 
 	if cfg.postProcessorDownloads != nil {
 		// Init owns writes; computation containers only read the staged inputs.
-		volumes = append(volumes, corev1.Volume{Name: postProcessorDataVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: testDataEmptyDirVolumeSource()}})
+		volumes = append(volumes, corev1.Volume{Name: postProcessorDataVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: testDataEmptyDirVolumeSource(cfg)}})
 		volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: postProcessorDataVolumeName, MountPath: shared.PostProcessorStagingRoot, ReadOnly: true})
 	}
 
@@ -232,6 +238,13 @@ func buildRuntimeContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]
 
 	return volumes, volumeMounts
 }
+
+const (
+	guardrailCredentialsVolumeName = "generation-guardrails"
+	guardrailsMountDir             = "/var/run/secrets/evalhub/guardrails"
+	guardrailJWTFileName           = "service-account.jwt"
+	guardrailCAKey                 = "ca-bundle.crt"
+)
 
 func buildSidecarContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]corev1.Volume, []corev1.VolumeMount) {
 	volumes := []corev1.Volume{
@@ -279,6 +292,29 @@ func buildSidecarContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]
 			Name:      terminationFileVolumeName,
 			MountPath: adapterTerminationSharedMountPath,
 		},
+	}
+
+	if safety := cfg.generationGuardrails; safety != nil {
+		// Let a missing CA reach the worker as a pollable guardrail failure.
+		optional := true
+		expiration := int64(600)
+		volumes = append(volumes, corev1.Volume{
+			Name: guardrailCredentialsVolumeName,
+			VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+				Sources: []corev1.VolumeProjection{
+					{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+						Audience: safety.Endpoint, ExpirationSeconds: &expiration, Path: guardrailJWTFileName,
+					}},
+					{ConfigMap: &corev1.ConfigMapProjection{
+						LocalObjectReference: corev1.LocalObjectReference{Name: safety.CAConfigMap},
+						Items:                []corev1.KeyToPath{{Key: guardrailCAKey, Path: guardrailCAKey}}, Optional: &optional,
+					}},
+				},
+			}},
+		})
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{
+			Name: guardrailCredentialsVolumeName, MountPath: guardrailsMountDir, ReadOnly: true,
+		})
 	}
 
 	serviceCAConfigMap := cfg.serviceCAConfigMap
@@ -409,7 +445,7 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 	var initContainers []corev1.Container
 	var volumes []corev1.Volume
 
-	// Both S3 and git init containers use the same default resource limits.
+	// Staging init containers share the same resource settings.
 	initResources := corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{
 			corev1.ResourceCPU:    resource.MustParse(defaultInitCPURequest),
@@ -419,6 +455,9 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 			corev1.ResourceCPU:    resource.MustParse(defaultInitCPULimit),
 			corev1.ResourceMemory: resource.MustParse(defaultInitMemoryLimit),
 		},
+	}
+	if cfg.testDataSizeLimit != nil {
+		initResources.Requests[corev1.ResourceEphemeralStorage] = cfg.testDataSizeLimit.DeepCopy()
 	}
 	if cfg.postProcessorDownloads != nil {
 		// Use the shared init executable instead of the ordinary single-source setup.
@@ -436,7 +475,7 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 		volumes = append(volumes, corev1.Volume{
 			Name: testDataVolumeName,
 			VolumeSource: corev1.VolumeSource{
-				EmptyDir: testDataEmptyDirVolumeSource(),
+				EmptyDir: testDataEmptyDirVolumeSource(cfg),
 			},
 		})
 		volumes = append(volumes, corev1.Volume{
@@ -483,7 +522,7 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 			corev1.Volume{
 				Name: testDataVolumeName,
 				VolumeSource: corev1.VolumeSource{
-					EmptyDir: testDataEmptyDirVolumeSource(),
+					EmptyDir: testDataEmptyDirVolumeSource(cfg),
 				},
 			},
 			corev1.Volume{
@@ -549,7 +588,7 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 			corev1.Volume{
 				Name: testDataVolumeName,
 				VolumeSource: corev1.VolumeSource{
-					EmptyDir: testDataEmptyDirVolumeSource(),
+					EmptyDir: testDataEmptyDirVolumeSource(cfg),
 				},
 			},
 			corev1.Volume{

@@ -369,7 +369,7 @@ func TestResourceFromJobMapsOnlyPublicGenerationFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := NewJob("generation-id", "tenant-a", "owner-a", request, "runner:v1", limits, "", 24*time.Hour, time.Now().UTC())
+	job, err := NewJob("generation-id", "tenant-a", "owner-a", request, "runner:v1", limits, "", 24*time.Hour, time.Now().UTC(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
