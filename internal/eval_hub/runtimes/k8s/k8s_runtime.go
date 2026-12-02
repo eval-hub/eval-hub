@@ -535,7 +535,7 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 	// jobs the model URL is empty; the model proxy then serves the role endpoints the auth
 	// secret declares under <role>_url keys - any prefix (judge_url, grader_url, sdg_url,
 	// some_other_model_url, ...) - the same keys adapters resolve through the internal ref
-	// secret. Each declared <role>_url must pair with a non-empty <role>_api-key or a
+	// secret. Each declared <role>_url must pair with a <role>_api-key or a
 	// <role>_sa_token entry (an empty _sa_token uses the job's service-account token);
 	// an unpaired role URL fails job creation with a setup error rather than handing the
 	// adapter an endpoint it cannot authenticate against. Without any <role>_url the entire
@@ -595,7 +595,7 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 					"secret", jobConfig.modelAuthSecretRef,
 					"unpaired_keys", strings.Join(incomplete, ", "))
 				return fmt.Errorf(
-					"job %s benchmark %s: model auth secret %q declares %s without a matching credential reference: supply a non-empty <role>_api-key or a <role>_sa_token entry (an empty _sa_token uses the job's service-account token), or remove the unpaired URL",
+					"job %s benchmark %s: model auth secret %q declares %s without a matching credential reference: supply a <role>_api-key entry (empty for unauthenticated access) or a <role>_sa_token entry (empty to use the job's service-account token), or remove the unpaired URL",
 					evaluation.Resource.ID, benchmarkID, jobConfig.modelAuthSecretRef, strings.Join(incomplete, ", "))
 			}
 			secretInfo = roleSecretInfo

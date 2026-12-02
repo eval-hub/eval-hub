@@ -800,6 +800,8 @@ func TestModelProxyWithoutDefaultRequiresMatchingEndpoint(t *testing.T) {
 		"judge_url":      upstream.URL,
 		"judge_api-key":  "judge-key",
 		"grader_api-key": "grader-key",
+		"open_url":       upstream.URL,
+		"open_api-key":   "",
 		"api-key":        "primary-key",
 	} {
 		if err := os.WriteFile(filepath.Join(secretDir, key), []byte(value), 0600); err != nil {
@@ -830,4 +832,15 @@ func TestModelProxyWithoutDefaultRequiresMatchingEndpoint(t *testing.T) {
 	if got := <-requests; got != "Bearer judge-key" {
 		t.Error("upstream did not receive the judge credential")
 	}
+	req = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req.Header.Set("Authorization", "Bearer open_api-key:ref")
+	rec = httptest.NewRecorder()
+	rp.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || len(requests) != 1 {
+		t.Fatalf("unauthenticated request returned %d, upstream calls: %d", rec.Code, len(requests))
+	}
+	if got := <-requests; got != "" {
+		t.Fatal("unauthenticated request forwarded an Authorization header")
+	}
+
 }

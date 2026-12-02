@@ -41,10 +41,8 @@ func hasModelRoleURL(data map[string][]byte) bool {
 // incompleteModelRoleURLKeys returns the sorted <role>_url keys in the secret
 // data that declare a non-empty endpoint but have no usable credential
 // reference for that role. A role is usable when it pairs a <role>_url with
-// either a non-empty <role>_api-key or a <role>_sa_token entry of any value:
-// an empty _sa_token is a valid configuration (it tells the sidecar to inject
-// the job's service-account token), while an empty _api-key is not (the sidecar
-// rejects empty api-key credentials at request time). Without the pairing the
+// either a <role>_api-key or a <role>_sa_token entry. An empty _api-key
+// means no authorization; an empty _sa_token uses the job's service-account token. Without the pairing the
 // sidecar proxy cannot route or authenticate the role when no model URL
 // configures a default target, so callers fail these setups loudly instead of
 // rewriting an endpoint the adapter cannot use.
@@ -56,7 +54,8 @@ func incompleteModelRoleURLKeys(data map[string][]byte) []string {
 		}
 		role := strings.TrimSuffix(key, modelURLSuffix)
 		_, hasSAToken := data[role+modelSATokenSuffix]
-		if hasSAToken || strings.TrimSpace(string(data[role+modelAPIKeySuffix])) != "" {
+		_, hasAPIKey := data[role+modelAPIKeySuffix]
+		if hasSAToken || hasAPIKey {
 			continue
 		}
 		incomplete = append(incomplete, key)
@@ -127,7 +126,7 @@ func buildInternalModelRefSecret(
 		switch {
 		case isModelCredentialKey(k):
 			if strings.HasSuffix(k, modelURLSuffix) {
-				rewritten, err := rewriteModelURLForSidecar(sidecarProxyURL, string(v))
+				rewritten, err := rewriteModelURLForSidecar(sidecarProxyURL, strings.TrimSpace(string(v)))
 				if err != nil {
 					return nil, fmt.Errorf("model credential secret key %q: %w", k, err)
 				}

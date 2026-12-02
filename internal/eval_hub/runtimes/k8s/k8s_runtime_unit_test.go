@@ -2813,11 +2813,11 @@ func TestModelAuthCombinations(t *testing.T) {
 			// maps judge_url to the sidecar, and the job spec's model URL stays
 			// empty for judge-aware adapters. Any <role>_url prefix is honored;
 			// judge_url is just the common case.
-			name:          "empty model URL with judge_url",
+			name:          "empty model URL with judge_url ending in a newline",
 			emptyModelURL: true,
 			secretData: map[string][]byte{
 				"judge_api-key": []byte("sk-judge"),
-				"judge_url":     []byte("https://judge.example.com/v1"),
+				"judge_url":     []byte("https://judge.example.com/v1\n"),
 			},
 			wantInternalRefSecret:     true,
 			wantModelAuthVol:          true,
@@ -2920,17 +2920,24 @@ func TestModelAuthCombinations(t *testing.T) {
 			wantErrContains: "without a matching credential reference",
 		},
 		{
-			// An empty *_api-key does not pair: the sidecar rejects empty api-key
-			// credentials at request time, so this is the same incomplete-pair
-			// setup error.
 			name:          "empty model URL with empty role api-key",
 			emptyModelURL: true,
 			secretData: map[string][]byte{
-				"judge_api-key": []byte("   "),
+				"judge_api-key": []byte(""),
 				"judge_url":     []byte("https://judge.example.com/v1"),
 			},
-			wantErr:         true,
-			wantErrContains: "without a matching credential reference",
+			wantInternalRefSecret:     true,
+			wantModelAuthVol:          true,
+			wantModelInternalAuthVol:  true,
+			wantProjectedSources:      2,
+			wantInternalRefFirstSrc:   true,
+			wantRealSecretOptional:    true,
+			wantAuthMountInSidecarCfg: true,
+			wantSecretBackedProxy:     true,
+			refKeys: []refSecretExpect{
+				{"judge_api-key", "judge_api-key:ref"},
+				{"judge_url", "http://localhost:8080/v1"},
+			},
 		},
 		{
 			// An empty *_sa_token pairs: it tells the sidecar to inject the job's

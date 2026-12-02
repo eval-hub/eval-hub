@@ -104,6 +104,9 @@ func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *s
 			}
 			target = resolvedTarget
 			credential = realToken
+			if credential == "" {
+				pr.Out.Header.Del("Authorization")
+			}
 		case defaultTarget == nil:
 			pr.Out.Header.Set(xModelAuthError, "a role credential reference is required")
 			return
@@ -296,8 +299,8 @@ func resolveModelCredential(logger *slog.Logger, authHeader string, secretCache 
 			logger.Info("Injected SA token for _sa_token credential", "key", key)
 		}
 	default:
-		// api-key and *_api-key: value must be non-empty.
-		if secretValue == "" {
+		// With no default target, an empty role key selects an unauthenticated endpoint.
+		if secretValue == "" && (defaultTarget != nil || !strings.HasSuffix(key, modelAPIKeySuffix)) {
 			return nil, "", fmt.Errorf("credential for key %q is empty", key)
 		}
 		realToken = secretValue
