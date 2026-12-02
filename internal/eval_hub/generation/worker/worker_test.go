@@ -60,6 +60,29 @@ func validWorkerSpec(t *testing.T, callback, sidecarModelURL string) ([]byte, st
 	return data, jobID
 }
 
+func withGuardrailSnapshot(t *testing.T, data []byte, policy generation.GuardrailSnapshot) []byte {
+	t.Helper()
+	var spec jobSpec
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := generation.ConfigFromParameters(spec.Parameters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Guardrails = &policy
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Parameters[generation.ConfigParameter] = string(encoded)
+	data, err = json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 func TestRunSpecReportsOnlySafeLifecycleEventsThroughLoopback(t *testing.T) {
 	useTestNamespace(t)
 	var events []api.StatusEvent

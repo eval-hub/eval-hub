@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -20,7 +21,9 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/internal/platform"
+	"github.com/eval-hub/eval-hub/internal/testhelpers/guardrailstest"
 )
 
 func TestSchemeRequiresTLS(t *testing.T) {
@@ -476,4 +479,75 @@ func writeProxyTestCACert(t *testing.T) string {
 		t.Fatalf("pem.Encode: %v", err)
 	}
 	return path
+}
+
+func TestGuardrailsHTTPClientRequiresConfiguredTLSAndRejectsRedirects(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != guardrails.NeMoPath {
+			t.Error("guardrail client followed an upstream redirect")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Redirect(w, r, "/unexpected", http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	ca := filepath.Join(t.TempDir(), "ca-bundle.crt")
+	settings := &config.SidecarGuardrailsConfig{
+		Endpoint: "https://guardrails.system.svc:8443", Policy: guardrailstest.Settings().Policy,
+		CACertPath: ca, TokenPath: "/var/run/secrets/evalhub/guardrails/token", Timeout: time.Second,
+	}
+	if _, err := NewGuardrailsHTTPClient(settings); !errors.Is(err, guardrails.ErrUnavailable) {
+		t.Fatalf("missing CA error = %v", err)
+	}
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewGuardrailsHTTPClient(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	// The test server presents a loopback certificate. The production handler
+	// supplies the Kubernetes Service URL rather than this test-only address.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+guardrails.NeMoPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("status = %d, want unfollowed redirect", res.StatusCode)
+	}
+}
+
+func TestGuardrailsHTTPClientReportsInvalidConfiguration(t *testing.T) {
+	ca := filepath.Join(t.TempDir(), "invalid-ca.crt")
+	if err := os.WriteFile(ca, []byte("not a PEM certificate"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, reason string
+		change       func(*config.SidecarGuardrailsConfig)
+	}{
+		{"endpoint", "internal Kubernetes HTTPS Service origin", func(c *config.SidecarGuardrailsConfig) { c.Endpoint = "https://outside.invalid" }},
+		{"policy", "policy requires a version and distinct flow names", func(c *config.SidecarGuardrailsConfig) { c.Policy.Version = "" }},
+		{"missing token path", "CA and credential file paths are required", func(c *config.SidecarGuardrailsConfig) { c.TokenPath = "" }},
+		{"timeout", "timeout must be between", func(c *config.SidecarGuardrailsConfig) { c.Timeout = 2 * guardrails.MaxTimeout }},
+		{"invalid CA bundle", "contains no valid PEM certificates", func(*config.SidecarGuardrailsConfig) {}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := &config.SidecarGuardrailsConfig{
+				Endpoint: guardrailstest.Settings().Endpoint, Policy: guardrailstest.Settings().Policy,
+				CACertPath: ca, TokenPath: "service-account.jwt", Timeout: time.Second,
+			}
+			tc.change(settings)
+			client, err := NewGuardrailsHTTPClient(settings)
+			if client != nil || !errors.Is(err, guardrails.ErrUnavailable) || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("client=%v error=%v, want %q", client, err, tc.reason)
+			}
+		})
+	}
 }

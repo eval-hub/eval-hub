@@ -14,6 +14,7 @@ import (
 	"github.com/eval-hub/eval-hub/internal/agent/loop"
 	"github.com/eval-hub/eval-hub/internal/collectiondesign"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
@@ -162,12 +163,20 @@ func TestRunnerCompletesPostableProposalWithoutModelToolCalls(t *testing.T) {
 		proposal.Explanation.RejectedBenchmarks = append(proposal.Explanation.RejectedBenchmarks, reason("toxicity-"+suffix))
 	}
 	var phases []string
+	var checked string
 	runner := Runner{
 		Catalog: source, Guardrail: passGuardrail,
+		OutputGuardrail: func(_ context.Context, text string) (string, error) {
+			checked = text
+			return "", nil
+		},
 		Model: modelFunc(func(_ context.Context, request loop.ModelRequest) (loop.ModelResponse, error) {
 			checkEqual(t, 3, len(request.Tools))
 			checkEqual(t, "medium", request.ReasoningEffort)
 			checkEqual(t, "generator", request.Model)
+			if strings.Contains(request.Messages[2].Content, "Requested title") || strings.Contains(request.Messages[2].Content, "Requested description") {
+				t.Fatal("unchecked collection metadata entered the model prompt")
+			}
 			if strings.Contains(request.Messages[2].Content, "private-secret") {
 				t.Fatalf("unexpected contents: %+v", request.Messages[2].Content)
 			}
@@ -193,6 +202,14 @@ func TestRunnerCompletesPostableProposalWithoutModelToolCalls(t *testing.T) {
 	}
 	if err := generation.ValidateResult(snapshot.Request, result); err != nil {
 		t.Fatal(err)
+	}
+	for _, field := range []string{"Requested title", "Requested description", `"judge_model":""`, `"unresolved_requirements"`} {
+		if !strings.Contains(checked, field) {
+			t.Errorf("output check omitted %q", field)
+		}
+	}
+	if strings.Contains(checked, "private-judge") || strings.Contains(checked, `"yaml"`) {
+		t.Fatal("output check included unevaluated candidate data or duplicate serialization")
 	}
 	checkEqual(t, "Requested title", result.Collection.Name)
 	checkEqual(t, "Requested description", result.Collection.Description)
@@ -238,7 +255,7 @@ func TestRunnerCallsCatalogToolsAndCorrectsUnverifiedDraft(t *testing.T) {
 	bad := testDraft("toxicity-a")
 	bad.Collection.Benchmarks[0].PrimaryScore = &api.PrimaryScore{Metric: "invented_metric"}
 	runner := Runner{
-		Catalog: source, Guardrail: passGuardrail,
+		Catalog: source, Guardrail: passGuardrail, OutputGuardrail: passGuardrail,
 		Model: modelFunc(func(_ context.Context, request loop.ModelRequest) (loop.ModelResponse, error) {
 			calls++
 			last := request.Messages[len(request.Messages)-1].Content
@@ -367,7 +384,7 @@ func TestRunnerStopsBeforeModelWhenGateOrCatalogCannotAdmit(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			source, snapshot := testCatalog(), jobSnapshot(t)
-			runner := Runner{Catalog: source, Guardrail: passGuardrail, Model: modelFunc(func(context.Context, loop.ModelRequest) (loop.ModelResponse, error) {
+			runner := Runner{Catalog: source, Guardrail: passGuardrail, OutputGuardrail: passGuardrail, Model: modelFunc(func(context.Context, loop.ModelRequest) (loop.ModelResponse, error) {
 				t.Fatal("model was contacted on a preflight failure")
 				return loop.ModelResponse{}, nil
 			})}
@@ -410,7 +427,7 @@ func TestRunnerStopsAfterProgressReportingFailures(t *testing.T) {
 		t.Run(tc.phase+"/"+tc.action, func(t *testing.T) {
 			calls, failures := 0, 0
 			runner := Runner{
-				Catalog: testCatalog(), Guardrail: passGuardrail,
+				Catalog: testCatalog(), Guardrail: passGuardrail, OutputGuardrail: passGuardrail,
 				Model: modelFunc(func(context.Context, loop.ModelRequest) (loop.ModelResponse, error) {
 					calls++
 					return finalResponse(t, testDraft("toxicity-a")), nil
@@ -441,7 +458,7 @@ func TestRunnerFailsIfCatalogCannotBeRechecked(t *testing.T) {
 			catalog := testCatalog()
 			modelCalls := 0
 			runner := Runner{
-				Catalog: catalog, Guardrail: passGuardrail,
+				Catalog: catalog, Guardrail: passGuardrail, OutputGuardrail: passGuardrail,
 				Model: modelFunc(func(context.Context, loop.ModelRequest) (loop.ModelResponse, error) {
 					modelCalls++
 					failure := errors.New("private catalog service error")
@@ -467,7 +484,7 @@ func TestRunnerCorrectsMalformedDraft(t *testing.T) {
 	t.Parallel()
 	modelCalls := 0
 	runner := Runner{
-		Catalog: testCatalog(), Guardrail: passGuardrail,
+		Catalog: testCatalog(), Guardrail: passGuardrail, OutputGuardrail: passGuardrail,
 		Model: modelFunc(func(_ context.Context, request loop.ModelRequest) (loop.ModelResponse, error) {
 			modelCalls++
 			if modelCalls == 1 {
@@ -490,7 +507,7 @@ func TestRunnerIdentifiesBlankDraftRationale(t *testing.T) {
 	t.Parallel()
 	calls := 0
 	runner := Runner{
-		Catalog: testCatalog(), Guardrail: passGuardrail,
+		Catalog: testCatalog(), Guardrail: passGuardrail, OutputGuardrail: passGuardrail,
 		Model: modelFunc(func(_ context.Context, request loop.ModelRequest) (loop.ModelResponse, error) {
 			calls++
 			response := testDraft("toxicity-a")
@@ -546,7 +563,7 @@ func TestRunnerDiscardsUnsafeToolBatchesBeforeLookup(t *testing.T) {
 		t.Run(tc.name+tc.args, func(t *testing.T) {
 			source := testCatalog()
 			runner := Runner{
-				Catalog: source, Guardrail: passGuardrail,
+				Catalog: source, Guardrail: passGuardrail, OutputGuardrail: passGuardrail,
 				Model: modelFunc(func(context.Context, loop.ModelRequest) (loop.ModelResponse, error) {
 					return toolResponse(tc.name, tc.args), nil
 				}),
@@ -630,7 +647,7 @@ func TestRunnerBoundsCorrectionsAndChecksCurrentCatalog(t *testing.T) {
 				}
 			}
 			calls := 0
-			runner := Runner{Catalog: source, Guardrail: passGuardrail, Model: modelFunc(func(_ context.Context, request loop.ModelRequest) (loop.ModelResponse, error) {
+			runner := Runner{Catalog: source, Guardrail: passGuardrail, OutputGuardrail: passGuardrail, Model: modelFunc(func(_ context.Context, request loop.ModelRequest) (loop.ModelResponse, error) {
 				calls++
 				if calls > 1 {
 					last := request.Messages[len(request.Messages)-1].Content
@@ -685,7 +702,7 @@ func TestRunnerHandlesTimeoutAndModelFailure(t *testing.T) {
 			if tc.timeout > 0 {
 				snapshot.Limits.MaxDuration = tc.timeout
 			}
-			runner := Runner{Catalog: testCatalog(), Guardrail: passGuardrail, Model: modelFunc(func(ctx context.Context, _ loop.ModelRequest) (loop.ModelResponse, error) {
+			runner := Runner{Catalog: testCatalog(), Guardrail: passGuardrail, OutputGuardrail: passGuardrail, Model: modelFunc(func(ctx context.Context, _ loop.ModelRequest) (loop.ModelResponse, error) {
 				return loop.ModelResponse{}, tc.fail(ctx)
 			})}
 			_, failure := runner.Run(context.Background(), snapshot)
@@ -885,7 +902,7 @@ func TestStructuredRuntimeRequirementsAreBounded(t *testing.T) {
 func TestRunnerOmitsRuntimeRequirementsWithoutCatalogEvidence(t *testing.T) {
 	t.Parallel()
 	runner := Runner{
-		Catalog: testCatalog(), Guardrail: passGuardrail,
+		Catalog: testCatalog(), Guardrail: passGuardrail, OutputGuardrail: passGuardrail,
 		Model: modelFunc(func(context.Context, loop.ModelRequest) (loop.ModelResponse, error) {
 			return finalResponse(t, testDraft("toxicity-b")), nil
 		}),
@@ -909,7 +926,7 @@ func TestRunnerOmitsRuntimeRequirementsWithoutCatalogEvidence(t *testing.T) {
 
 func TestRunnerKeepsKnownInputsWhenRationaleNeedsTrimming(t *testing.T) {
 	t.Parallel()
-	runner := Runner{Catalog: testCatalog(), Guardrail: passGuardrail,
+	runner := Runner{Catalog: testCatalog(), Guardrail: passGuardrail, OutputGuardrail: passGuardrail,
 		Model: modelFunc(func(context.Context, loop.ModelRequest) (loop.ModelResponse, error) {
 			proposal := testDraft("toxicity-a")
 			proposal.Rationale = strings.Repeat("評価", generation.MaxRationaleBytes/6+1)
@@ -957,5 +974,17 @@ func TestBoundedRationaleReportsOmittedRuntimeNotes(t *testing.T) {
 	if len(rationale) > generation.MaxRationaleBytes || !strings.HasPrefix(rationale, modelRationale) ||
 		!strings.Contains(rationale, notes[0]) || !strings.Contains(rationale, "Additional runtime guidance exceeded the size limit") {
 		t.Fatal("runtime notes must be bounded with complete entries and an omission notice")
+	}
+}
+
+func TestOutputGuardrailRejectsOversizedProposal(t *testing.T) {
+	output := api.CollectionGenerationResult{Rationale: strings.Repeat("a", guardrails.MaxTextBytes)}
+	s := session{runner: Runner{OutputGuardrail: func(context.Context, string) (string, error) {
+		t.Fatal("oversized proposal reached the guardrail service")
+		return "", nil
+	}}}
+	var failure generationFailure
+	if err := s.checkOutput(t.Context(), output); !errors.As(err, &failure) || failure.code != "guardrails_unavailable" {
+		t.Fatalf("oversized output was not rejected: %v", err)
 	}
 }
