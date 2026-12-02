@@ -216,7 +216,7 @@ All resource URIs use the `evalhub://` scheme and return JSON.
 | Prompt | Arguments | Description |
 |--------|-----------|-------------|
 | `design_collection` | Required: `evaluation_goal`. Optional: `provider_filter`, `max_benchmarks`, `strictness` (`lenient`, `moderate`, `strict`) | Design a benchmark collection from a natural-language evaluation goal. Dynamically fetches the live benchmark catalog and curated collection examples, then provides calibration guidelines for benchmark selection, weighting, and threshold setting. Use `create_collection` to persist the result. |
-| `edd_workflow` | Required: `application_type` (`rag`, `agent`, `safety`, or `classifier`) | Evaluation-Driven Development cycle (Define → Measure → Iterate) tailored to the application type |
+| `edd_workflow` | `application_type` (`rag`, `agent`, `safety`, or `classifier`) — required, but advertised as optional so a missing value returns the list of valid types | Evaluation-Driven Development cycle (Define → Measure → Iterate) tailored to the application type |
 | `evaluate_model` | Optional: `model_url`, `benchmark_preferences` | Step-by-step model evaluation workflow (model URL, benchmark selection, experiment config, submission, monitoring) |
 | `compare_runs` | Optional: `job_ids` (comma-separated) | Compare two or more evaluation jobs: fetch results, compare metrics, summarize findings |
 

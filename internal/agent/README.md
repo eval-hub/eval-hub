@@ -44,6 +44,39 @@ OpenAI-compatible path alone does not guarantee compatible authentication,
 versioning, or tool-call behavior across Azure, Ollama, and other providers.
 Verify the selected deployment against this contract before enabling it.
 
+## Prompts and instructions for collection generation
+
+The REST generation worker starts the conversation with two system messages and
+one user message. Each model request also includes the registered tool definitions.
+[Message assembly](loop/runner.go#L104) · [Model request](llm/client.go#L104)
+
+- **Collection design (system).** The prompt tells the model to select exact
+  benchmark IDs from visible catalog evidence, use the read-only catalog tools
+  when it needs more evidence, and return one JSON proposal. The proposal
+  includes a rationale and short reasons for selected and considered-but-rejected
+  benchmarks. EvalHub handles calibration and supplies catalog-backed defaults.
+  [System prompt](../eval_hub/generation/orchestration/runner.go#L231) ·
+  [Shared domain guidance](../collectiondesign/guidance.md?plain=1#L28)
+- **Remaining budget (system).** The runner updates the model call, iteration,
+  tool call, and estimated token limits before each model request. The message
+  asks the model to return a concise proposal once it has enough evidence.
+  [Budget template](loop/runner.go#L542) · [Per-request update](loop/runner.go#L358)
+- **Job input (user).** EvalHub builds this JSON message for each job from the
+  screened evaluation goal, provider filter, benchmark limit, strictness, and
+  an initial page of eligible catalog evidence. EvalHub applies any requested
+  collection name and description during validation and screens them with the
+  proposal before publishing it.
+  [Job input assembly](../eval_hub/generation/orchestration/runner.go#L205)
+- **Catalog tools (`tools`).** Fixed descriptions and argument schemas explain
+  how to use `search_benchmarks`, `get_provider_details`, and `list_collections`.
+  The model can choose which tools to call through `tool_choice: "auto"`.
+  [Tool definitions](../eval_hub/generation/orchestration/tools.go#L94)
+- **Draft correction (user).** If validation rejects a draft, EvalHub sends
+  structured findings and asks for a complete replacement JSON proposal. The
+  runner allows up to two corrections within the job budget.
+  [Correction template](../eval_hub/generation/orchestration/runner.go#L348) ·
+  [Follow-up message](loop/runner.go#L151)
+
 ## Budgets and progress
 
 `loop.DefaultPresets` provides server-owned low, standard, and high defaults;

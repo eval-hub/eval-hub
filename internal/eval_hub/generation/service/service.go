@@ -44,8 +44,7 @@ type GenerationCleanupProtector interface {
 	DeleteCleanedCollectionGenerationJob(string) error
 }
 
-// Service admits and owns the lifecycle of internal collection-generation workloads.
-// Public HTTP routing and proposal orchestration are provided by separate work items.
+// Service admits and owns the lifecycle of collection-generation workloads.
 type Service struct {
 	storage abstractions.Storage
 	runtime abstractions.Runtime
@@ -55,6 +54,7 @@ type Service struct {
 	newID   func() string
 }
 
+// NewService creates a generation service with deployment-owned admission settings.
 func NewService(storage abstractions.Storage, runtime abstractions.Runtime, cfg *config.GenerationConfig, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
@@ -62,14 +62,23 @@ func NewService(storage abstractions.Storage, runtime abstractions.Runtime, cfg 
 	if cfg == nil {
 		cfg = &config.GenerationConfig{}
 	}
-	return &Service{storage: storage, runtime: runtime, config: cfg, logger: logger, now: time.Now, newID: uuid.NewString}
+	return &Service{
+		storage: storage, runtime: runtime, config: cfg, logger: logger,
+		now: time.Now, newID: uuid.NewString,
+	}
 }
 
 // Admit normalizes the request, resolves all server-owned controls, validates any
 // tenant Secret reference, persists one generation workload row, and starts its worker.
 func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, request api.CollectionGenerationRequest) (*api.EvaluationJobResource, error) {
-	if s == nil || s.storage == nil || s.runtime == nil {
-		return nil, errors.New("collection generation is not configured")
+	if s == nil || s.storage == nil || s.config == nil {
+		return nil, serviceerrors.NewServiceError(messages.CollectionGenerationNotConfigured)
+	}
+	image := strings.TrimSpace(s.config.RunnerImage)
+	runtime, ok := s.runtime.(generationRuntime)
+	safety, safetyReady := s.config.EffectiveGuardrails()
+	if image == "" || !ok || !runtime.SupportsCollectionGeneration() || !safetyReady {
+		return nil, serviceerrors.NewServiceError(messages.CollectionGenerationNotConfigured)
 	}
 	if tenant.IsEmpty() || strings.TrimSpace(owner.String()) == "" {
 		return nil, errors.New("tenant and owner are required for collection generation")
@@ -80,14 +89,6 @@ func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, 
 	normalized, err := generation.NormalizeRequest(request)
 	if err != nil {
 		return nil, err
-	}
-	image := strings.TrimSpace(s.config.RunnerImage)
-	if image == "" {
-		return nil, errors.New("collection-generation runner image is not configured")
-	}
-	runtime, ok := s.runtime.(generationRuntime)
-	if !ok || !runtime.SupportsCollectionGeneration() {
-		return nil, errors.New("runtime does not support collection generation")
 	}
 	if auth := normalized.Model.Auth; auth != nil {
 		if err := runtime.ValidateModelSecret(ctx, tenant.String(), auth.SecretRef); err != nil {
@@ -107,7 +108,7 @@ func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, 
 		return nil, err
 	}
 	reasoningEffort := s.config.ResolveReasoningEffort(normalized.Model.URL, normalized.Model.Name, normalized.GenerationEffort)
-	job, err := generation.NewJob(s.newID(), tenant, owner, normalized, image, budget, reasoningEffort, s.config.EffectiveRetention(), s.now().UTC())
+	job, err := generation.NewJob(s.newID(), tenant, owner, normalized, image, budget, reasoningEffort, s.config.EffectiveRetention(), s.now().UTC(), &generation.GuardrailSnapshot{Mode: safety.Mode, PolicyVersion: safety.Policy.Version})
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +122,14 @@ func (s *Service) Admit(ctx context.Context, tenant api.Tenant, owner api.User, 
 			return nil, fmt.Errorf("persist collection-generation launch failure: %w", failErr)
 		}
 	}
-	return store.GetEvaluationJob(job.Resource.ID)
+	current, err := store.GetEvaluationJob(job.Resource.ID)
+	if err != nil {
+		// The job is already persisted and its worker may be running. Return the
+		// admitted ID so the caller can poll the same job for current status.
+		s.logger.Warn("Could not refresh admitted collection-generation job", "job_id", job.Resource.ID)
+		return job, nil
+	}
+	return current, nil
 }
 
 // Get returns an unexpired generation job within the caller's tenant.
