@@ -52,7 +52,8 @@ Feature: Collection generation
       And the completed generation should remain readable after its pod exits
       And the generation should leave no collection or ordinary evaluation job
       When I submit the proposal as a separate collection
-      Then the response code should be 200
+      Then the response code should be 201
+      And the created collection should match the proposal
 
     @positive
     Scenario: Enforce a single-provider filter and a cap of two
@@ -77,6 +78,12 @@ Feature: Collection generation
       And the response should equal the value "FVT Inspect reasoning" at path "result.collection.name"
       And the response should equal the value "Evaluate math and general reasoning." at path "result.collection.description"
       And the generated proposal should match the collection creation contract
+      When I submit the proposal without "name" as a separate collection
+      Then the response code should be 400
+      And the response should equal the value "request_validation_failed" at path "message_code"
+      When I submit the proposal without "description" as a separate collection
+      Then the response code should be 201
+      And the created collection should match the proposal without a description
 
     # Set PROV_TOKEN_PROJECT_VIEWER for a second authorized caller in the same tenant.
     @positive

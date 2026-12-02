@@ -20,7 +20,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
-const collectionGenerationPath = "/api/v1/evaluations/collections/generation"
+const generatedCollectionCreatePath = "/api/v1/evaluations/collections"
+const collectionGenerationPath = generatedCollectionCreatePath + "/generation"
 
 type collectionGenerationScenario struct {
 	*scenarioConfig
@@ -57,7 +58,8 @@ func InitializeCollectionGenerationSteps(ctx *godog.ScenarioContext, tc *scenari
 	ctx.Step(`^the generated proposal should select benchmarks from both "([^"]*)" and "([^"]*)"$`, sc.checkSelectedProviders)
 	ctx.Step(`^the completed generation should remain readable after its pod exits$`, sc.checkDurability)
 	ctx.Step(`^the generation should leave no collection or ordinary evaluation job$`, sc.checkDryRun)
-	ctx.Step(`^I submit the proposal as a separate collection$`, sc.createCollection)
+	ctx.Step(`^I submit the proposal(?: without "(name|description)")? as a separate collection$`, sc.submitCollection)
+	ctx.Step(`^the created collection should match the proposal( without a description)?$`, sc.checkCreatedCollection)
 	ctx.Step(`^I send a (GET|DELETE) generation request as "([^"]*)"$`, sc.requestAs)
 	ctx.Step(`^the guardrail should reject generation with category "([^"]*)"$`, sc.checkGuardrailRejection)
 }
@@ -431,16 +433,32 @@ func (sc *collectionGenerationScenario) checkDryRun(ctx context.Context) error {
 	return nil
 }
 
-func (sc *collectionGenerationScenario) createCollection(ctx context.Context) error {
+func (sc *collectionGenerationScenario) submitCollection(ctx context.Context, omittedField string) error {
+	payload := sc.collectionJSON
+	if omittedField != "" {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(payload, &fields); err != nil {
+			return fmt.Errorf("decode generated collection: %w", err)
+		}
+		if _, ok := fields[omittedField]; !ok {
+			return fmt.Errorf("generated collection did not contain %q to omit", omittedField)
+		}
+		delete(fields, omittedField)
+		var err error
+		payload, err = json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+	}
+	return sc.sendScenarioRequest(ctx, http.MethodPost, joinBaseURL(sc.apiFeature.baseURL, generatedCollectionCreatePath), bytes.NewReader(payload), false)
+}
+
+func (sc *collectionGenerationScenario) checkCreatedCollection(ctx context.Context, withoutDescription string) error {
 	collection := sc.completed.Collection
-	path := "/api/v1/evaluations/collections"
-	if err := sc.sendScenarioRequest(ctx, http.MethodPost, joinBaseURL(sc.apiFeature.baseURL, path), bytes.NewReader(sc.collectionJSON), false); err != nil {
-		return err
+	if withoutDescription != "" {
+		collection.Description = ""
 	}
-	if err := sc.theResponseStatusShouldBe(http.StatusCreated); err != nil {
-		return err
-	}
-	if err := sc.iSendARequestWithContext(ctx, http.MethodGet, path+"/{id}", "", "read separately created collection"); err != nil {
+	if err := sc.iSendARequestWithContext(ctx, http.MethodGet, generatedCollectionCreatePath+"/{id}", "", "read separately created collection"); err != nil {
 		return err
 	}
 	if err := sc.theResponseStatusShouldBe(http.StatusOK); err != nil {
@@ -456,7 +474,7 @@ func (sc *collectionGenerationScenario) createCollection(ctx context.Context) er
 	if created.Resource.ID == sc.admission.Resource.ID || created.Name != collection.Name ||
 		created.Description != collection.Description || !slices.EqualFunc(created.Benchmarks, collection.Benchmarks, sameBenchmark) ||
 		(created.Status != nil && created.Status.RunCount != 0) {
-		return fmt.Errorf("created collection does not match the proposal or has recorded evaluation runs")
+		return fmt.Errorf("created collection does not match the submitted proposal or has recorded evaluation runs")
 	}
 	return nil
 }
