@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/benchmarkmetadata"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/common"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/constants"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/executioncontext"
@@ -66,6 +67,9 @@ func (h *Handlers) HandleCreateProvider(ctx *executioncontext.ExecutionContext, 
 			// get the body bytes from the context
 			bodyBytes, err := req.BodyAsBytes()
 			if err != nil {
+				return err
+			}
+			if err := validateProviderMetadata(bodyBytes); err != nil {
 				return err
 			}
 			return serialization.Unmarshal(h.validate, ctx.WithContext(runtimeCtx), bodyBytes, request)
@@ -245,6 +249,9 @@ func (h *Handlers) HandleUpdateProvider(ctx *executioncontext.ExecutionContext, 
 			if err != nil {
 				return err
 			}
+			if err := validateProviderMetadata(bodyBytes); err != nil {
+				return err
+			}
 			return serialization.Unmarshal(h.validate, ctx.WithContext(runtimeCtx), bodyBytes, request)
 		},
 		"validation",
@@ -341,7 +348,19 @@ func (h *Handlers) validatePatchedProviderConfig(ctx *executioncontext.Execution
 		return serviceerrors.NewServiceError(messages.InvalidJSONRequest, "Error", err.Error())
 	}
 	merged := &api.ProviderConfig{}
+	if err := validateProviderMetadata(patchedJSON); err != nil {
+		return err
+	}
 	return serialization.Unmarshal(h.validate, ctx, patchedJSON, merged)
+}
+
+// validateProviderMetadata validates every benchmarks[].metadata block in a
+// provider document and rejects a provider-level metadata key.
+func validateProviderMetadata(raw []byte) error {
+	if err := benchmarkmetadata.ValidateDocument(raw, benchmarkmetadata.FormatJSON); err != nil {
+		return serviceerrors.NewServiceError(messages.RequestValidationFailed, "Error", err.Error())
+	}
+	return nil
 }
 
 func applyJSONPatches(doc []byte, patches *api.Patch) ([]byte, error) {

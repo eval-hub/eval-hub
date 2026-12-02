@@ -1419,6 +1419,60 @@ func TestEnrichCollectionFromProviders_AutoPopulatesDomains(t *testing.T) {
 	}
 }
 
+func TestEnrichCollectionFromProviders_PrefersMetadataEvaluationTargets(t *testing.T) {
+	t.Parallel()
+	storage := &fakeStorage{
+		providerConfigs: map[string]api.ProviderResource{
+			"p1": {
+				Resource: api.Resource{ID: "p1"},
+				ProviderConfig: api.ProviderConfig{
+					Benchmarks: []api.BenchmarkResource{
+						{
+							ID: "b1",
+							// The deprecated alias must lose when metadata is set.
+							EvaluationTargets: []string{"model"},
+							Metadata: &api.BenchmarkMetadata{
+								SchemaVersion:     1,
+								EvaluationTargets: []string{"agent", "rag_system"},
+							},
+						},
+						{
+							ID: "b2",
+							// A benchmark without metadata still contributes the
+							// deprecated top-level value.
+							EvaluationTargets: []string{"model"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	coll := &api.CollectionResource{
+		CollectionConfig: api.CollectionConfig{
+			Benchmarks: []api.CollectionBenchmarkConfig{
+				{Ref: api.Ref{ID: "b1"}, ProviderID: "p1"},
+				{Ref: api.Ref{ID: "b2"}, ProviderID: "p1"},
+			},
+		},
+	}
+	handlers.EnrichCollectionFromProviders(storage, coll)
+
+	got := make(map[string]struct{}, len(coll.EvaluationTargets))
+	for _, target := range coll.EvaluationTargets {
+		got[target] = struct{}{}
+	}
+	want := []string{"agent", "rag_system", "model"}
+	if len(got) != len(want) {
+		t.Fatalf("evaluation_targets = %v, want the union %v", coll.EvaluationTargets, want)
+	}
+	for _, target := range want {
+		if _, ok := got[target]; !ok {
+			t.Fatalf("evaluation_targets = %v, want the union %v", coll.EvaluationTargets, want)
+		}
+	}
+}
+
 func TestEnrichCollectionFromProviders_ExplicitValuesNotOverridden(t *testing.T) {
 	t.Parallel()
 	storage := &fakeStorage{

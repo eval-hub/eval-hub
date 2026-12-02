@@ -1,0 +1,30 @@
+type: object
+description: |
+  Test data requirement of a benchmark. The section adds no enum of its own: the
+  accepted values are exactly the `TestDataRef.type` values.
+
+  `accepted_types: []` means no external test data is accepted (for example
+  garak's built-in probes) and rejects any reference even though the reference
+  is structurally valid.
+additionalProperties: false
+required:
+  - required
+properties:
+  required:
+    type: boolean
+    description: >
+      Whether the benchmark needs a `test_data_ref`. When true a submission
+      without one is rejected.
+  accepted_types:
+    type: array
+    items:
+      type: string
+      enum: [data_set, pre_recorded_data]
+    description: >
+      Accepted `TestDataRef.type` values. An empty list accepts no external test
+      data.
+  example:
+    type: object
+    description: >
+      UI prefill only. It never reaches an adapter, the init container or the
+      sidecar.

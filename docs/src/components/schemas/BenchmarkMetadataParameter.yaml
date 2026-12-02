@@ -1,0 +1,53 @@
+type: object
+description: |
+  One entry of a benchmark parameter schema. This is a schema, not a value:
+  collection and job `parameters` carry values. Validation is authoritative for
+  a benchmark that declares a parameter schema and pass-through otherwise.
+additionalProperties: false
+required:
+  - name
+  - type
+properties:
+  name:
+    type: string
+    description: Parameter name. Required and unique within the block.
+  type:
+    type: string
+    enum: [string, integer, number, boolean, array, object]
+    description: >
+      Closed JSON Schema subset. `number` covers integral and fractional values,
+      which is why `float` and union types are not accepted.
+  required:
+    type: boolean
+    default: false
+    description: Whether the parameter must be supplied. Defaults to false.
+  required_when:
+    $ref: ./BenchmarkMetadataRequiredWhen.yaml
+  default:
+    description: >
+      Default value. Must validate against this entry's `type`, `enum`, `items`,
+      `minimum` and `maximum`.
+  enum:
+    type: array
+    items:
+      description: Literal of the parameter's own `type`.
+    description: >
+      Accepted values. Allowed for `string`, `integer` and `number` only; every
+      member must match `type`.
+  items:
+    $ref: ./BenchmarkMetadataParameterItems.yaml
+  minimum:
+    type: number
+    description: >
+      Inclusive minimum. Allowed for `integer` and `number` only, and must not
+      exceed `maximum`.
+  maximum:
+    type: number
+    description: >
+      Inclusive maximum. Allowed for `integer` and `number` only, and must not
+      be below `minimum`.
+  description:
+    type: string
+    description: >
+      Free text shown by the UI and returned by MCP. An entry without one
+      degrades to its bare name.

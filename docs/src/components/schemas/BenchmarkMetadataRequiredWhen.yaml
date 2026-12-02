@@ -1,0 +1,17 @@
+type: object
+description: |
+  Object form of a conditional requirement. It replaces prose such as "required
+  when `scoring_mode` is `reference`": `parameter` names another parameter
+  declared by the same metadata block, and `equals` holds a literal of that
+  parameter's `type`. The validator evaluates it against the job's parameter
+  values.
+additionalProperties: false
+required:
+  - parameter
+  - equals
+properties:
+  parameter:
+    type: string
+    description: Name of a parameter declared by the same metadata block.
+  equals:
+    description: Literal of that parameter's `type`.
