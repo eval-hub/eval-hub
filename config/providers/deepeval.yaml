@@ -25,7 +25,9 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [rag, grounding_discipline]
     modalities: [text]
-    evaluation_targets: [rag_system]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [rag_system]
     metrics:
       - faithfulness_score
       - claims_count
@@ -49,7 +51,9 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [rag]
     modalities: [text]
-    evaluation_targets: [rag_system]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [rag_system]
     metrics:
       - relevancy_score
     tags:
@@ -71,7 +75,9 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [grounding_discipline]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - hallucination_score
       - hallucination_detected
@@ -94,7 +100,9 @@ benchmarks:
     domains: [instruction_and_output_reliability]
     tasks: [answer_correctness]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - correctness_score
     tags:
@@ -116,7 +124,9 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [summarization]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - summarization_score
     tags:
