@@ -138,3 +138,60 @@ func TestHandleCreateProvider_ReturnsBenchmarkMetadata(t *testing.T) {
 		t.Errorf("test_data = %+v, want required false and an empty accepted_types list", metadata.TestData)
 	}
 }
+
+func TestProviderWriteHandlers_SeparateInvalidJSONFromMetadataErrors(t *testing.T) {
+	t.Parallel()
+
+	assertMessageCode := func(t *testing.T, recorder *httptest.ResponseRecorder, want string) {
+		t.Helper()
+		if recorder.Code != 400 {
+			t.Fatalf("expected status 400, got %d body %s", recorder.Code, recorder.Body.String())
+		}
+		if !strings.Contains(recorder.Body.String(), `"message_code":"`+want+`"`) {
+			t.Fatalf("expected message_code %q, got %s", want, recorder.Body.String())
+		}
+	}
+
+	t.Run("create rejects a malformed body as invalid JSON", func(t *testing.T) {
+		t.Parallel()
+		h := handlers.New(&fakeStorage{}, testhelpers.NewValidator(t), nil, nil, nil, nil, nil, nil)
+		req, resp, ctx := createProviderRequest(t, `{"name":"My Provider"`)
+
+		h.HandleCreateProvider(ctx, req, resp)
+
+		assertMessageCode(t, resp.recorder, "invalid_json_request")
+	})
+
+	t.Run("update rejects a malformed body as invalid JSON", func(t *testing.T) {
+		t.Parallel()
+		h := handlers.New(&fakeStorage{}, testhelpers.NewValidator(t), nil, nil, nil, nil, nil, nil)
+		req := &providersRequest{
+			MockRequest: createMockRequest("PUT", "/api/v1/evaluations/providers/p1"),
+			queryValues: map[string][]string{},
+			pathValues:  map[string]string{constants.PathParameterProviderID: "p1"},
+		}
+		req.SetBody([]byte(`{"name":"My Provider"`))
+		recorder := httptest.NewRecorder()
+		resp := MockResponseWrapper{recorder: recorder}
+		ctx := executioncontext.NewExecutionContext(context.Background(), "req-1", logging.FallbackLogger(), "test-user", "test-tenant")
+
+		h.HandleUpdateProvider(ctx, req, resp)
+
+		assertMessageCode(t, recorder, "invalid_json_request")
+	})
+
+	t.Run("create reports a metadata error as a validation failure", func(t *testing.T) {
+		t.Parallel()
+		h := handlers.New(&fakeStorage{}, testhelpers.NewValidator(t), nil, nil, nil, nil, nil, nil)
+		// Decodes fine, but the tokenizer section omits its required field.
+		body := `{"name":"My Provider","benchmarks":[{"id":"bench-1","metadata":{"schema_version":1,"evaluation_targets":["model"],"tokenizer":{"source":"model_name"}}}]}`
+		req, resp, ctx := createProviderRequest(t, body)
+
+		h.HandleCreateProvider(ctx, req, resp)
+
+		assertMessageCode(t, resp.recorder, "request_validation_failed")
+		if !strings.Contains(resp.recorder.Body.String(), "benchmarks[0].metadata.tokenizer.required") {
+			t.Fatalf("expected the error to name the field path, got %s", resp.recorder.Body.String())
+		}
+	})
+}

@@ -1450,26 +1450,32 @@ func TestEnrichCollectionFromProviders_PrefersMetadataEvaluationTargets(t *testi
 
 	coll := &api.CollectionResource{
 		CollectionConfig: api.CollectionConfig{
-			Benchmarks: []api.CollectionBenchmarkConfig{
-				{Ref: api.Ref{ID: "b1"}, ProviderID: "p1"},
-				{Ref: api.Ref{ID: "b2"}, ProviderID: "p1"},
-			},
+			Benchmarks: []api.CollectionBenchmarkConfig{{Ref: api.Ref{ID: "b1"}, ProviderID: "p1"}},
 		},
 	}
-	handlers.EnrichCollectionFromProviders(storage, coll)
-
-	got := make(map[string]struct{}, len(coll.EvaluationTargets))
-	for _, target := range coll.EvaluationTargets {
-		got[target] = struct{}{}
-	}
-	want := []string{"agent", "rag_system", "model"}
-	if len(got) != len(want) {
-		t.Fatalf("evaluation_targets = %v, want the union %v", coll.EvaluationTargets, want)
-	}
-	for _, target := range want {
-		if _, ok := got[target]; !ok {
-			t.Fatalf("evaluation_targets = %v, want the union %v", coll.EvaluationTargets, want)
+	asSet := func(targets []string) map[string]struct{} {
+		set := make(map[string]struct{}, len(targets))
+		for _, target := range targets {
+			set[target] = struct{}{}
 		}
+		return set
+	}
+
+	// b1 alone: metadata.evaluation_targets must win outright, so the deprecated
+	// alias's "model" may not appear anywhere in the result.
+	handlers.EnrichCollectionFromProviders(storage, coll)
+	want := map[string]struct{}{"agent": {}, "rag_system": {}}
+	if got := asSet(coll.EvaluationTargets); !reflect.DeepEqual(got, want) {
+		t.Fatalf("evaluation_targets = %v, want exactly %v; the deprecated alias must lose when metadata is set", coll.EvaluationTargets, want)
+	}
+
+	// b2 has no metadata, so its deprecated top-level value still contributes.
+	coll.Benchmarks = append(coll.Benchmarks, api.CollectionBenchmarkConfig{Ref: api.Ref{ID: "b2"}, ProviderID: "p1"})
+	coll.EvaluationTargets = nil
+	handlers.EnrichCollectionFromProviders(storage, coll)
+	want["model"] = struct{}{}
+	if got := asSet(coll.EvaluationTargets); !reflect.DeepEqual(got, want) {
+		t.Fatalf("evaluation_targets = %v, want the union %v", coll.EvaluationTargets, want)
 	}
 }
 

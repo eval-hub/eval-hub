@@ -69,10 +69,12 @@ func (h *Handlers) HandleCreateProvider(ctx *executioncontext.ExecutionContext, 
 			if err != nil {
 				return err
 			}
-			if err := validateProviderMetadata(bodyBytes); err != nil {
+			// Decode before validating the metadata so a malformed body stays an
+			// invalid-JSON error instead of surfacing as a validation failure.
+			if err := serialization.Unmarshal(h.validate, ctx.WithContext(runtimeCtx), bodyBytes, request); err != nil {
 				return err
 			}
-			return serialization.Unmarshal(h.validate, ctx.WithContext(runtimeCtx), bodyBytes, request)
+			return validateProviderMetadata(bodyBytes)
 		},
 		"validation",
 		"validate-provider",
@@ -249,10 +251,12 @@ func (h *Handlers) HandleUpdateProvider(ctx *executioncontext.ExecutionContext, 
 			if err != nil {
 				return err
 			}
-			if err := validateProviderMetadata(bodyBytes); err != nil {
+			// Decode before validating the metadata so a malformed body stays an
+			// invalid-JSON error instead of surfacing as a validation failure.
+			if err := serialization.Unmarshal(h.validate, ctx.WithContext(runtimeCtx), bodyBytes, request); err != nil {
 				return err
 			}
-			return serialization.Unmarshal(h.validate, ctx.WithContext(runtimeCtx), bodyBytes, request)
+			return validateProviderMetadata(bodyBytes)
 		},
 		"validation",
 		"validate-provider-update",

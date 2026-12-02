@@ -1,5 +1,7 @@
 package api
 
+import "encoding/json"
+
 // BenchmarkMetadataSchemaVersion is the only benchmark metadata schema version
 // this service understands. A block that declares any other version is rejected
 // as a whole instead of being partially interpreted.
@@ -225,4 +227,16 @@ type BenchmarkTestData struct {
 	// external test data is accepted, which differs from omitting the section.
 	AcceptedTypes []string       `mapstructure:"accepted_types" yaml:"accepted_types" json:"accepted_types"`
 	Example       map[string]any `mapstructure:"example" yaml:"example" json:"example,omitempty"`
+}
+
+// MarshalJSON renders accepted_types as [] when it is nil, so an omitted value
+// never surfaces as null. Omitting accepted_types and authoring an empty list
+// mean the same thing -- no external test data accepted -- and a null would read
+// as "not declared" instead.
+func (testData BenchmarkTestData) MarshalJSON() ([]byte, error) {
+	type plain BenchmarkTestData
+	if testData.AcceptedTypes == nil {
+		testData.AcceptedTypes = []string{}
+	}
+	return json.Marshal(plain(testData))
 }

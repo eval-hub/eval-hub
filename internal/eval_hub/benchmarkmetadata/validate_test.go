@@ -98,6 +98,10 @@ func TestValidateDocumentAccepts(t *testing.T) {
 			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        required: false\n        accepted_types: []\n"),
 		},
 		{
+			name:     "tokenizer required false",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      tokenizer:\n        required: false\n"),
+		},
+		{
 			name:     "json document",
 			document: `{"id":"p","benchmarks":[{"id":"b","metadata":{"schema_version":1,"evaluation_targets":["rag_system"]}}]}`,
 		},
@@ -171,6 +175,26 @@ func TestValidateDocumentRejectsStructure(t *testing.T) {
 			name:     "json provider level metadata",
 			document: `{"id":"p","metadata":{"schema_version":1},"benchmarks":[{"id":"b"}]}`,
 			wantErr:  "metadata: is not supported at provider level",
+		},
+		{
+			name:     "tokenizer without required",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      tokenizer:\n        source: model_name\n"),
+			wantErr:  "benchmarks[0].metadata.tokenizer.required: is required",
+		},
+		{
+			name:     "benchmarks key spelled differently",
+			document: "id: p\nBenchmarks:\n  - id: b\n    metadata:\n      schema_version: 1\n      evaluation_targets: [inference_server]\n",
+			wantErr:  `Benchmarks: must be spelled "benchmarks"`,
+		},
+		{
+			name:     "benchmark metadata key spelled differently",
+			document: "id: p\nbenchmarks:\n  - id: b\n    Metadata:\n      schema_version: 1\n      evaluation_targets: [inference_server]\n",
+			wantErr:  `benchmarks[0].Metadata: must be spelled "metadata"`,
+		},
+		{
+			name:     "provider metadata key spelled differently",
+			document: "id: p\nMetadata:\n  schema_version: 1\nbenchmarks:\n  - id: b\n",
+			wantErr:  "Metadata: is not supported at provider level",
 		},
 	}
 	for _, tt := range tests {

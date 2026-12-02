@@ -81,8 +81,17 @@ func ValidateDocument(raw []byte, format Format) error {
 	}
 	// There is no provider-level metadata block and nothing to inherit: the
 	// value is per benchmark and the collection-level answer is the union.
-	if _, ok := root["metadata"]; ok {
-		return fieldError("metadata", "is not supported at provider level; declare it under benchmarks[].metadata")
+	for _, key := range sortedKeys(root) {
+		if strings.EqualFold(key, "metadata") {
+			return fieldError(key, "is not supported at provider level; declare it under benchmarks[].metadata")
+		}
+	}
+	// The document is decoded case-insensitively by Viper, while this validator
+	// looks keys up by their canonical spelling. A key that differs only by case
+	// would therefore load with its metadata block never validated, so reject
+	// the spelling instead of silently skipping the block.
+	if err := rejectNoncanonicalKey(root, "", "benchmarks"); err != nil {
+		return err
 	}
 
 	benchmarks, _ := root["benchmarks"].([]any)
@@ -90,6 +99,9 @@ func ValidateDocument(raw []byte, format Format) error {
 		benchmark, ok := entry.(map[string]any)
 		if !ok {
 			continue
+		}
+		if err := rejectNoncanonicalKey(benchmark, fmt.Sprintf("benchmarks[%d]", i), "metadata"); err != nil {
+			return err
 		}
 		value, ok := benchmark["metadata"]
 		if !ok || value == nil {
@@ -160,6 +172,11 @@ func decodeMetadata(raw any, path string) (*api.BenchmarkMetadata, error) {
 		}
 	}
 	if value, ok := object["tokenizer"]; ok {
+		// The schema requires tokenizer.required, but a bool field decoded
+		// without this check cannot tell a missing key from an explicit false.
+		if err := requireBooleanField(value, path+".tokenizer", "required"); err != nil {
+			return nil, err
+		}
 		var tokenizer api.BenchmarkTokenizer
 		if err := strictDecode(value, path+".tokenizer", &tokenizer); err != nil {
 			return nil, err
@@ -174,6 +191,41 @@ func decodeMetadata(raw any, path string) (*api.BenchmarkMetadata, error) {
 		metadata.TestData = &testData
 	}
 	return metadata, nil
+}
+
+// rejectNoncanonicalKey rejects a key that matches canonical case-insensitively
+// but is spelled differently. path is the field path of object and may be empty
+// for the document root.
+func rejectNoncanonicalKey(object map[string]any, path, canonical string) error {
+	for _, key := range sortedKeys(object) {
+		if key == canonical || !strings.EqualFold(key, canonical) {
+			continue
+		}
+		keyPath := key
+		if path != "" {
+			keyPath = path + "." + key
+		}
+		return fieldError(keyPath, "must be spelled %q", canonical)
+	}
+	return nil
+}
+
+// requireBooleanField rejects an object that omits key or supplies a
+// non-boolean value for it, so an explicitly authored false stays
+// distinguishable from a missing key.
+func requireBooleanField(raw any, path, key string) error {
+	object, ok := raw.(map[string]any)
+	if !ok {
+		return fieldError(path, "must be an object")
+	}
+	value, ok := object[key]
+	if !ok {
+		return fieldError(path+"."+key, "is required")
+	}
+	if _, ok := value.(bool); !ok {
+		return fieldError(path+"."+key, "must be a boolean")
+	}
+	return nil
 }
 
 // strictDecode re-encodes a decoded YAML or JSON value and decodes it into out

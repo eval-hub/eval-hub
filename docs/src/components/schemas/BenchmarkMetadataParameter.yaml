@@ -1,8 +1,13 @@
 type: object
 description: |
   One entry of a benchmark parameter schema. This is a schema, not a value:
-  collection and job `parameters` carry values. Validation is authoritative for
-  a benchmark that declares a parameter schema and pass-through otherwise.
+  collection and job `parameters` carry values.
+
+  The declaration itself is validated against this schema when the provider
+  document is loaded or submitted. Enforcing it against a submitted job is
+  deferred: this release does not yet reject a job that omits a required
+  parameter or supplies a value outside `enum`, `minimum` or `maximum`, so the
+  entries below describe intent rather than a guaranteed rejection.
 additionalProperties: false
 required:
   - name

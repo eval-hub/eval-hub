@@ -3,9 +3,13 @@ description: |
   Test data requirement of a benchmark. The section adds no enum of its own: the
   accepted values are exactly the `TestDataRef.type` values.
 
-  `accepted_types: []` means no external test data is accepted (for example
-  garak's built-in probes) and rejects any reference even though the reference
-  is structurally valid.
+  `accepted_types: []` declares that no external test data is accepted (for
+  example garak's built-in probes), which differs from omitting the section.
+
+  Only the declaration is validated: every `accepted_types` value must be a
+  `TestDataRef.type`. Enforcing the requirement on a submitted job is deferred,
+  so this release neither rejects a job that needs test data and supplies none
+  nor one whose `test_data_ref.type` is absent from `accepted_types`.
 additionalProperties: false
 required:
   - required
@@ -13,8 +17,9 @@ properties:
   required:
     type: boolean
     description: >
-      Whether the benchmark needs a `test_data_ref`. When true a submission
-      without one is rejected.
+      Whether the benchmark needs a `test_data_ref`. Only the declaration is
+      validated; enforcement on a submitted job is deferred (see the section
+      description).
   accepted_types:
     type: array
     items:

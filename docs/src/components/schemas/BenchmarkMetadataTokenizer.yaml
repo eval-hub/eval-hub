@@ -1,17 +1,22 @@
 type: object
 description: |
   Tokenizer requirement of a benchmark. `required` is authoritative: when true a
-  submission must yield a tokenizer, either through the declared `parameter`,
+  job is expected to yield a tokenizer, either through the declared `parameter`,
   through a deterministically resolvable `source`, or through a usable literal
   `default`. `source` and `parameter` only describe where the adapter may derive
   it from.
+
+  Only the declaration is validated; enforcing the requirement on a submitted job
+  is deferred.
 additionalProperties: false
 required:
   - required
 properties:
   required:
     type: boolean
-    description: Whether the benchmark requires a tokenizer.
+    description: >
+      Whether the benchmark requires a tokenizer. Required: a `tokenizer` section
+      without it is rejected, while an explicit `false` is accepted.
   source:
     type: string
     enum: [model_name, hf_repo, explicit_path]
