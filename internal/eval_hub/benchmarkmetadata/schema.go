@@ -85,10 +85,8 @@ func Validate(metadata *api.BenchmarkMetadata, path string) error {
 	}
 
 	if metadata.TestData != nil {
-		for i, acceptedType := range metadata.TestData.AcceptedTypes {
-			if !contains(api.TestDataTypes(), acceptedType) {
-				return fieldError(fmt.Sprintf("%s.test_data.accepted_types[%d]", path, i), "unknown test data type %q; accepted values: %s", acceptedType, strings.Join(api.TestDataTypes(), ", "))
-			}
+		if err := validateTestData(metadata.TestData, path+".test_data"); err != nil {
+			return err
 		}
 	}
 	return nil

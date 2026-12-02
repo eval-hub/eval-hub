@@ -6606,15 +6606,21 @@
       },
       "BenchmarkMetadataTestData": {
         "type": "object",
-        "description": "Test data requirement of a benchmark. The section adds no enum of its own: the\naccepted values are exactly the `TestDataRef.type` values.\n\n`accepted_types: []` declares that no external test data is accepted (for\nexample garak's built-in probes), which differs from omitting the section.\n\nOnly the declaration is validated: every `accepted_types` value must be a\n`TestDataRef.type`. Enforcing the requirement on a submitted job is deferred,\nso this release neither rejects a job that needs test data and supplies none\nnor one whose `test_data_ref.type` is absent from `accepted_types`.\n",
+        "description": "Test data requirement of a benchmark. `requirement` replaces a boolean so a\nconsumer can tell a hard requirement from an adapter that can obtain input\nanother way, instead of over-blocking a valid configuration.\n\n`required` must be satisfied. `optional_with_alternatives` may be satisfied by\na mechanism that is not a `TestDataRef.type`, for example IBM CLEAR reading\ntraces from MLflow. `bundled` and `generated` accept no external test data at\nall: the data ships with the adapter image, or the adapter synthesises it at\nrun time (garak's built-in probes).\n\n`accepted_types` lists the `TestDataRef.type` values a job may supply. It must\nbe empty for `bundled` and `generated`, and must declare at least one type for\n`required` and `optional_with_alternatives`. Omitting the types of a\nrequirement that needs them is an error rather than a default, so a consumer\nnever has to materialise one.\n\nA plain \"optional\" value is deliberately absent: no bundled benchmark accepts a\n`test_data_ref` while having a documented default, and the vocabulary can be\nextended without breaking a consumer once one does.\n\nOnly the declaration is validated: every `accepted_types` value must be a\n`TestDataRef.type`. Enforcing the requirement on a submitted job is deferred,\nso this release neither rejects a job that needs test data and supplies none\nnor one whose `test_data_ref.type` is absent from `accepted_types`.\n",
         "additionalProperties": false,
         "required": [
-          "required"
+          "requirement"
         ],
         "properties": {
-          "required": {
-            "type": "boolean",
-            "description": "Whether the benchmark needs a `test_data_ref`. Only the declaration is validated; enforcement on a submitted job is deferred (see the section description).\n"
+          "requirement": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional_with_alternatives",
+              "bundled",
+              "generated"
+            ],
+            "description": "Whether the benchmark can run without caller-supplied test data. Only the declaration is validated; enforcement on a submitted job is deferred (see the section description).\n"
           },
           "accepted_types": {
             "type": "array",
@@ -6625,7 +6631,7 @@
                 "pre_recorded_data"
               ]
             },
-            "description": "Accepted `TestDataRef.type` values. An empty list accepts no external test data.\n"
+            "description": "Accepted `TestDataRef.type` values. An empty list declares that no external test data is accepted, which is required for `bundled` and `generated` and rejected for the other requirements.\n"
           },
           "example": {
             "type": "object",

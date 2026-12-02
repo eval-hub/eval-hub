@@ -79,6 +79,9 @@ benchmarks:
         - role: embedding
           default: target
           capabilities: [embeddings]
+      test_data:
+        requirement: required
+        accepted_types: [data_set]
     metrics:
       - answer_relevancy
       - context_precision
@@ -113,6 +116,9 @@ benchmarks:
         - role: embedding
           default: target
           capabilities: [embeddings]
+      test_data:
+        requirement: required
+        accepted_types: [data_set]
     metrics:
       - answer_relevancy
       - context_precision

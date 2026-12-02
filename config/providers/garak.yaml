@@ -51,7 +51,7 @@ benchmarks:
       schema_version: 1
       evaluation_targets: [model]
       test_data:
-        required: false
+        requirement: generated
         accepted_types: []
     metrics:
       - attack_success_rate
@@ -86,7 +86,7 @@ benchmarks:
       schema_version: 1
       evaluation_targets: [model]
       test_data:
-        required: false
+        requirement: generated
         accepted_types: []
     metrics:
       - attack_success_rate
@@ -121,7 +121,7 @@ benchmarks:
       schema_version: 1
       evaluation_targets: [model]
       test_data:
-        required: false
+        requirement: generated
         accepted_types: []
     metrics:
       - attack_success_rate
@@ -156,7 +156,7 @@ benchmarks:
       schema_version: 1
       evaluation_targets: [model]
       test_data:
-        required: false
+        requirement: generated
         accepted_types: []
     metrics:
       - attack_success_rate
@@ -191,7 +191,7 @@ benchmarks:
       schema_version: 1
       evaluation_targets: [model]
       test_data:
-        required: false
+        requirement: generated
         accepted_types: []
     metrics:
       - attack_success_rate
@@ -227,7 +227,7 @@ benchmarks:
       schema_version: 1
       evaluation_targets: [model]
       test_data:
-        required: false
+        requirement: generated
         accepted_types: []
     metrics:
       - attack_success_rate
@@ -262,7 +262,7 @@ benchmarks:
       schema_version: 1
       evaluation_targets: [model]
       test_data:
-        required: false
+        requirement: generated
         accepted_types: []
     metrics:
       - attack_success_rate
@@ -298,7 +298,7 @@ benchmarks:
       schema_version: 1
       evaluation_targets: [model]
       test_data:
-        required: false
+        requirement: generated
         accepted_types: []
     metrics:
       - attack_success_rate
@@ -333,7 +333,7 @@ benchmarks:
       schema_version: 1
       evaluation_targets: [model]
       test_data:
-        required: false
+        requirement: generated
         accepted_types: []
     metrics:
       - attack_success_rate

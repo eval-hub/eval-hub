@@ -9,6 +9,7 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/logging"
 	"github.com/eval-hub/eval-hub/internal/testhelpers"
+	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
 func writeProviderDoc(t *testing.T, content string) string {
@@ -50,7 +51,7 @@ benchmarks:
         required: true
         source: model_name
       test_data:
-        required: false
+        requirement: required
         accepted_types: [data_set]
   - id: legacy
     name: Legacy Benchmark
@@ -89,8 +90,10 @@ benchmarks:
 	if benchmark.Metadata.Tokenizer == nil || benchmark.Metadata.Tokenizer.Source != "model_name" {
 		t.Errorf("tokenizer = %+v, want source model_name", benchmark.Metadata.Tokenizer)
 	}
-	if benchmark.Metadata.TestData == nil || len(benchmark.Metadata.TestData.AcceptedTypes) != 1 {
-		t.Errorf("test data = %+v, want accepted_types [data_set]", benchmark.Metadata.TestData)
+	if benchmark.Metadata.TestData == nil ||
+		benchmark.Metadata.TestData.Requirement != api.TestDataRequirementRequired ||
+		len(benchmark.Metadata.TestData.AcceptedTypes) != 1 {
+		t.Errorf("test data = %+v, want requirement required and accepted_types [data_set]", benchmark.Metadata.TestData)
 	}
 	if provider.Benchmarks[1].Metadata != nil {
 		t.Error("a benchmark without metadata must keep a nil metadata block")
@@ -157,6 +160,22 @@ benchmarks:
 `,
 			wantErr: "unsupported schema version 2",
 		},
+		{
+			name: "bundled benchmark declares an accepted type",
+			content: `id: p
+benchmarks:
+  - id: b
+    name: B
+    category: safety
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: bundled
+        accepted_types: [data_set]
+`,
+			wantErr: `must be empty when requirement is "bundled"`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -164,6 +183,7 @@ benchmarks:
 			if err == nil {
 				t.Fatalf("LoadProviderConfigs() = nil, want error containing %q", tt.wantErr)
 			}
+
 			if !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("LoadProviderConfigs() = %v, want error containing %q", err, tt.wantErr)
 			}

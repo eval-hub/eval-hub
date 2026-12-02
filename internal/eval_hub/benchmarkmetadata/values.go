@@ -109,6 +109,34 @@ func validateRequiredWhen(condition *api.BenchmarkRequiredWhen, parameters map[s
 	return nil
 }
 
+// validateTestData validates the test data requirement and its consistency with
+// accepted_types: a requirement that forbids external data cannot accept a type,
+// and one that needs or allows a test_data_ref must say which types it accepts.
+func validateTestData(testData *api.BenchmarkTestData, path string) error {
+	if testData.Requirement == "" {
+		return fieldError(path+".requirement", "is required; accepted values: %s", strings.Join(api.TestDataRequirements(), ", "))
+	}
+	if !contains(api.TestDataRequirements(), testData.Requirement) {
+		return fieldError(path+".requirement", "unknown test data requirement %q; accepted values: %s", testData.Requirement, strings.Join(api.TestDataRequirements(), ", "))
+	}
+	for i, acceptedType := range testData.AcceptedTypes {
+		if !contains(api.TestDataTypes(), acceptedType) {
+			return fieldError(fmt.Sprintf("%s.accepted_types[%d]", path, i), "unknown test data type %q; accepted values: %s", acceptedType, strings.Join(api.TestDataTypes(), ", "))
+		}
+	}
+	switch testData.Requirement {
+	case api.TestDataRequirementBundled, api.TestDataRequirementGenerated:
+		if len(testData.AcceptedTypes) > 0 {
+			return fieldError(path+".accepted_types", "must be empty when requirement is %q: the benchmark accepts no external test data", testData.Requirement)
+		}
+	default:
+		if len(testData.AcceptedTypes) == 0 {
+			return fieldError(path+".accepted_types", "must declare at least one accepted type when requirement is %q", testData.Requirement)
+		}
+	}
+	return nil
+}
+
 // validateRoleDefaults rejects a role default cycle. A default that names no
 // declared role is a literal model name and needs no resolution.
 func validateRoleDefaults(roles []api.BenchmarkModelRole, byName map[string]*api.BenchmarkModelRole, path string) error {

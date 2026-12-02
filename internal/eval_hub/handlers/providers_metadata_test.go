@@ -115,7 +115,7 @@ func TestHandlePatchProvider_RejectsInvalidBenchmarkMetadata(t *testing.T) {
 
 func TestHandleCreateProvider_ReturnsBenchmarkMetadata(t *testing.T) {
 	h := handlers.New(&fakeStorage{}, testhelpers.NewValidator(t), nil, nil, nil, nil, nil, nil)
-	body := `{"name":"My Provider","benchmarks":[{"id":"bench-1","metadata":{"schema_version":1,"evaluation_targets":["model"],"test_data":{"required":false,"accepted_types":[]}}}]}`
+	body := `{"name":"My Provider","benchmarks":[{"id":"bench-1","metadata":{"schema_version":1,"evaluation_targets":["model"],"test_data":{"requirement":"generated","accepted_types":[]}}}]}`
 	req, resp, ctx := createProviderRequest(t, body)
 
 	h.HandleCreateProvider(ctx, req, resp)
@@ -134,8 +134,26 @@ func TestHandleCreateProvider_ReturnsBenchmarkMetadata(t *testing.T) {
 	if metadata.SchemaVersion != 1 || len(metadata.EvaluationTargets) != 1 || metadata.EvaluationTargets[0] != "model" {
 		t.Errorf("metadata = %+v, want schema_version 1 and evaluation_targets [model]", metadata)
 	}
-	if metadata.TestData == nil || metadata.TestData.Required || metadata.TestData.AcceptedTypes == nil || len(metadata.TestData.AcceptedTypes) != 0 {
-		t.Errorf("test_data = %+v, want required false and an empty accepted_types list", metadata.TestData)
+	if metadata.TestData == nil ||
+		metadata.TestData.Requirement != api.TestDataRequirementGenerated ||
+		metadata.TestData.AcceptedTypes == nil ||
+		len(metadata.TestData.AcceptedTypes) != 0 {
+		t.Errorf("test_data = %+v, want requirement generated and an empty accepted_types list", metadata.TestData)
+	}
+}
+
+func TestHandleCreateProvider_RejectsUnknownTestDataRequirement(t *testing.T) {
+	h := handlers.New(&fakeStorage{}, testhelpers.NewValidator(t), nil, nil, nil, nil, nil, nil)
+	body := `{"name":"My Provider","benchmarks":[{"id":"bench-1","metadata":{"schema_version":1,"evaluation_targets":["model"],"test_data":{"requirement":"optional","accepted_types":["data_set"]}}}]}`
+	req, resp, ctx := createProviderRequest(t, body)
+
+	h.HandleCreateProvider(ctx, req, resp)
+
+	if resp.recorder.Code != 400 {
+		t.Fatalf("expected status 400, got %d body %s", resp.recorder.Code, resp.recorder.Body.String())
+	}
+	if !strings.Contains(resp.recorder.Body.String(), "benchmarks[0].metadata.test_data.requirement") {
+		t.Fatalf("expected the error to name the requirement field, got %s", resp.recorder.Body.String())
 	}
 }
 

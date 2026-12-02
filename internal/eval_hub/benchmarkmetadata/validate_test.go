@@ -75,7 +75,7 @@ func TestValidateDocumentAccepts(t *testing.T) {
         source: model_name
         parameter: tokenizer_path
       test_data:
-        required: false
+        requirement: optional_with_alternatives
         accepted_types: [data_set, pre_recorded_data]
         example:
           s3:
@@ -94,8 +94,16 @@ func TestValidateDocumentAccepts(t *testing.T) {
 `),
 		},
 		{
-			name:     "empty accepted_types rejects any reference",
-			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        required: false\n        accepted_types: []\n"),
+			name:     "bundled benchmark accepts no external test data",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        requirement: bundled\n        accepted_types: []\n"),
+		},
+		{
+			name:     "generated benchmark accepts no external test data",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        requirement: generated\n        accepted_types: []\n"),
+		},
+		{
+			name:     "required benchmark declares the type it accepts",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [agent]\n      test_data:\n        requirement: required\n        accepted_types: [data_set]\n"),
 		},
 		{
 			name:     "tokenizer required false",
@@ -167,8 +175,33 @@ func TestValidateDocumentRejectsStructure(t *testing.T) {
 			wantErr:  `unknown tokenizer source "guess"`,
 		},
 		{
+			name:     "test data requirement missing",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        accepted_types: [data_set]\n"),
+			wantErr:  "benchmarks[0].metadata.test_data.requirement: is required; accepted values: required, optional_with_alternatives, bundled, generated",
+		},
+		{
+			name:     "unknown test data requirement",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        requirement: optional\n        accepted_types: [data_set]\n"),
+			wantErr:  `benchmarks[0].metadata.test_data.requirement: unknown test data requirement "optional"`,
+		},
+		{
+			name:     "bundled benchmark declares an accepted type",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        requirement: bundled\n        accepted_types: [data_set]\n"),
+			wantErr:  `benchmarks[0].metadata.test_data.accepted_types: must be empty when requirement is "bundled"`,
+		},
+		{
+			name:     "required benchmark declares no accepted type",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        requirement: required\n        accepted_types: []\n"),
+			wantErr:  `benchmarks[0].metadata.test_data.accepted_types: must declare at least one accepted type when requirement is "required"`,
+		},
+		{
+			name:     "test data key from the boolean form",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        required: true\n        accepted_types: [data_set]\n"),
+			wantErr:  `benchmarks[0].metadata.test_data: unknown key "required"`,
+		},
+		{
 			name:     "unknown test data type",
-			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        accepted_types: [csv]\n"),
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data:\n        requirement: required\n        accepted_types: [csv]\n"),
 			wantErr:  `benchmarks[0].metadata.test_data.accepted_types[0]: unknown test data type "csv"`,
 		},
 		{

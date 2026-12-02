@@ -130,6 +130,35 @@ func TestDataTypes() []string {
 	}
 }
 
+// Test data requirements accepted by BenchmarkTestData.Requirement. The value
+// replaces a boolean so a consumer can tell a hard requirement (ATIF) from an
+// adapter that can obtain input another way (IBM CLEAR reads traces from
+// MLflow) instead of over-blocking a valid configuration.
+const (
+	// TestDataRequirementRequired - the job must supply a test_data_ref.
+	TestDataRequirementRequired = "required"
+	// TestDataRequirementOptionalWithAlternatives - a test_data_ref may be
+	// supplied, and the adapter can also obtain input through a mechanism that
+	// is not a TestDataRef.type.
+	TestDataRequirementOptionalWithAlternatives = "optional_with_alternatives"
+	// TestDataRequirementBundled - no external data accepted; the data ships
+	// with the adapter image.
+	TestDataRequirementBundled = "bundled"
+	// TestDataRequirementGenerated - no external data accepted; the adapter
+	// synthesises its input at run time.
+	TestDataRequirementGenerated = "generated"
+)
+
+// TestDataRequirements returns the closed set of accepted test data requirements.
+func TestDataRequirements() []string {
+	return []string{
+		TestDataRequirementRequired,
+		TestDataRequirementOptionalWithAlternatives,
+		TestDataRequirementBundled,
+		TestDataRequirementGenerated,
+	}
+}
+
 // BenchmarkMetadata is the declarative, machine-readable capability metadata a
 // benchmark declares for the UI, MCP clients and request validation. It
 // describes capability, never values: models, credentials, dataset locations
@@ -218,11 +247,13 @@ type BenchmarkTokenizer struct {
 }
 
 // BenchmarkTestData declares the test data requirement of a benchmark.
-// An empty AcceptedTypes list means no external test data is accepted.
+// Requirement states whether the benchmark can run without caller-supplied
+// test data and is authoritative; AcceptedTypes lists what a job may supply.
 // Example is UI prefill only and never reaches an adapter, the init container
 // or the sidecar.
 type BenchmarkTestData struct {
-	Required bool `mapstructure:"required" yaml:"required" json:"required"`
+	// Requirement is required and is one of TestDataRequirements().
+	Requirement string `mapstructure:"requirement" yaml:"requirement" json:"requirement"`
 	// AcceptedTypes is always rendered: an authored empty list means no
 	// external test data is accepted, which differs from omitting the section.
 	AcceptedTypes []string       `mapstructure:"accepted_types" yaml:"accepted_types" json:"accepted_types"`
@@ -230,9 +261,9 @@ type BenchmarkTestData struct {
 }
 
 // MarshalJSON renders accepted_types as [] when it is nil, so an omitted value
-// never surfaces as null. Omitting accepted_types and authoring an empty list
-// mean the same thing -- no external test data accepted -- and a null would read
-// as "not declared" instead.
+// never surfaces as null. For bundled and generated the empty list is the valid
+// declaration -- no external test data accepted -- and a null would read as
+// "not declared" instead.
 func (testData BenchmarkTestData) MarshalJSON() ([]byte, error) {
 	type plain BenchmarkTestData
 	if testData.AcceptedTypes == nil {

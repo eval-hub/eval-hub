@@ -17,19 +17,19 @@ func TestBenchmarkTestDataMarshalJSON(t *testing.T) {
 	}{
 		{
 			name:      "omitted accepted_types renders as an empty array",
-			testData:  api.BenchmarkTestData{Required: true},
-			want:      `{"required":true,"accepted_types":[]}`,
+			testData:  api.BenchmarkTestData{Requirement: api.TestDataRequirementBundled},
+			want:      `{"requirement":"bundled","accepted_types":[]}`,
 			mustAvoid: "null",
 		},
 		{
 			name:     "authored empty list renders as an empty array",
-			testData: api.BenchmarkTestData{AcceptedTypes: []string{}},
-			want:     `{"required":false,"accepted_types":[]}`,
+			testData: api.BenchmarkTestData{Requirement: api.TestDataRequirementGenerated, AcceptedTypes: []string{}},
+			want:     `{"requirement":"generated","accepted_types":[]}`,
 		},
 		{
 			name:     "populated list is preserved",
-			testData: api.BenchmarkTestData{AcceptedTypes: []string{api.TestDataTypeDataSet}},
-			want:     `{"required":false,"accepted_types":["data_set"]}`,
+			testData: api.BenchmarkTestData{Requirement: api.TestDataRequirementRequired, AcceptedTypes: []string{api.TestDataTypeDataSet}},
+			want:     `{"requirement":"required","accepted_types":["data_set"]}`,
 		},
 	}
 	for _, test := range tests {
@@ -52,7 +52,7 @@ func TestBenchmarkMetadataMarshalJSONNeverRendersNullAcceptedTypes(t *testing.T)
 	metadata := api.BenchmarkMetadata{
 		SchemaVersion:     api.BenchmarkMetadataSchemaVersion,
 		EvaluationTargets: []string{api.EvaluationTargetModel},
-		TestData:          &api.BenchmarkTestData{Required: false},
+		TestData:          &api.BenchmarkTestData{Requirement: api.TestDataRequirementGenerated},
 	}
 	data, err := json.Marshal(metadata)
 	if err != nil {
