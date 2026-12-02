@@ -161,15 +161,20 @@ func (s *detachedExportStorage) GetEvaluationJob(string) (*api.EvaluationJobReso
 	}
 	return s.job, nil
 }
-func (s *detachedExportStorage) UpdateEvaluationJob(string, *api.StatusEvent) error {
+func (s *detachedExportStorage) UpdateEvaluationJobWithOutcome(string, *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
 	if err := s.ctx.Err(); err != nil {
-		return err
+		return abstractions.EvaluationJobUpdateOutcome{}, err
 	}
+	previousState := s.job.Status.State
 	s.job.Status.State = api.OverallStateCompleted
 	if s.updated != nil {
 		s.updated()
 	}
-	return nil
+	return abstractions.EvaluationJobUpdateOutcome{
+		Tenant:        s.job.Resource.Tenant,
+		PreviousState: previousState,
+		NewState:      s.job.Status.State,
+	}, nil
 }
 func (s *detachedExportStorage) UpdateEvaluationJobOCI(_ string, status *api.OCIProcessingStatus, card, bundle *api.OCIArtifactReference) error {
 	if status.State == api.OCIProcessingRunning && s.runningStarted != nil {
@@ -236,7 +241,7 @@ func TestExportAsyncDoesNotWaitForRunningWrite(t *testing.T) {
 	go func() {
 		h.onEvaluationJobUpdated(ctx, storage, func(readCtx context.Context) (*api.EvaluationJobResource, error) {
 			return storage.WithContext(readCtx).GetEvaluationJob("job-1")
-		}, api.OverallStateRunning, nil)
+		}, abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStateRunning, NewState: api.OverallStateCompleted}, nil)
 		close(returned)
 	}()
 	awaitExportSignal(t, storage.runningStarted)
