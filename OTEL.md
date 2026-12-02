@@ -166,7 +166,7 @@ The `/metrics` scrape endpoint itself is **not** wrapped with `otelhttp` or the 
 
 Job-duration and terminal-state metrics are recorded from:
 
-- Runtime callbacks (`runtimeStorage.UpdateEvaluationJob`) and the events API (`POST /api/v1/evaluations/jobs/{id}/events`), via `recordEvaluationJobTerminalStateAfterUpdate()`
+- Runtime callbacks (`runtimeStorage.UpdateEvaluationJob`) and the events API (`POST /api/v1/evaluations/jobs/{id}/events`) call `recordEvaluationJobStateAfterUpdate()` through `onEvaluationJobUpdated()`. The helper uses the previous and new states returned by storage.
 - Explicit cancel and synchronous runtime-start-failure paths in handlers, via the shared `recordEvaluationJobTerminalTransition()` helper (`internal/eval_hub/handlers/evaluation_metrics.go`)
 
 Benchmark completions (`evalhub.eval.benchmark_completions`) are recorded alongside benchmark durations in `recordBenchmarkDurations()`, for every benchmark that reaches a terminal state — independent of whether `started_at`/`completed_at` are both present (duration recording requires both; the completion counter does not).
