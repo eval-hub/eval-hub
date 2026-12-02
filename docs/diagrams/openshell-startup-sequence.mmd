@@ -9,7 +9,7 @@ sequenceDiagram
     participant CR as EvalHub custom resource
     participant E as EvalHub API instance
 
-    Note over A,E: Stage 1 - cluster prerequisites, before the EvalHub operator
+    Note over A,E: Stage 1 - cluster prerequisites, before the<br/>EvalHub operator
     A->>AS: Install Agent Sandbox v0.9.0 in openshift-operators
     A->>PL: Check OpenShift 4.19+, StorageClass and Kata
     A->>PL: Create gateway namespace and SA UID range
@@ -23,17 +23,18 @@ sequenceDiagram
     PL->>PL: Egress NetworkPolicy baseline and exclusive control
     A->>G: Install the openshell-workspace chart in the sandbox namespace
     A->>G: Publish the baseline policy and template skeleton
-    A->>PL: Distribute the gateway CA bundle
-    PL->>PL: Mount it in the instance namespace so the operator can read it
-    PL->>PL: Make it available to the adapter namespace so each job's broker can verify the gateway
-    PL->>PL: Prove Landlock and seccomp probes, interceptor readiness, egress and admission
+    A->>PL: Distribute gateway and provisioning API CA bundles
+    PL->>PL: Publish provisioning endpoint, audience and CA, operator never calls the gateway
+    PL->>PL: Make CA bundles available so adapters verify provisioning and the broker verifies the gateway
+    A->>A: Installation manifests or administrator create adapter namespace and baseline guardrails
+    PL->>PL: Prove kernel policy, interceptor, egress, admission and durable lifecycle API
 
-    Note over A,PL: Under ADR 0002's EvalHub-owned gateway option, Stage 1 is performed by the deployment-scoped gateway-provisioning component instead of the administrator and the platform team
-    Note over A,E: Stage 2 - the platform publishes the gateway contract
+    Note over A,PL: Gateway bootstrap may be deployment-owned under<br/>ADR 0002, adapter namespace and baseline<br/>guardrails remain installation-owned
+    Note over A,E: Stage 2 - the platform publishes the gateway<br/>contract
     PL->>O: Publish openshell-gateway-info with qualified true, operator observes it
-    Note over PL,G: The contract names endpoint, workspaceMode, sandboxNamespace and UID, versions, runtimeClass, storageClass and CA bundle. It never carries an administrator credential.
+    Note over PL,G: The contract names gateway and provisioning<br/>endpoints, provisioning audience, CA bundles,<br/>namespace UID, mode and versions. No<br/>administrator credential.
 
-    Note over A,E: Stage 3 - instance enablement and readiness gates
+    Note over A,E: Stage 3 - instance enablement and readiness<br/>gates
     A->>CR: Create EvalHub with spec.sandbox.enabled true
     A->>CR: Set gatewayRef, profile, template, limits and providerBindings
     CR->>O: Admission webhook validates the contract, Kata, limits and credentials
@@ -44,28 +45,33 @@ sequenceDiagram
         O->>O: Require qualified true, supported workspaceMode, UID and versions
         alt Contract missing, malformed or unqualified
             O->>CR: SandboxGatewayReady False and SandboxNamespaceAttested False
-            Note over O,E: Sandbox dispatch stays off, /api/v1/info reports the reason and ordinary Job evaluations are unchanged
+            Note over O,E: Sandbox dispatch stays off, /api/v1/info reports<br/>the reason and ordinary Job evaluations are<br/>unchanged
         else Contract qualified
             O->>CR: SandboxGatewayReady True and SandboxNamespaceAttested True
-            O->>O: Create instance ServiceAccount, projected token and CA mount
-            O->>I: Resolve the instance gateway identity
+            O->>O: Mount provisioning CA and use operator workload identity
+            O->>PL: Validate audience-bound workload identity and per-job identity issuance
             alt Identity cannot be issued
                 O->>CR: SandboxIdentityReady False, reason IdentityUnavailable
             else Identity issued
                 O->>CR: SandboxIdentityReady True
-                O->>O: Create and attest the adapter namespace guardrails
-                O->>CR: SandboxAdapterNamespaceReady True
-                loop Every namespace labelled evalhub.trustyai.opendatahub.io/tenant
-                    O->>PL: Request tenant workspace and membership
-                    PL->>G: Ensure workspace, membership, templates and bindings
-                    G->>I: Validate the workspace role claim
-                    PL-->>O: Return the workspace name and immutable UID
-                    O->>CR: SandboxWorkspaceReady True, or SandboxWorkspaceFailed
+                O->>O: Read and attest existing adapter namespace guardrails
+                alt Namespace or baseline guardrails missing or invalid
+                    O->>CR: SandboxAdapterNamespaceReady False
+                    Note over O,E: SandboxUnavailable, no adapters created,<br/>installation owner repairs bootstrap
+                else Adapter namespace attested
+                    O->>CR: SandboxAdapterNamespaceReady True
+                    loop Every namespace labelled evalhub.trustyai.opendatahub.io/tenant
+                        O->>PL: Request tenant workspace and membership
+                        PL->>G: Ensure workspace, membership, templates and bindings with scoped automation
+                        G->>I: Validate the workspace role claim
+                        PL-->>O: Return the workspace name and immutable UID
+                        O->>CR: SandboxWorkspaceReady for this tenant, or SandboxWorkspaceFailed
+                    end
+                    O->>E: Render sandbox config and ready conditions, no gateway credentials
+                    O->>E: Restart the API deployment with the rendered config
+                    O->>E: Report sandbox state and reason in /api/v1/info
+                    Note over O,E: Instance gates and the selected tenant workspace<br/>must be ready, another tenant's failure does not<br/>disable this tenant
                 end
-                O->>E: Render the sandbox block in the instance ConfigMap
-                O->>E: Restart the API deployment with the rendered config
-                O->>E: Report sandbox state and reason in /api/v1/info
-                Note over O,E: Every ready condition true means sandbox-required providers may be enabled. Any false condition fails closed with no plain Job fallback.
             end
         end
     end

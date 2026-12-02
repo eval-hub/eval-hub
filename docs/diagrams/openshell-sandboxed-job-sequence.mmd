@@ -22,18 +22,22 @@ sequenceDiagram
         E->>O: Create the SandboxedEvaluation with the job ID as idempotency key
         E-->>U: Return the evaluation ID asynchronously
         O->>O: Move to Provisioning and confirm workspace and profile are ready
-        O->>B: Create broker Deployment, Service, SA and capability Secret
-        O->>R: Create the relay the same way where the spec needs it
-        Note over B,R: Adapters run in the instance adapter namespace, never in the sandbox namespace or a tenant namespace
+        O->>O: Create broker Deployment, Service, SA and capability Secret
+        O->>P: Ensure job and reserve footprint, persist lifecycle intent
+        P->>B: Register per-job gateway user membership and lifecycle workload authorization
+        O->>O: Create the relay the same way where the spec needs it
+        B->>P: Observe own-job intent with workload authentication
+        Note over B,R: Adapters run in the<br/>instance adapter<br/>namespace, never in the<br/>sandbox namespace or a<br/>tenant namespace
         B->>G: CreateSandbox with request_id from the idempotency key, pinned profile and template
         G->>G: Validate OIDC audience, subject and workspace role, enforce the profile
         G->>K: Create the Sandbox resource
         K->>K: Per-sandbox admission: image, limits, runtime, policy, storage
         K->>S: Start the workload and supervisor Pods
         G-->>B: Return gateway-generated sandbox name and ID as ready
-        B-->>O: Report observed state
+        B->>P: Record observed state and acknowledged intent generation
+        P-->>O: Return broker observations for CR status
         O->>E: Mirror Running and provenance: gateway, workspace, sandbox IDs
-        Note over S: Every sandbox-required benchmark in the job runs in this one primary sandbox and receives only the job-scoped broker capability
+        Note over S: Every sandbox-required<br/>benchmark in the job runs<br/>in this one primary<br/>sandbox and receives only<br/>the job-scoped broker<br/>capability
         S->>X: Approved endpoint-bound model, judge and data calls via supervisor
         opt The provider declares child task environments (provider-gated, pending ADR 0002 open question)
             S->>B: Kubernetes-shaped create, exec, log and attach with job auth
@@ -51,27 +55,43 @@ sequenceDiagram
             E->>O: Reconcile the cancellation or deadline
         end
         O->>O: Freeze child spawning and record the outcome
-        Note over O,G: Removal order is normative: freeze, revoke, stop and export, delete sandboxes, delete adapters, verify. The tenant workspace is never deleted here
-        O->>B: Revoke the job-bound capability first
-        O->>B: Stop the primary and its children, close streams and retain output storage
+        Note over O,G: Removal order is normative: freeze, revoke, stop<br/>and export, delete sandboxes, delete adapters,<br/>verify. The tenant workspace is never deleted<br/>here
+        O->>P: Persist freeze, capability revocation and stop intent
+        B->>P: Observe intent, revoke agent capability and acknowledge
         B->>G: StopSandbox for the primary and its children, preserving storage
         G->>K: Suspend the sandbox workloads and their pods
-        O->>R: Finalize the export and obtain the disposition
-        R-->>O: Verified export, or a recorded authorized data-loss disposition
+        B->>P: Acknowledge termination and closed streams
+        P-->>O: Revocation and termination confirmed
+        O->>P: Persist final export intent
+        R->>P: Observe export intent and acknowledge verified export or blocked state
+        P-->>O: Verified export, authorized data-loss disposition or blocked state
         alt Deletion permitted by a verified export or an authorized disposition
-            O->>B: Delete the sandboxes before the adapters are removed
+            O->>P: Persist deletion intent after export or authorized disposition
+            B->>P: Observe deletion permission before adapter removal
             B->>G: DeleteSandbox with allow_missing for primary and children
             G->>K: Delete workloads, supervisors and job-scoped storage
             P->>G: Verify sandbox, PVC and job-scoped state absence
-            P->>P: Verify reclamation, revoke the job identity and release capacity
-            O->>B: Delete the broker and relay objects last
-            P-->>O: CleanupComplete with audit evidence, or CleanupBlocked
-            O->>O: Set the cleanup flags and remove the finalizer
-            O->>E: Publish the final outcome, export state and cleanup provenance
+            alt Sandbox deletion and reclamation confirmed
+                P->>P: Revoke the job gateway and lifecycle identities
+                P-->>O: Identity revocation confirmed
+                O->>O: Delete broker and relay Kubernetes objects last
+                O->>P: Report verified adapter absence
+                alt Adapter absence and all cleanup evidence verified
+                    P-->>O: CleanupComplete with audit evidence, release capacity
+                    O->>O: Set cleanup flags and remove finalizer
+                    O->>E: Publish final outcome, export state and cleanup provenance
+                else Adapter removal or verification blocked
+                    P-->>O: CleanupBlocked with durable resource IDs
+                    O->>O: Keep finalizer, retry and alert
+                end
+            else Sandbox deletion or reclamation blocked
+                P-->>O: CleanupBlocked with retained resource IDs
+                O->>O: Keep finalizer, retry and alert
+            end
         else Required export blocked
-            R->>P: Retain protected storage under a bounded recovery record
+            O->>P: Retain stopped output and cleanup intent under a bounded recovery record
             O->>O: Keep the finalizer and raise the export condition
             O->>E: Publish the failure, the retention state and the cleanup condition
         end
-        Note over P,G: The sandbox namespace, tenant workspace, templates and bindings remain for the tenant's other jobs
+        Note over P,G: Tenant workspace and sandbox namespace remain,<br/>blocked cleanup transfers responsibility only<br/>through explicit administrator action
     end

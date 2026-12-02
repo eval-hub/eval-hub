@@ -16,14 +16,16 @@ flowchart TB
         PS -->|workspace, templates, bindings and membership| GW
         GW -->|authorize and validate| INT
         INT -->|admit or deny| ADM
-        GW -->|Sandbox CR per create| ASC
+        ADM -->|admitted Sandbox CR per create| ASC
     end
-    REC --> PS
+    REC -->|publish durable lifecycle intent, read acknowledgements| PS
     subgraph T["Trusted per-job services in the instance adapter namespace: outside evaluated code"]
         BR["Compatibility broker<br/>Kubernetes subset to OpenShell<br/>job-scoped capability, tenant workspace"]
         REL["Integration relay<br/>job-bound callbacks, credentials and results"]
     end
-    PS -.->|issue workspace membership for the broker| BR
+    PS -.->|issue per-job workspace user membership| BR
+    BR <-->|own-job intent and observations, workload auth| PS
+    REL <-->|own-job export intent and observations, workload auth| PS
     BR -->|primary, child and streaming operations| GW
     subgraph W["Installation-wide sandbox namespace shared by every consumer of the gateway<br/>shared mode: one workspace per EvalHub tenant, {workspace}--{name}"]
         SUP["Trusted OpenShell supervisors<br/>policy and credential mediation"]
