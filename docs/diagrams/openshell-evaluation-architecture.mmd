@@ -19,7 +19,7 @@ flowchart TB
         GW -->|Sandbox CR per create| ASC
     end
     REC --> PS
-    subgraph T["Trusted per-job services: outside evaluated code"]
+    subgraph T["Trusted per-job services in the instance adapter namespace: outside evaluated code"]
         BR["Compatibility broker<br/>Kubernetes subset to OpenShell<br/>job-scoped capability, tenant workspace"]
         REL["Integration relay<br/>job-bound callbacks, credentials and results"]
     end

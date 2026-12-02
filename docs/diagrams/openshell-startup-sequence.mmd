@@ -24,7 +24,8 @@ sequenceDiagram
     A->>G: Install the openshell-workspace chart in the sandbox namespace
     A->>G: Publish the baseline policy and template skeleton
     A->>PL: Distribute the gateway CA bundle
-    PL->>PL: Mount it in the EvalHub namespace so the broker can verify the gateway
+    PL->>PL: Mount it in the instance namespace so the operator can read it
+    PL->>PL: Make it available to the adapter namespace so each job's broker can verify the gateway
     PL->>PL: Prove Landlock and seccomp probes, interceptor readiness, egress and admission
 
     Note over A,PL: Under ADR 0002's EvalHub-owned gateway option, Stage 1 is performed by the deployment-scoped gateway-provisioning component instead of the administrator and the platform team

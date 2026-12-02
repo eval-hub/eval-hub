@@ -51,14 +51,27 @@ sequenceDiagram
             E->>O: Reconcile the cancellation or deadline
         end
         O->>O: Freeze child spawning and record the outcome
-        Note over O,G: Removal order is normative: freeze, revoke, terminate and export, delete sandboxes, delete adapters, verify. The tenant workspace is never deleted here
+        Note over O,G: Removal order is normative: freeze, revoke, stop and export, delete sandboxes, delete adapters, verify. The tenant workspace is never deleted here
         O->>B: Revoke the job-bound capability first
-        B->>G: DeleteSandbox with allow_missing for primary and children
-        G->>K: Terminate workloads, supervisors and job-scoped storage
-        P->>G: Verify sandbox, PVC and job-scoped state absence
-        O->>B: Delete the broker and relay objects last
-        P-->>O: CleanupComplete with audit evidence, or CleanupBlocked
-        O->>O: Set the cleanup flags and remove the finalizer
-        O->>E: Publish the final outcome, export state and cleanup provenance
+        O->>B: Stop the primary and its children, close streams and retain output storage
+        B->>G: StopSandbox for the primary and its children, preserving storage
+        G->>K: Suspend the sandbox workloads and their pods
+        O->>R: Finalize the export and obtain the disposition
+        R-->>O: Verified export, or a recorded authorized data-loss disposition
+        alt Deletion permitted by a verified export or an authorized disposition
+            O->>B: Delete the sandboxes before the adapters are removed
+            B->>G: DeleteSandbox with allow_missing for primary and children
+            G->>K: Delete workloads, supervisors and job-scoped storage
+            P->>G: Verify sandbox, PVC and job-scoped state absence
+            P->>P: Verify reclamation, revoke the job identity and release capacity
+            O->>B: Delete the broker and relay objects last
+            P-->>O: CleanupComplete with audit evidence, or CleanupBlocked
+            O->>O: Set the cleanup flags and remove the finalizer
+            O->>E: Publish the final outcome, export state and cleanup provenance
+        else Required export blocked
+            R->>P: Retain protected storage under a bounded recovery record
+            O->>O: Keep the finalizer and raise the export condition
+            O->>E: Publish the failure, the retention state and the cleanup condition
+        end
         Note over P,G: The sandbox namespace, tenant workspace, templates and bindings remain for the tenant's other jobs
     end
