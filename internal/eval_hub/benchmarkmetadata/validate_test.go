@@ -315,3 +315,199 @@ func TestValidateDocumentRejectsRoles(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateDocumentDecoding(t *testing.T) {
+	t.Run("rejects malformed JSON", func(t *testing.T) {
+		err := benchmarkmetadata.ValidateDocument([]byte("{"), benchmarkmetadata.FormatJSON)
+		if err == nil || !strings.Contains(err.Error(), "decode provider document") {
+			t.Fatalf("ValidateDocument() = %v, want a decode error", err)
+		}
+	})
+	t.Run("rejects malformed YAML", func(t *testing.T) {
+		err := benchmarkmetadata.ValidateDocument([]byte("benchmarks: [1"), benchmarkmetadata.FormatYAML)
+		if err == nil || !strings.Contains(err.Error(), "decode provider document") {
+			t.Fatalf("ValidateDocument() = %v, want a decode error", err)
+		}
+	})
+	t.Run("rejects an unsupported format", func(t *testing.T) {
+		err := benchmarkmetadata.ValidateDocument([]byte("id: p"), benchmarkmetadata.Format("toml"))
+		if err == nil || !strings.Contains(err.Error(), `unsupported provider document format "toml"`) {
+			t.Fatalf("ValidateDocument() = %v, want an unsupported format error", err)
+		}
+	})
+	t.Run("accepts a non-object document", func(t *testing.T) {
+		if err := benchmarkmetadata.ValidateDocument([]byte("- 1"), benchmarkmetadata.FormatYAML); err != nil {
+			t.Fatalf("ValidateDocument() = %v, want nil", err)
+		}
+	})
+	t.Run("accepts a benchmark entry that is not an object", func(t *testing.T) {
+		if err := benchmarkmetadata.ValidateDocument([]byte("benchmarks: [3]"), benchmarkmetadata.FormatYAML); err != nil {
+			t.Fatalf("ValidateDocument() = %v, want nil", err)
+		}
+	})
+	t.Run("accepts a null metadata block", func(t *testing.T) {
+		document := "benchmarks:\n  - id: b\n    metadata: ~\n"
+		if err := benchmarkmetadata.ValidateDocument([]byte(document), benchmarkmetadata.FormatYAML); err != nil {
+			t.Fatalf("ValidateDocument() = %v, want nil", err)
+		}
+	})
+}
+
+func TestValidateDocumentRejectsDecoding(t *testing.T) {
+	tests := []struct {
+		name     string
+		document string
+		wantErr  string
+	}{
+		{
+			name:     "schema version is not an integer",
+			document: providerDoc("      schema_version: one\n      evaluation_targets: [model]\n"),
+			wantErr:  "benchmarks[0].metadata.schema_version: must be an integer",
+		},
+		{
+			name:     "evaluation targets is not an array",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: model\n"),
+			wantErr:  "benchmarks[0].metadata.evaluation_targets: must be an array",
+		},
+		{
+			name:     "parameters is not an array",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      parameters: {}\n"),
+			wantErr:  "benchmarks[0].metadata.parameters: must be an array",
+		},
+		{
+			name:     "parameter entry is not an object",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      parameters: [3]\n"),
+			wantErr:  "benchmarks[0].metadata.parameters[0]: must be an object",
+		},
+		{
+			name:     "model roles is not an array",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      model_roles: {}\n"),
+			wantErr:  "benchmarks[0].metadata.model_roles: must be an array",
+		},
+		{
+			name:     "tokenizer is not an object",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      tokenizer: 3\n"),
+			wantErr:  "benchmarks[0].metadata.tokenizer: must be an object",
+		},
+		{
+			name:     "test data is not an object",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      test_data: []\n"),
+			wantErr:  "benchmarks[0].metadata.test_data: must be an object",
+		},
+		{
+			name:     "nested field type names the nested path",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      tokenizer:\n        required: \"yes\"\n"),
+			wantErr:  "benchmarks[0].metadata.tokenizer.required: must be a boolean",
+		},
+		{
+			name:     "nested parameter field type names the nested path",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      parameters:\n        - name: a\n          type: integer\n          minimum: low\n"),
+			wantErr:  "benchmarks[0].metadata.parameters[0].minimum: must be a number",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := benchmarkmetadata.ValidateDocument([]byte(tt.document), documentFormat(tt.document))
+			if err == nil {
+				t.Fatalf("ValidateDocument() = nil, want error containing %q", tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("ValidateDocument() = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateDocumentRejectsParameterShapes(t *testing.T) {
+	tests := []struct {
+		name     string
+		document string
+		wantErr  string
+	}{
+		{
+			name:     "items element type is unknown",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      parameters:\n        - name: a\n          type: array\n          items:\n            type: float\n"),
+			wantErr:  `benchmarks[0].metadata.parameters[0].items.type: unknown parameter type "float"`,
+		},
+		{
+			name:     "nested arrays are rejected",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      parameters:\n        - name: a\n          type: array\n          items:\n            type: array\n"),
+			wantErr:  "benchmarks[0].metadata.parameters[0].items.type: nested array parameters are not supported",
+		},
+		{
+			name:     "default above maximum",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      parameters:\n        - name: a\n          type: integer\n          maximum: 5\n          default: 6\n"),
+			wantErr:  "benchmarks[0].metadata.parameters[0].default: must be less than or equal to 5",
+		},
+		{
+			name:     "array default element type mismatch",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      parameters:\n        - name: a\n          type: array\n          items:\n            type: string\n          default: [1]\n"),
+			wantErr:  "benchmarks[0].metadata.parameters[0].default[0]: must be a string literal",
+		},
+		{
+			name:     "parameter required_when has no parameter",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      parameters:\n        - name: a\n          type: string\n          required_when:\n            parameter: \"\"\n            equals: x\n"),
+			wantErr:  "benchmarks[0].metadata.parameters[0].required_when.parameter: is required",
+		},
+		{
+			name:     "required_when has no equals",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      parameters:\n        - name: enable_judge\n          type: boolean\n      model_roles:\n        - role: judge\n          required_when:\n            parameter: enable_judge\n"),
+			wantErr:  "benchmarks[0].metadata.model_roles[0].required_when.equals: is required",
+		},
+		{
+			name:     "role name is required",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      model_roles:\n        - default: target\n"),
+			wantErr:  "benchmarks[0].metadata.model_roles[0].role: is required",
+		},
+		{
+			name:     "parameter required_when must name a declared parameter",
+			document: providerDoc("      schema_version: 1\n      evaluation_targets: [model]\n      parameters:\n        - name: a\n          type: string\n          required_when:\n            parameter: missing\n            equals: x\n"),
+			wantErr:  `benchmarks[0].metadata.parameters[0].required_when.parameter: must name a parameter declared by this block; unknown parameter "missing"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := benchmarkmetadata.ValidateDocument([]byte(tt.document), documentFormat(tt.document))
+			if err == nil {
+				t.Fatalf("ValidateDocument() = nil, want error containing %q", tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("ValidateDocument() = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateDocumentAcceptsAllParameterTypes(t *testing.T) {
+	document := providerDoc(`      schema_version: 1
+      evaluation_targets: [model]
+      parameters:
+        - name: label
+          type: string
+          enum: [first, second]
+          default: first
+        - name: count
+          type: integer
+          default: 3
+        - name: ratio
+          type: number
+          default: 0.5
+        - name: enabled
+          type: boolean
+          default: false
+        - name: labels
+          type: array
+          items:
+            type: string
+          default: [first]
+        - name: extra
+          type: object
+          default: {}
+      model_roles:
+        - role: judge
+          default: my-judge-model
+`)
+	if err := benchmarkmetadata.ValidateDocument([]byte(document), benchmarkmetadata.FormatYAML); err != nil {
+		t.Fatalf("ValidateDocument() = %v, want nil", err)
+	}
+}

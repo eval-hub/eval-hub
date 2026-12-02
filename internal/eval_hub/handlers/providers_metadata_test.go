@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eval-hub/eval-hub/internal/eval_hub/constants"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/executioncontext"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/handlers"
 	"github.com/eval-hub/eval-hub/internal/logging"
@@ -53,6 +54,61 @@ func TestHandleCreateProvider_RejectsUnknownBenchmarkMetadataKey(t *testing.T) {
 		t.Fatalf("expected status 400, got %d body %s", resp.recorder.Code, resp.recorder.Body.String())
 	}
 	if !strings.Contains(resp.recorder.Body.String(), "benchmarks[0].metadata.model_roles[0]") {
+		t.Fatalf("expected the error to name the field path, got %s", resp.recorder.Body.String())
+	}
+}
+
+func TestHandleUpdateProvider_RejectsProviderLevelMetadata(t *testing.T) {
+	h := handlers.New(&fakeStorage{}, testhelpers.NewValidator(t), nil, nil, nil, nil, nil, nil)
+	body := `{"name":"My Provider","benchmarks":[],"metadata":{"schema_version":1,"evaluation_targets":["model"]}}`
+	req := &providersRequest{
+		MockRequest: createMockRequest("PUT", "/api/v1/evaluations/providers/p1"),
+		queryValues: map[string][]string{},
+		pathValues:  map[string]string{constants.PathParameterProviderID: "p1"},
+	}
+	req.SetBody([]byte(body))
+	recorder := httptest.NewRecorder()
+	resp := MockResponseWrapper{recorder: recorder}
+	ctx := executioncontext.NewExecutionContext(context.Background(), "req-1", logging.FallbackLogger(), "test-user", "test-tenant")
+
+	h.HandleUpdateProvider(ctx, req, resp)
+
+	if resp.recorder.Code != 400 {
+		t.Fatalf("expected status 400, got %d body %s", resp.recorder.Code, resp.recorder.Body.String())
+	}
+	if !strings.Contains(resp.recorder.Body.String(), "provider level") {
+		t.Fatalf("expected the error to name the provider-level metadata block, got %s", resp.recorder.Body.String())
+	}
+}
+
+func TestHandlePatchProvider_RejectsInvalidBenchmarkMetadata(t *testing.T) {
+	providerConfigs := map[string]api.ProviderResource{
+		"p1": {
+			Resource: api.Resource{ID: "p1"},
+			ProviderConfig: api.ProviderConfig{
+				Name:       "My Provider",
+				Benchmarks: []api.BenchmarkResource{{ID: "b1"}},
+			},
+		},
+	}
+	h := handlers.New(&fakeStorage{providerConfigs: providerConfigs}, testhelpers.NewValidator(t), nil, nil, nil, nil, nil, nil)
+	body := `[{"op":"replace","path":"/benchmarks","value":[{"id":"b1","metadata":{"schema_version":1,"evaluation_targets":["model"],"paramters":[]}}]}]`
+	req := &providersRequest{
+		MockRequest: createMockRequest("PATCH", "/api/v1/evaluations/providers/p1"),
+		queryValues: map[string][]string{},
+		pathValues:  map[string]string{constants.PathParameterProviderID: "p1"},
+	}
+	req.SetBody([]byte(body))
+	recorder := httptest.NewRecorder()
+	resp := MockResponseWrapper{recorder: recorder}
+	ctx := executioncontext.NewExecutionContext(context.Background(), "req-1", logging.FallbackLogger(), "test-user", "test-tenant")
+
+	h.HandlePatchProvider(ctx, req, resp)
+
+	if resp.recorder.Code != 400 {
+		t.Fatalf("expected status 400, got %d body %s", resp.recorder.Code, resp.recorder.Body.String())
+	}
+	if !strings.Contains(resp.recorder.Body.String(), `benchmarks[0].metadata`) {
 		t.Fatalf("expected the error to name the field path, got %s", resp.recorder.Body.String())
 	}
 }

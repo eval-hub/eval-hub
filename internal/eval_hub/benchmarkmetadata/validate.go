@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/eval-hub/eval-hub/pkg/api"
 	"sigs.k8s.io/yaml"
@@ -185,16 +186,20 @@ func strictDecode(raw any, path string, out any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(out); err != nil {
+		var unmarshalTypeError *json.UnmarshalTypeError
+		if errors.As(err, &unmarshalTypeError) {
+			fieldPath := path
+			if unmarshalTypeError.Field != "" {
+				fieldPath = path + "." + unmarshalTypeError.Field
+			}
+			return fieldError(fieldPath, "must be %s", jsonTypeName(unmarshalTypeError.Type.String()))
+		}
 		return fieldError(path, "%s", cleanDecodeError(err))
 	}
 	return nil
 }
 
 func cleanDecodeError(err error) string {
-	var unmarshalTypeError *json.UnmarshalTypeError
-	if errors.As(err, &unmarshalTypeError) {
-		return "must be " + jsonTypeName(unmarshalTypeError.Type.String())
-	}
 	message := err.Error()
 	const unknownPrefix = `json: unknown field `
 	if len(message) > len(unknownPrefix) && message[:len(unknownPrefix)] == unknownPrefix {
@@ -213,15 +218,19 @@ func jsonTypeName(goType string) string {
 		return "a string"
 	case "bool":
 		return "a boolean"
-	case "int":
+	case "int", "int8", "int16", "int32", "int64":
 		return "an integer"
-	case "float64":
+	case "float32", "float64":
 		return "a number"
 	case "[]string", "[]interface {}":
 		return "an array"
 	case "map[string]interface {}":
 		return "an object"
 	default:
+		// A package-qualified struct is an object to the caller.
+		if strings.HasPrefix(goType, "api.") {
+			return "an object"
+		}
 		return goType
 	}
 }
