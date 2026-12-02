@@ -9,6 +9,11 @@
 # Use the model name from the same deployment manifest:
 # kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/evalhub/kubeconfigs/evalhub-dev.yaml" -n system get configmap evalhub-dev-deploy-manifest -o jsonpath='{.data.generation\.model_name}'
 @generatorName = REPLACE_WITH_MODEL_NAME
+# Read the configured generator Secret name (not its contents):
+# kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/evalhub/kubeconfigs/evalhub-dev.yaml" -n system get configmap evalhub-dev-deploy-manifest -o jsonpath='{.data.generation\.model_secret_ref}'
+# If this prints a Secret name, replace the value below and keep model.auth in
+# the successful POST. If it prints nothing, remove model.auth from that POST.
+@generatorSecretRef = REPLACE_WITH_GENERATOR_SECRET_REF
 # Send one POST request below first. Copy the UUID from its 202 response's
 # resource.id field and paste it here without quotes. If there is no JSON body,
 # use the final path segment from the Location response header instead.
@@ -35,11 +40,14 @@ Content-Type: application/json
   "generation_effort": "standard",
   "model": {
     "name": "{{generatorName}}",
-    "url": "{{generatorUrl}}"
+    "url": "{{generatorUrl}}",
+    "auth": { "secret_ref": "{{generatorSecretRef}}" }
   }
 }
 
 ### Reject an off-topic goal. Requires GENERATION_GUARDRAILS=on with the Kind policy.
+# These rejection examples are stopped by input guardrails before the generator
+# is called, so they intentionally omit model.auth.
 # POST returns 202. Poll the admitted ID for state=failed,
 # status.error.code=guardrails_rejected, and status.error.category=topic_relevance.
 POST {{baseUrl}}/api/v1/evaluations/collections/generation
