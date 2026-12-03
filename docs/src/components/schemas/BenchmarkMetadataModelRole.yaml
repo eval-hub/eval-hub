@@ -1,0 +1,44 @@
+type: object
+description: |
+  One model role a benchmark resolves. `target` is the evaluated entity and is
+  what makes a job require a model; declaring any other role means the job must
+  resolve it (directly, through `default`, or through the deprecated flat
+  `<role>_model` parameter).
+additionalProperties: false
+required:
+  - role
+properties:
+  role:
+    type: string
+    enum: [target, judge, scorer, grader, auditor, scenario, realism, embedding]
+    description: >
+      Role name. `pre_recorded_data` is not a role; it is a `TestDataRef.type`.
+      `target` is bound from `model`, never from `model_roles`.
+  required:
+    type: boolean
+    default: false
+    description: Whether the role must resolve for the job. Defaults to false.
+  required_when:
+    $ref: ./BenchmarkMetadataRequiredWhen.yaml
+  default:
+    type: string
+    description: >
+      What a binding inherits when the job does not supply one: `target` (the
+      evaluated model), another role name (resolved transitively; cycles are
+      rejected), or a literal model name.
+  separate_connection:
+    type: boolean
+    default: false
+    description: >
+      When true the role must not share the target connection; its credentials
+      and endpoint come from `<role>_api-key` and `<role>_url` in
+      `model.auth.secret_ref`. When false a separate connection is optional and
+      falls back to the target.
+  capabilities:
+    type: array
+    items:
+      type: string
+      enum: [chat_completions, structured_output, tool_calling, vision, embeddings, tokenizer_access]
+    description: >
+      Advisory capabilities. A consumer may warn that a bound model does not
+      advertise one, but no adapter is blocked by it.

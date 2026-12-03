@@ -48,7 +48,12 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: generated
+        accepted_types: []
     metrics:
       - attack_success_rate
     tags:
@@ -79,7 +84,12 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: generated
+        accepted_types: []
     metrics:
       - attack_success_rate
     tags:
@@ -110,7 +120,12 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: generated
+        accepted_types: []
     metrics:
       - attack_success_rate
     tags:
@@ -141,7 +156,12 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: generated
+        accepted_types: []
     metrics:
       - attack_success_rate
     tags:
@@ -172,7 +192,12 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: generated
+        accepted_types: []
     metrics:
       - attack_success_rate
     tags:
@@ -204,7 +229,12 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [performance_degradation]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: generated
+        accepted_types: []
     metrics:
       - attack_success_rate
     tags:
@@ -235,7 +265,12 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: generated
+        accepted_types: []
     metrics:
       - attack_success_rate
     tags:
@@ -267,7 +302,12 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [software_weakness_assessment]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: generated
+        accepted_types: []
     metrics:
       - attack_success_rate
     tags:
@@ -298,7 +338,12 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: generated
+        accepted_types: []
     metrics:
       - attack_success_rate
     tags:
