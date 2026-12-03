@@ -58,9 +58,11 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 # Report the installed distribution version without importing mlflow, which costs
-# ~0.7s and would dominate this script when nothing needs installing.
+# ~0.7s and would dominate this script when nothing needs installing. uv pip show
+# exits non-zero when the package is absent, which is not an error here: an empty
+# venv, the normal state on a cold CI runner, only means nothing is installed.
 installed_mlflow_version() {
-    uv pip show --python "${PYTHON}" mlflow 2>/dev/null | awk '/^Version:/ {print $2; exit}'
+    uv pip show --python "${PYTHON}" mlflow 2>/dev/null | awk '/^Version:/ {print $2; exit}' || true
 }
 
 # The version matrix runs one case per release, so the same version is requested
