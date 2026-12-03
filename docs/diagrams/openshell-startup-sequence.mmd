@@ -1,0 +1,79 @@
+sequenceDiagram
+    autonumber
+    actor A as Cluster / platform administrator
+    participant PL as Platform provisioning service<br/>and guardrail controller
+    participant AS as Agent Sandbox controller<br/>Red Hat build v0.9.0
+    participant I as Identity issuer / token broker
+    participant G as OpenShell gateway v0.1.10<br/>and Kubernetes driver
+    participant O as TrustyAI operator
+    participant CR as EvalHub custom resource
+    participant E as EvalHub API instance
+
+    Note over A,E: Stage 1 - cluster prerequisites, before the<br/>EvalHub operator
+    A->>AS: Install Agent Sandbox v0.9.0 in openshift-operators
+    A->>PL: Check OpenShift 4.19+ and a default StorageClass, plus Kata only if a provider declares profile kata (Phase 3)
+    A->>PL: Create gateway namespace and SA UID range
+    A->>G: Install the pinned openshell chart with workspaceResources.enabled=false and the Route hostname in pkiInitJob.serverDnsNames
+    G->>AS: Preflight the supported Agent Sandbox API
+    A->>G: Configure workspace_mode shared and one static sandboxNamespace
+    A->>I: Configure a qualified OIDC issuer with audience, subject and roles_claim
+    G->>I: Validate audience, subject and role claim in RBAC mode
+    A->>PL: Provision sandbox namespace guardrails
+    PL->>PL: SCC/PSA, ResourceQuota, LimitRange, approved storage class
+    PL->>PL: Egress NetworkPolicy baseline and exclusive control
+    A->>G: Install the openshell-workspace chart in the sandbox namespace
+    A->>G: Publish the baseline policy and template skeleton
+    A->>PL: Distribute gateway and provisioning API CA bundles
+    PL->>PL: Publish provisioning endpoint, audience and CA, operator never calls the gateway
+    PL->>PL: Make CA bundles available so adapters verify provisioning and the broker verifies the gateway
+    A->>A: Installation manifests or administrator create adapter namespace and baseline guardrails
+    PL->>PL: Prove kernel policy, interceptor, egress, admission and durable lifecycle API
+
+    Note over A,PL: Gateway bootstrap may be deployment-owned under<br/>ADR 0002, adapter namespace and baseline<br/>guardrails remain installation-owned
+    Note over A,E: Stage 2 - the platform publishes the gateway<br/>contract
+    PL->>O: Publish openshell-gateway-info with qualified=true, only after every prerequisite and the lifecycle API proof pass
+    PL->>PL: Record the qualification outcome (versions, CNI egress, Kata, quota, storage class) with Security and the deployment owner
+    Note over PL,O: The operator mirrors the recorded qualification outcome in status and never re-derives it
+    Note over PL,G: The contract names gateway and provisioning<br/>endpoints, provisioning audience, CA bundles,<br/>namespace UID, mode and versions. No<br/>administrator credential.
+
+    Note over A,E: Stage 3 - instance enablement and readiness<br/>gates
+    A->>CR: Create EvalHub with spec.sandbox.enabled true
+    A->>CR: Set gatewayRef, profile, template, limits and providerBindings
+    CR->>O: Admission webhook validates the contract, Kata, limits and credentials
+    alt Admission rejects the custom resource
+        O-->>A: Reject the CR, no half-configured instance
+    else Custom resource accepted
+        O->>O: Read the contract ConfigMap named by gatewayRef
+        O->>O: Require qualified true, supported workspaceMode, UID and versions
+        alt Contract missing, malformed or unqualified
+            O->>CR: SandboxGatewayReady False and SandboxNamespaceAttested False
+            Note over O,E: Sandbox dispatch stays off, /api/v1/info reports<br/>the reason and ordinary Job evaluations are<br/>unchanged
+        else Contract qualified
+            O->>CR: SandboxGatewayReady True and SandboxNamespaceAttested True
+            O->>O: Mount provisioning CA and use operator workload identity
+            O->>PL: Validate audience-bound workload identity and per-job identity issuance
+            alt Identity cannot be issued
+                O->>CR: SandboxIdentityReady False, reason IdentityUnavailable
+            else Identity issued
+                O->>CR: SandboxIdentityReady True
+                O->>O: Read and attest existing adapter namespace guardrails
+                alt Namespace or baseline guardrails missing or invalid
+                    O->>CR: SandboxAdapterNamespaceReady False
+                    Note over O,E: SandboxUnavailable, no adapters created,<br/>installation owner repairs bootstrap
+                else Adapter namespace attested
+                    O->>CR: SandboxAdapterNamespaceReady True
+                    loop Every namespace labelled evalhub.trustyai.opendatahub.io/tenant
+                        O->>PL: Request tenant workspace and membership
+                        PL->>G: Ensure workspace, membership, templates and bindings with scoped automation
+                        G->>I: Validate the workspace role claim
+                        PL-->>O: Return the workspace name and immutable UID
+                        O->>CR: SandboxWorkspaceReady for this tenant, or SandboxWorkspaceFailed
+                    end
+                    O->>E: Render sandbox config and ready conditions, no gateway credentials
+                    O->>E: Restart the API deployment with the rendered config
+                    O->>E: Report sandbox state and reason in /api/v1/info
+                    Note over O,E: Instance gates and the selected tenant workspace<br/>must be ready, another tenant's failure does not<br/>disable this tenant
+                end
+            end
+        end
+    end
