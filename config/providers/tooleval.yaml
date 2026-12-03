@@ -149,6 +149,16 @@ benchmarks:
       - g3
 
 parameters:
+  - name: save_sample_results
+    type: boolean
+    default: false
+    description: Opt in to per-task contributions to existing pass_rate. Configured persistence errors fail the job.
+
+  - name: data_dir
+    type: string
+    default: null
+    description: Staged tasks.jsonl directory; automatically uses /test_data when mounted, independently of sample export. Each row requires unique sample_id, instruction and reference_calls.
+
   - name: tool_server_url
     type: string
     default: ""
