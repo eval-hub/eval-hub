@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,71 +160,125 @@ func TestPromptsListEmpty(t *testing.T) {
 
 // --- Transport selection ---
 
+// newTestTransport returns a transport for requests against a server started by
+// serveOnFreePort.
+//
+// Keep-alives are disabled on purpose: a connection the client keeps pooled is a
+// connection the server cannot retire during http.Server.Shutdown, and a spare
+// one that never sent a request holds Shutdown for up to 5 seconds (net/http
+// only treats a connection in StateNew as idle once it is 5 seconds old).
+func newTestTransport(t *testing.T) *http.Transport {
+	t.Helper()
+
+	transport := &http.Transport{DisableKeepAlives: true}
+	t.Cleanup(transport.CloseIdleConnections)
+
+	return transport
+}
+
+// newTestClient returns a one-shot client for a server started by
+// serveOnFreePort.
+func newTestClient(t *testing.T) *http.Client {
+	t.Helper()
+
+	return &http.Client{Transport: newTestTransport(t), Timeout: 5 * time.Second}
+}
+
+// serveOnFreePort starts the server on a listener this process binds before Run
+// and returns the port it serves on plus a stop function.
+//
+// Holding the listener removes the race a free-port lookup followed by Run has:
+// such a lookup closes its listener, so another process (or a test running in
+// parallel in another package) can claim the port before Run binds it, and the
+// server then fails with "address already in use". The server is stopped and its
+// result checked during cleanup, so stop may also be called early; it is
+// idempotent.
+func serveOnFreePort(t *testing.T, cfg *config.Config, info *ServerInfo, logger *slog.Logger) (int, func()) {
+	t.Helper()
+
+	listener, err := net.Listen("tcp", net.JoinHostPort(cfg.Host, "0"))
+	if err != nil {
+		t.Fatalf("listen on a free %s port: %v", cfg.Host, err)
+	}
+	// Registered first so it runs last: the server closes the listener itself,
+	// this only covers a server that exits before serving.
+	t.Cleanup(func() { _ = listener.Close() })
+	cfg.Port = listener.Addr().(*net.TCPAddr).Port
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		runErr = run(ctx, cfg, info, logger, listener)
+	}()
+
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			cancel()
+			select {
+			case <-done:
+				if runErr != nil {
+					t.Errorf("server stopped with error: %v", runErr)
+				}
+			// The server gives http.Server.Shutdown 5 seconds before it closes
+			// the remaining connections, so allow more than that here.
+			case <-time.After(10 * time.Second):
+				t.Error("server did not stop within 10 seconds")
+			}
+		})
+	}
+	t.Cleanup(stop)
+
+	// Readiness is a real request: a socket we already bound answers the TCP
+	// handshake before the server accepts anything, so dialing it would not show
+	// that the server is serving.
+	healthURL := fmt.Sprintf("http://%s/health", listener.Addr().String())
+	client := newTestClient(t)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		select {
+		case <-done:
+			t.Fatalf("server exited before serving on port %d: %v", cfg.Port, runErr)
+		default:
+		}
+		resp, err := client.Get(healthURL)
+		if err == nil {
+			_ = resp.Body.Close()
+			return cfg.Port, stop
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not serve %s: %v", healthURL, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 func TestRunHTTPStartsAndStops(t *testing.T) {
 	t.Parallel()
-	port := freePort(t)
-
 	cfg := &config.Config{
 		Transport: config.TransportHTTP,
 		Host:      "127.0.0.1",
-		Port:      port,
 	}
-	info := &ServerInfo{Build: "test"}
+	_, stop := serveOnFreePort(t, cfg, &ServerInfo{Build: "test"}, discardLogger)
 
-	ctx, cancel := context.WithCancel(context.Background())
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- Run(ctx, cfg, info, discardLogger)
-	}()
-
-	waitForPort(t, cfg.Host, port, 3*time.Second)
-
-	cancel()
-
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("unexpected error after shutdown: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("server did not shut down within 5 seconds")
-	}
+	stop()
 }
 
 func TestRunLegacyHTTPSSEStartsAndStops(t *testing.T) {
 	t.Parallel()
-	port := freePort(t)
-
-	cfg := &config.Config{
-		Transport: config.TransportHTTPSSE,
-		Host:      "127.0.0.1",
-		Port:      port,
-	}
-	info := &ServerInfo{Build: "test"}
-
-	ctx, cancel := context.WithCancel(context.Background())
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- Run(ctx, cfg, info, logger)
-	}()
-
-	waitForPort(t, cfg.Host, port, 3*time.Second)
-
-	cancel()
-
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("unexpected error after shutdown: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("server did not shut down within 5 seconds")
+	cfg := &config.Config{
+		Transport: config.TransportHTTPSSE,
+		Host:      "127.0.0.1",
 	}
+	_, stop := serveOnFreePort(t, cfg, &ServerInfo{Build: "test"}, logger)
+
+	stop()
 
 	// Read logBuf only after Run returns; slog writes to the buffer from the server goroutine.
 	if !strings.Contains(logBuf.String(), "deprecated") {
@@ -233,23 +288,13 @@ func TestRunLegacyHTTPSSEStartsAndStops(t *testing.T) {
 
 func TestHealthEndpoint(t *testing.T) {
 	t.Parallel()
-	port := freePort(t)
-
 	cfg := &config.Config{
-		Transport: "http",
+		Transport: config.TransportHTTP,
 		Host:      "127.0.0.1",
-		Port:      port,
 	}
-	info := &ServerInfo{Build: "test"}
+	port, _ := serveOnFreePort(t, cfg, &ServerInfo{Build: "test"}, discardLogger)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	go Run(ctx, cfg, info, discardLogger) //nolint:errcheck
-
-	waitForPort(t, cfg.Host, port, 3*time.Second)
-
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
+	resp, err := newTestClient(t).Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
 	if err != nil {
 		t.Fatalf("health request failed: %v", err)
 	}
@@ -264,23 +309,13 @@ func TestHealthEndpoint(t *testing.T) {
 
 func TestHealthEndpointLegacyHTTPSSE(t *testing.T) {
 	t.Parallel()
-	port := freePort(t)
-
 	cfg := &config.Config{
 		Transport: config.TransportHTTPSSE,
 		Host:      "127.0.0.1",
-		Port:      port,
 	}
-	info := &ServerInfo{Build: "test"}
+	port, _ := serveOnFreePort(t, cfg, &ServerInfo{Build: "test"}, discardLogger)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	go Run(ctx, cfg, info, discardLogger) //nolint:errcheck
-
-	waitForPort(t, cfg.Host, port, 3*time.Second)
-
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
+	resp, err := newTestClient(t).Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
 	if err != nil {
 		t.Fatalf("health request failed: %v", err)
 	}
@@ -326,29 +361,3 @@ func TestRunInvalidTransport(t *testing.T) {
 }
 
 // --- helpers ---
-
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("finding free port: %v", err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	_ = l.Close()
-	return port
-}
-
-func waitForPort(t *testing.T, host string, port int, timeout time.Duration) {
-	t.Helper()
-	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-		if err == nil {
-			_ = conn.Close()
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("port %d did not become available within %s", port, timeout)
-}

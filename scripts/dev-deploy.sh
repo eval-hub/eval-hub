@@ -13,6 +13,14 @@ IMAGE_TAG="${IMAGE_TAG:-kind-${KIND_CLUSTER_NAME}}"
 SKIP_BUILD="${SKIP_BUILD:-false}"
 AIRGAP="${AIRGAP:-false}"
 ADAPTERS="${ADAPTERS:-followbench}"
+GENERATION_GUARDRAILS="${GENERATION_GUARDRAILS:-}"
+GENERATION_GUARDRAILS_POLICY="${GENERATION_GUARDRAILS_POLICY:-}"
+GENERATION_MODEL_NAME="${GENERATION_MODEL_NAME:-qwen3:4b-instruct}"
+GENERATION_MODEL_URL="${GENERATION_MODEL_URL:-}"
+GENERATION_MODEL_SECRET_REF="${GENERATION_MODEL_SECRET_REF:-}"
+GENERATION_OLLAMA_CONTAINER="${GENERATION_OLLAMA_CONTAINER:-evalhub-ollama}"
+GENERATION_POLICY_NAME=""
+GENERATION_POLICY_IMAGE=""
 ADAPTER_IMAGES="${ADAPTER_IMAGES:-}"
 ADAPTER_IMAGES_PLATFORM="${ADAPTER_IMAGES_PLATFORM:-}"
 CONTAINER_RUNTIME="${CONTAINER_RUNTIME:-}"
@@ -53,6 +61,7 @@ API_HOST_ACCESS_PORT="${EVALHUB_HOST_PORT}"
 # Adapter build recipes, shared with build-adapter-images so a pushed image and a
 # deployed one come from the same source, Containerfile, and image name.
 . "${SCRIPT_DIR}/lib/adapter-build.sh"
+. "${SCRIPT_DIR}/lib/dev-generation.sh"
 
 log() {
   printf '[%s] [%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S%z')" "$1" "$2"
@@ -77,6 +86,16 @@ Inputs (also accepted as environment variables):
   IMAGE_TAG               tag for all locally built images (default: kind-<cluster>)
   SKIP_BUILD=true         reuse locally built images with IMAGE_TAG for EvalHub,
                           the operator, and selected adapters
+  GENERATION_GUARDRAILS     enable generation for Kind with off (dev bypass)
+                           or on (required); default: no generation profile
+  GENERATION_GUARDRAILS_POLICY
+                           override the built-in Kind-only policy ConfigMap for on
+  GENERATION_MODEL_NAME    served model ID (default: qwen3:4b-instruct)
+  GENERATION_MODEL_URL     optional model API base URL; omit to discover Ollama
+  GENERATION_MODEL_SECRET_REF
+                           optional existing tenant generator credential Secret
+  GENERATION_OLLAMA_CONTAINER
+                           Ollama container name (default: evalhub-ollama)
   ADAPTERS=all             build all six curated adapter images
   ADAPTERS=<list>          comma-separated selection (default: followbench):
                           inspect, lm-evaluation-harness, lighteval, ruler, ifbench, followbench
@@ -518,6 +537,7 @@ validate_adapter_image_tag_collisions() {
 validate_inputs() {
   case "$SKIP_BUILD" in true|false) ;; *) fail "SKIP_BUILD must be true or false." ;; esac
   case "$AIRGAP" in true|false) ;; *) fail "AIRGAP must be true or false." ;; esac
+  validate_generation_inputs
   parse_adapters
   parse_adapter_images
   validate_adapter_image_tag_collisions
@@ -547,7 +567,7 @@ validate_inputs() {
 
 check_prerequisites() {
   local tool
-  for tool in kind kubectl git curl openssl python3 awk sed grep base64 cp mktemp tr env cksum sort uname; do
+  for tool in kind kubectl git curl jq openssl python3 awk sed grep base64 cp mktemp tr env cksum sort uname; do
     need_command "$tool"
   done
   detect_container_runtime
@@ -1333,6 +1353,7 @@ patches:
               - name: manager
                 imagePullPolicy: Always
 YAML
+  render_generation_overlay "$overlay"
   cat >>"$overlay/kustomization.yaml" <<YAML
 commonAnnotations:
   io.evalhub.kind-smoke.cluster: $KIND_CLUSTER_NAME
@@ -1462,6 +1483,7 @@ ${collections_yaml}
 YAML
   log INFO "Creating the local SQLite-backed EvalHub instance."
   kubectl --kubeconfig "$KUBECONFIG_FILE" apply -f "$WORK_DIR/evalhub.yaml"
+  prepare_generation_guardrail_tls
   kubectl --kubeconfig "$KUBECONFIG_FILE" -n system wait \
     --for=jsonpath='{.status.ready}'=True evalhub/evalhub-local --timeout=300s
   kubectl --kubeconfig "$KUBECONFIG_FILE" -n system rollout status deployment/evalhub-local --timeout=300s
@@ -1504,6 +1526,17 @@ record_deployment_manifest() {
     --from-literal=source.trustyai-service-operator.dirty="$(git_source_dirty "$OPERATOR_REPO")"
   )
 
+  if [[ -n "$GENERATION_GUARDRAILS" ]]; then
+    data_args+=(
+      --from-literal=generation.guardrails="$GENERATION_GUARDRAILS"
+      --from-literal=generation.api_port="$API_HOST_ACCESS_PORT"
+      --from-literal=generation.model_url="$GENERATION_MODEL_URL"
+      --from-literal=generation.model_name="$GENERATION_MODEL_NAME"
+      --from-literal=generation.model_secret_ref="$GENERATION_MODEL_SECRET_REF"
+      --from-literal=generation.policy_image="$GENERATION_POLICY_IMAGE"
+      --from-literal=generation.policy_name="$GENERATION_POLICY_NAME"
+    )
+  fi
   if contrib_adapter_build_required; then
     data_args+=(
       --from-literal=source.eval-hub-contrib.revision="$(git_source_revision "$CONTRIB_REPO")"
@@ -2033,6 +2066,9 @@ main() {
   check_repository eval-hub "$EVALHUB_REPO" Containerfile
   OPERATOR_REPO="$(find_repo_checkout trustyai-service-operator Dockerfile)"
   check_repository trustyai-service-operator "$OPERATOR_REPO" Dockerfile
+  if [[ -n "$GENERATION_GUARDRAILS" && ! -f "$OPERATOR_REPO/controllers/evalhub/generation_guardrails.go" ]]; then
+    fail "The generation profile needs the operator checkout with the RHAI-17753 integration (PR #1163)."
+  fi
   if contrib_adapter_build_required; then
     for adapter in "${SELECTED_ADAPTERS[@]}"; do
       case "$adapter" in
@@ -2060,6 +2096,7 @@ main() {
   publish_images
   configure_registry_mirrors
   prepare_namespace_and_certificates
+  prepare_generation
   render_operator_overlay
   install_operator_and_evalhub
   restart_workloads_on_redeploy
@@ -2068,6 +2105,7 @@ main() {
   install_mock_services
   configure_airgap_job_egress
   verify_deployment
+  verify_generation
   record_deployment_manifest
 
   kubectl --kubeconfig "$KUBECONFIG_FILE" -n system get pods,services,evalhub
