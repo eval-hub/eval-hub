@@ -191,7 +191,9 @@ jobs:
   docker-build-check:
     runs-on: ubuntu-latest
     needs: [quality-checks]
-    if: github.event_name == 'pull_request'
+    # Only run on the canonical repo, not forks: the Containerfile is only
+    # maintained in the upstream and midstream repositories.
+    if: github.repository == 'eval-hub/eval-hub' && github.event_name == 'pull_request'
 
     steps:
     - name: Harden the runner (Audit all outbound calls)
@@ -221,7 +223,11 @@ jobs:
   docker-build-push:
     runs-on: ubuntu-latest
     needs: [quality-checks]
-    if: github.event_name == 'push'
+    # Only run on the canonical repo, not forks: the Containerfile is only
+    # maintained in the upstream and midstream repositories, and forks have no
+    # QUAY_USERNAME / QUAY_PASSWORD secrets, so the registry login fails on
+    # every push to main/develop.
+    if: github.repository == 'eval-hub/eval-hub' && github.event_name == 'push'
 
     env:
       IMAGE_REGISTRY: quay.io
