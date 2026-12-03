@@ -200,9 +200,10 @@ func (r *Runner) Run(parent context.Context, input Input) (Result, error) {
 			if err := ctx.Err(); err != nil {
 				return Result{}, budgetOrContextError(parent, err)
 			}
+			toolStartedAt := time.Now()
 			toolResult, succeeded, executeErr := executeTool(ctx, tool, call.Function.Arguments, r.config.MaxToolArgumentBytes, r.config.MaxToolResultBytes)
 			if executeErr != nil {
-				r.emit(EventToolCallCompleted, result.ModelCalls, tool.Definition.Function.Name, "failed", "Registered tool result was rejected")
+				r.emitTimed(EventToolCallCompleted, result.ModelCalls, tool.Definition.Function.Name, "failed", "Registered tool result was rejected", toolStartedAt, time.Since(toolStartedAt))
 				return Result{}, ErrToolExecutionFailed
 			}
 			outcome := "completed"
@@ -218,7 +219,7 @@ func (r *Runner) Run(parent context.Context, input Input) (Result, error) {
 			if outcome == "failed" {
 				summary = label + " failed safely"
 			}
-			r.emit(EventToolCallCompleted, result.ModelCalls, tool.Definition.Function.Name, outcome, summary)
+			r.emitTimed(EventToolCallCompleted, result.ModelCalls, tool.Definition.Function.Name, outcome, summary, toolStartedAt, time.Since(toolStartedAt))
 			if historySize(messages) > r.config.MaxHistoryBytes {
 				return Result{}, ErrInvalidModelResponse
 			}
@@ -387,12 +388,13 @@ func (r *Runner) completeTurn(ctx context.Context, input Input, iteration int, d
 			Model: input.Model, Messages: cloneMessages(messages), Tools: cloneDefinitions(definitions),
 			MaxOutputTokens: outputLimit, ReasoningEffort: input.ReasoningEffort,
 		}
+		modelStartedAt := time.Now()
 		response, callErr := r.model.Complete(ctx, request)
 		if callErr == nil {
-			r.emit(EventModelCallCompleted, result.ModelCalls, "", "completed", "Model response received")
+			r.emitTimed(EventModelCallCompleted, result.ModelCalls, "", "completed", "Model response received", modelStartedAt, time.Since(modelStartedAt))
 			return response, promptEstimate, nil
 		}
-		r.emit(EventModelCallCompleted, result.ModelCalls, "", "failed", "Model request failed")
+		r.emitTimed(EventModelCallCompleted, result.ModelCalls, "", "failed", "Model request failed", modelStartedAt, time.Since(modelStartedAt))
 		if attempt >= r.config.MaxRetries || result.ModelCalls >= input.Budget.MaxModelCalls || !isRetryable(callErr) {
 			return ModelResponse{}, 0, ErrModelCallFailed
 		}
@@ -436,13 +438,23 @@ func (r *Runner) validateToolBatch(calls []ToolCall, seen map[string]struct{}) (
 }
 
 func (r *Runner) emit(kind EventKind, call int, toolName, outcome, summary string) {
+	r.emitTimed(kind, call, toolName, outcome, summary, time.Time{}, 0)
+}
+
+func (r *Runner) emitTimed(kind EventKind, call int, toolName, outcome, summary string, startedAt time.Time, duration time.Duration) {
 	if r.config.Progress == nil {
 		return
 	}
 	if len(summary) > r.config.MaxActionSummaryBytes {
 		summary = summary[:r.config.MaxActionSummaryBytes]
 	}
-	r.config.Progress(ProgressEvent{At: time.Now().UTC(), Kind: kind, Call: call, ToolName: toolName, Outcome: outcome, Summary: summary})
+	if !startedAt.IsZero() {
+		startedAt = startedAt.UTC()
+	}
+	r.config.Progress(ProgressEvent{
+		At: time.Now().UTC(), StartedAt: startedAt, Duration: duration,
+		Kind: kind, Call: call, ToolName: toolName, Outcome: outcome, Summary: summary,
+	})
 }
 
 func (d ToolDefinition) validate() error {

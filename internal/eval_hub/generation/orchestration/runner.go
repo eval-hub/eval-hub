@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/eval-hub/eval-hub/internal/agent/loop"
 	"github.com/eval-hub/eval-hub/internal/collectiondesign"
@@ -46,6 +47,47 @@ type session struct {
 	proposal    api.CollectionGenerationResult
 }
 
+// actionTiming keeps a wall-clock timestamp for the API and a separate time
+// value with Go's monotonic clock reading for reliable elapsed-time measurement.
+type actionTiming struct {
+	startedAt      time.Time
+	start          time.Time
+	measured       time.Duration
+	measurementSet bool
+}
+
+func beginAction() actionTiming {
+	now := time.Now()
+	return actionTiming{startedAt: now.UTC(), start: now}
+}
+
+func beginActionAt(at time.Time) actionTiming {
+	if at.IsZero() {
+		return beginAction()
+	}
+	return actionTiming{startedAt: at.UTC(), start: time.Now()}
+}
+
+func timingFromProgressEvent(event loop.ProgressEvent) actionTiming {
+	if event.StartedAt.IsZero() {
+		return beginActionAt(event.At)
+	}
+	return actionTiming{startedAt: event.StartedAt.UTC(), measured: event.Duration, measurementSet: true}
+}
+
+func (a actionTiming) durationMS() int64 {
+	var duration int64
+	if !a.measurementSet {
+		duration = time.Since(a.start).Milliseconds()
+	} else {
+		duration = a.measured.Milliseconds()
+	}
+	if duration < 0 {
+		return 0
+	}
+	return duration
+}
+
 type generationFailure struct {
 	code, category string
 }
@@ -75,31 +117,46 @@ func (r Runner) Run(parent context.Context, snapshot generation.JobConfig) (api.
 }
 
 func (s *session) run(ctx context.Context, snapshot generation.JobConfig, budget loop.Budget) error {
-	if err := s.progress(ctx, "guardrails", "", ""); err != nil {
+	if err := s.progress(ctx, "guardrails"); err != nil {
 		return err
 	}
-	if err := checkGuardrail(ctx, s.runner.Guardrail, guardrails.InputRole, s.request.EvaluationGoal); err != nil {
+	started := beginAction()
+	guardrailErr := checkGuardrail(ctx, s.runner.Guardrail, guardrails.InputRole, s.request.EvaluationGoal)
+	if err := s.completeAction(ctx, "guardrails", "guardrails_check", actionOutcome(guardrailErr), started); err != nil {
 		return err
 	}
-	if err := s.progress(ctx, "catalog_discovery", "guardrails_check", "success"); err != nil {
+	if guardrailErr != nil {
+		return guardrailErr
+	}
+	if err := s.progress(ctx, "catalog_discovery"); err != nil {
 		return err
 	}
 	if s.runner.Catalog == nil || s.runner.Model == nil {
 		return generationFailure{code: "workload_failed"}
 	}
+	discoveryStarted := beginAction()
 	providers, err := readProviders(ctx, s.runner.Catalog)
 	if err != nil {
+		if progressErr := s.completeAction(ctx, "catalog_discovery", searchBenchmarks, "error", discoveryStarted); progressErr != nil {
+			return progressErr
+		}
 		return generationFailure{code: "tool_failed"}
 	}
 	shortlist, issue := discover(providers, s.options)
 	if issue == "unsupported_capability" {
+		if progressErr := s.completeAction(ctx, "catalog_discovery", searchBenchmarks, "error", discoveryStarted); progressErr != nil {
+			return progressErr
+		}
 		return generationFailure{code: "guardrails_rejected", category: issue}
 	}
 	if issue != "" {
+		if progressErr := s.completeAction(ctx, "catalog_discovery", searchBenchmarks, "error", discoveryStarted); progressErr != nil {
+			return progressErr
+		}
 		return generationFailure{code: issue}
 	}
 	s.baseline = indexCandidates(shortlist)
-	if err := s.progress(ctx, "catalog_discovery", searchBenchmarks, "success"); err != nil {
+	if err := s.completeAction(ctx, "catalog_discovery", searchBenchmarks, "success", discoveryStarted); err != nil {
 		return err
 	}
 
@@ -117,15 +174,13 @@ func (s *session) run(ctx context.Context, snapshot generation.JobConfig, budget
 		switch event.Kind {
 		case loop.EventModelCallStarted:
 			if lastPhase != "model_generation" {
-				err = s.progress(modelCtx, "model_generation", "", "")
+				err = s.progress(modelCtx, "model_generation")
 				lastPhase = "model_generation"
 			}
+		case loop.EventModelCallCompleted:
+			err = s.completeAction(modelCtx, "model_generation", "model_call", actionOutcomeFromEvent(event.Outcome), timingFromProgressEvent(event))
 		case loop.EventToolCallCompleted:
-			outcome := "success"
-			if event.Outcome == "failed" {
-				outcome = "error"
-			}
-			err = s.progress(modelCtx, "model_generation", event.ToolName, outcome)
+			err = s.completeAction(modelCtx, "model_generation", event.ToolName, actionOutcomeFromEvent(event.Outcome), timingFromProgressEvent(event))
 		}
 		if err != nil {
 			cancelModel(err)
@@ -158,17 +213,35 @@ func (s *session) run(ctx context.Context, snapshot generation.JobConfig, budget
 			return generationFailure{code: "model_failed"}
 		}
 	}
-	if err := s.progress(ctx, "finalization", "finalize_proposal", "success"); err != nil {
+	if err := s.progress(ctx, "finalization"); err != nil {
 		return err
 	}
+	finalizationStarted := beginAction()
 	s.proposal.Actions = s.actions
 	s.proposal.ActionsTruncated = s.truncated
 	result, err := generation.ResultFromAdditionalInfo(s.request, map[string]any{"collection_generation_result": s.proposal})
 	if err != nil {
+		if progressErr := s.completeAction(ctx, "finalization", "finalize_proposal", "error", finalizationStarted); progressErr != nil {
+			return progressErr
+		}
 		return generationFailure{code: "validation_failed"}
 	}
-	if err := s.checkOutput(ctx, result); err != nil {
+	if err := s.completeAction(ctx, "finalization", "finalize_proposal", "success", finalizationStarted); err != nil {
 		return err
+	}
+	outputCheckStarted := beginAction()
+	outputErr := s.checkOutput(ctx, result)
+	if err := s.completeAction(ctx, "finalization", "guardrails_output_check", actionOutcome(outputErr), outputCheckStarted); err != nil {
+		return err
+	}
+	if outputErr != nil {
+		return outputErr
+	}
+	result.Actions = s.actions
+	result.ActionsTruncated = s.truncated
+	result, err = generation.ResultFromAdditionalInfo(s.request, map[string]any{"collection_generation_result": result})
+	if err != nil {
+		return generationFailure{code: "validation_failed"}
 	}
 	s.proposal = result
 	return ctx.Err()
@@ -239,67 +312,99 @@ Give one short reason per selected pair. For considered but unselected eligible 
 }
 
 func (s *session) review(ctx context.Context, text string) (string, error) {
-	if err := s.progress(ctx, "validation", "", ""); err != nil {
+	if err := s.progress(ctx, "validation"); err != nil {
 		return "", err
 	}
+	validationStarted := beginAction()
 	draft, ok := parseDraft(text)
 	if !ok {
-		return s.correct(ctx, []finding{{Code: "invalid_draft_json"}})
+		return s.correct(ctx, []finding{{Code: "invalid_draft_json"}}, validationStarted)
 	}
 	if strings.TrimSpace(draft.Rationale) == "" {
-		return s.correct(ctx, []finding{{Code: "required_field", Path: "rationale"}})
+		return s.correct(ctx, []finding{{Code: "required_field", Path: "rationale"}}, validationStarted)
 	}
 	providers, err := readProviders(ctx, s.runner.Catalog)
 	if err != nil {
+		if progressErr := s.completeAction(ctx, "validation", "validate_proposal", "error", validationStarted); progressErr != nil {
+			return "", progressErr
+		}
 		return "", generationFailure{code: "tool_failed"}
 	}
 	latest, issue := discover(providers, s.options)
 	if issue != "" {
 		// Discovery succeeded once. Losing all relevant catalog entries
 		// while the model was working invalidates that proposal.
-		return s.correct(ctx, []finding{{Code: "catalog_changed"}})
+		return s.correct(ctx, []finding{{Code: "catalog_changed"}}, validationStarted)
 	}
 	eligible := indexCandidates(latest)
 	if s.catalogChanged(draft, eligible) {
-		return s.correct(ctx, []finding{{Code: "catalog_changed"}})
+		return s.correct(ctx, []finding{{Code: "catalog_changed"}}, validationStarted)
 	}
 
 	snapshot := catalogSnapshot{providers: providers}
 	proposal, findings, err := draft.validate(ctx, snapshot, s.options, s.request, eligible)
 	if err != nil {
+		if progressErr := s.completeAction(ctx, "validation", "validate_proposal", "error", validationStarted); progressErr != nil {
+			return "", progressErr
+		}
 		return "", generationFailure{code: "validation_failed"}
 	}
 	if len(findings) > 0 {
-		return s.correct(ctx, findings)
+		return s.correct(ctx, findings, validationStarted)
 	}
 	explanation, ok := draft.explanations(proposal, eligible)
 	if !ok {
-		return s.correct(ctx, []finding{{Code: "invalid_explanation", Path: "explanation"}})
+		return s.correct(ctx, []finding{{Code: "invalid_explanation", Path: "explanation"}}, validationStarted)
 	}
-	if err := s.progress(ctx, "validation", "validate_proposal", "success"); err != nil {
+	if err := s.completeAction(ctx, "validation", "validate_proposal", "success", validationStarted); err != nil {
 		return "", err
 	}
+	collectionReadStarted := beginAction()
 	snapshot.collections, err = readCatalog(ctx, s.runner.Catalog.ListCollections)
 	if err != nil {
+		if progressErr := s.completeAction(ctx, "validation", "list_collections", "error", collectionReadStarted); progressErr != nil {
+			return "", progressErr
+		}
 		return "", generationFailure{code: "tool_failed"}
 	}
-	requirements, ok := applyCatalogDefaults(&proposal, snapshot)
-	if !ok {
-		return s.correct(ctx, []finding{{Code: "unverified_runtime_default", Path: "collection.benchmarks"}})
-	}
-	proposal, _, err = collectiondesign.CalibrateProposal(ctx, snapshot, s.options, proposal)
-	if err != nil {
-		return "", generationFailure{code: "validation_failed"}
-	}
-	if err := s.progress(ctx, "validation", "calibrate_proposal", "success"); err != nil {
+	if err := s.completeAction(ctx, "validation", "list_collections", "success", collectionReadStarted); err != nil {
 		return "", err
 	}
+	runtimeRequirementsStarted := beginAction()
+	requirements, ok := applyCatalogDefaults(&proposal, snapshot)
+	if !ok {
+		if err := s.completeAction(ctx, "validation", "resolve_runtime_requirements", "error", runtimeRequirementsStarted); err != nil {
+			return "", err
+		}
+		return s.correct(ctx, []finding{{Code: "unverified_runtime_default", Path: "collection.benchmarks"}}, actionTiming{})
+	}
+	if err := s.completeAction(ctx, "validation", "resolve_runtime_requirements", "success", runtimeRequirementsStarted); err != nil {
+		return "", err
+	}
+	calibrationStarted := beginAction()
+	proposal, _, err = collectiondesign.CalibrateProposal(ctx, snapshot, s.options, proposal)
+	if err != nil {
+		if progressErr := s.completeAction(ctx, "validation", "calibrate_proposal", "error", calibrationStarted); progressErr != nil {
+			return "", progressErr
+		}
+		return "", generationFailure{code: "validation_failed"}
+	}
+	if err := s.completeAction(ctx, "validation", "calibrate_proposal", "success", calibrationStarted); err != nil {
+		return "", err
+	}
+	resultStarted := beginAction()
 	result, err := draft.result(proposal, explanation, requirements)
 	if err != nil {
+		if progressErr := s.completeAction(ctx, "validation", "validate_proposal", "error", resultStarted); progressErr != nil {
+			return "", progressErr
+		}
 		return "", generationFailure{code: "validation_failed"}
 	}
 	if err := generation.ValidateResult(s.request, result); err != nil {
-		return s.correct(ctx, []finding{{Code: "invalid_final_proposal"}})
+		return s.correct(ctx, []finding{{Code: "invalid_final_proposal"}}, resultStarted)
+	}
+	if err := s.completeAction(ctx, "validation", "validate_proposal", "success", resultStarted); err != nil {
+		return "", err
 	}
 	s.proposal = result
 	return "", nil
@@ -333,9 +438,11 @@ func (s *session) catalogChanged(d draft, current map[benchmarkKey]candidate) bo
 	return false
 }
 
-func (s *session) correct(ctx context.Context, findings []finding) (string, error) {
-	if err := s.progress(ctx, "validation", "validate_proposal", "error"); err != nil {
-		return "", err
+func (s *session) correct(ctx context.Context, findings []finding, started actionTiming) (string, error) {
+	if !started.startedAt.IsZero() {
+		if err := s.completeAction(ctx, "validation", "validate_proposal", "error", started); err != nil {
+			return "", err
+		}
 	}
 	if s.corrections >= maxCorrections {
 		return "", generationFailure{code: "validation_failed"}
@@ -348,23 +455,53 @@ func (s *session) correct(ctx context.Context, findings []finding) (string, erro
 	return "Validation findings: " + string(data) + ". Use the visible catalog to fix the findings and return a complete replacement JSON proposal.", nil
 }
 
-func (s *session) progress(ctx context.Context, phase, action, outcome string) error {
+func (s *session) progress(ctx context.Context, phase string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if action != "" {
-		if len(s.actions) == 50 {
-			s.truncated = true
-		} else {
-			s.actions = append(s.actions, api.CollectionGenerationAction{Name: action, Outcome: outcome, Summary: "Runner action " + outcome})
-		}
-	}
 	if s.runner.Progress != nil {
-		if err := s.runner.Progress(ctx, phase, action); err != nil {
+		if err := s.runner.Progress(ctx, phase, ""); err != nil {
 			return generationFailure{code: "workload_failed"}
 		}
 	}
 	return ctx.Err()
+}
+
+func (s *session) completeAction(ctx context.Context, phase, name, outcome string, timing actionTiming) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(s.actions) == 50 {
+		s.truncated = true
+	} else {
+		s.actions = append(s.actions, api.CollectionGenerationAction{
+			Name: name, Outcome: outcome,
+			StartedAt:  api.DateTime(timing.startedAt.UTC().Format(time.RFC3339Nano)),
+			DurationMS: timing.durationMS(),
+		})
+	}
+	if s.runner.Progress != nil {
+		if err := s.runner.Progress(ctx, phase, name); err != nil {
+			return generationFailure{code: "workload_failed"}
+		}
+	}
+	return ctx.Err()
+}
+
+func actionOutcome(err error) string {
+	if err != nil {
+		return "error"
+	}
+	return "success"
+}
+
+func actionOutcomeFromEvent(outcome string) string {
+	switch outcome {
+	case "completed":
+		return "success"
+	default:
+		return "error"
+	}
 }
 
 func safeFailure(ctx context.Context, err error) *api.CollectionGenerationError {
