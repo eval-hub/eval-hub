@@ -6274,11 +6274,11 @@ components:
         started_at:
           type: string
           format: date-time
-          description: Server-recorded UTC start time of this action.
+          description: UTC start time recorded by the generation runner.
         duration_ms:
           type: integer
           minimum: 0
-          description: Elapsed action time in milliseconds, measured by the server.
+          description: Elapsed action time in milliseconds, measured by the generation runner.
       additionalProperties: false
     CollectionGenerationResult:
       type: object
