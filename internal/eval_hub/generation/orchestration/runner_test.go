@@ -88,7 +88,8 @@ func testCatalog() *fakeCatalog {
 		provider.Benchmarks = append(provider.Benchmarks, api.BenchmarkResource{
 			ID: "toxicity-" + suffix, Name: "Toxicity " + suffix, Domains: []string{"safety"},
 			Metrics: []string{"risk"}, PrimaryScore: &api.PrimaryScore{Metric: "risk", LowerIsBetter: true},
-			EvaluationTargets: []string{"model"}, Tasks: []string{"safety_classification"}, Tags: []string{"toxicity"},
+			Tasks: []string{"safety_classification"}, Tags: []string{"toxicity"},
+			Metadata: &api.BenchmarkMetadata{SchemaVersion: 1, EvaluationTargets: []string{"model"}},
 		})
 	}
 	provider.Benchmarks = append(provider.Benchmarks, api.BenchmarkResource{
@@ -356,7 +357,7 @@ func TestRunnerStopsBeforeModelWhenGateOrCatalogCannotAdmit(t *testing.T) {
 		{"target type alone does not establish relevance", "no_relevant_benchmarks", "", func(_ *Runner, c *fakeCatalog, s *generation.JobConfig) {
 			s.Request.EvaluationGoal = "Evaluate an AI agent for legal contract review"
 			for i := range c.providers[0].Benchmarks {
-				c.providers[0].Benchmarks[i].EvaluationTargets = []string{"agent"}
+				c.providers[0].Benchmarks[i].Metadata = &api.BenchmarkMetadata{SchemaVersion: 1, EvaluationTargets: []string{"agent"}}
 			}
 		}, false},
 		{"invalid provider filter", "validation_failed", "", func(_ *Runner, _ *fakeCatalog, s *generation.JobConfig) {
