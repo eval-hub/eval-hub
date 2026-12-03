@@ -120,6 +120,15 @@ parameters:
       names but is not in the technique enum and returns HTTP 400). Omit
       to use the scenario default.
 
+  - name: max_concurrency
+    type: integer
+    default: null
+    description: >
+      Optional cap on concurrent attack executions (`pyrit_scan
+      --max-concurrency`). Use 1 on constrained Kind/Podman clusters so
+      CoreDNS and ClusterIP conntrack are not flooded; omit for PyRIT's
+      default parallelism.
+
   - name: scan_timeout
     type: integer
     default: 7200
