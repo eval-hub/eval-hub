@@ -118,6 +118,55 @@ func Versions(ctx context.Context, minVersion string) ([]string, error) {
 	return result, nil
 }
 
+// FullMatrixEnv is the environment variable that widens TestMLFlowIntegration
+// from the representative subset to every supported MLflow release.
+const FullMatrixEnv = "MLFLOW_VERSION_MATRIX"
+
+// FullMatrix reports whether every supported release should be exercised.
+//
+// The default run covers RepresentativeVersions only: each case starts a real
+// tracking server, which costs several seconds, so the full matrix belongs in
+// the dedicated matrix job (make test-mlflow-matrix) rather than in every unit
+// test run. Set MLFLOW_VERSION_MATRIX=full (or 1/true/yes/all) to opt in.
+func FullMatrix() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(FullMatrixEnv))) {
+	case "full", "all", "1", "true", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+// RepresentativeVersions returns the subset of versions the default run
+// exercises: the oldest supported release, the first release whose server
+// accepts --enable-workspaces, and the newest release. Order is preserved and
+// duplicates are dropped, so a short matrix yields fewer than three entries.
+func RepresentativeVersions(versions []string) []string {
+	if len(versions) == 0 {
+		return nil
+	}
+
+	picked := []string{versions[0]}
+	for _, version := range versions {
+		if VersionAtLeast(version, WorkspacesMinVersion) {
+			picked = append(picked, version)
+			break
+		}
+	}
+	picked = append(picked, versions[len(versions)-1])
+
+	seen := make(map[string]bool, len(picked))
+	representative := make([]string, 0, len(picked))
+	for _, version := range picked {
+		if seen[version] {
+			continue
+		}
+		seen[version] = true
+		representative = append(representative, version)
+	}
+	return representative
+}
+
 // VersionAtLeast reports whether version is greater than or equal to minimum.
 // Versions that are not in MAJOR.MINOR.PATCH form report false.
 func VersionAtLeast(version, minimum string) bool {

@@ -103,6 +103,49 @@ jobs:
         make documentation
         git diff --exit-code || (echo "API documentation is not generated. Run 'make documentation' locally." && exit 1)
 
+  mlflow-version-matrix:
+    # Every supported MLflow release is started as a real tracking server (~6s per
+    # case), so the full matrix runs on pushes to main/develop and on release tags
+    # instead of on every pull request. Pull requests and `make test` cover the
+    # representative subset; run `make test-mlflow-matrix` to reproduce this job.
+    # The per-release virtualenvs are not cached: one venv per release costs ~500 MB,
+    # and uv's wheel cache (astral-sh/setup-uv) already avoids re-downloading.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Harden the runner (Audit all outbound calls)
+      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      with:
+        egress-policy: audit
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: "go.mod"
+        cache: true
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        enable-cache: true
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.12'
+
+    - name: Install dependencies
+      run: make install-deps
+
+    - name: Run the full MLflow release matrix
+      run: make test-mlflow-matrix
+
   security-scan:
     name: Gosec Security Scanner
     runs-on: ubuntu-latest
