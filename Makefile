@@ -556,10 +556,11 @@ test-help: ## Display Go test flags documentation
 ## ------------------------------------------------------------------------------------------------
 
 .PHONY: test-scripts
-test-scripts: ## Run the Python regression tests for the development scripts (scripts/*.py)
+test-scripts: ## Run the Python regression tests for the development and MLflow scripts
 	@echo "Running development script regression tests..."
 	$(call require-python,test-scripts)
 	@$(PYTHON) -m unittest discover -s scripts -v
+	@$(PYTHON) -m unittest discover -s tests/mlflow/scripts -v
 	@echo "Development script regression tests complete"
 
 SERVER_URL ?= http://localhost:8080
@@ -801,6 +802,18 @@ test-fvt-server-coverage: start-service-coverage ## Run FVT tests using godog ag
 	@echo "Coverage report generated: $(BIN_DIR)/coverage-fvt.html"
 
 test-all-coverage: test-coverage test-fvt-server-coverage ## Run all tests (unit + FVT) with coverage
+
+.PHONY: test-mlflow test-mlflow-matrix
+MLFLOW_PKG ?= ./internal/eval_hub/mlflow
+# The default unit run exercises a representative MLflow subset (oldest release,
+# first workspaces-capable release, newest release) because every case starts a
+# real tracking server (~6s each). The full release matrix runs in its own CI job
+# and can be run on demand with `make test-mlflow-matrix`.
+test-mlflow: ## Run the representative MLflow integration subset
+	@MLFLOW_VERSION_MATRIX=subset go test -timeout=$(GO_TEST_TIMEOUT) -v $(MLFLOW_PKG) -run TestMLFlowIntegration -count=1
+
+test-mlflow-matrix: ## Run the full MLflow release matrix (every supported version)
+	@MLFLOW_VERSION_MATRIX=full go test -timeout=$(GO_TEST_TIMEOUT) -v $(MLFLOW_PKG) -run TestMLFlowIntegration -count=1
 
 ${GOBIN}/go-cover-treemap:
 	go install github.com/nikolaydubina/go-cover-treemap@latest

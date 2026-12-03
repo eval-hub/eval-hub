@@ -57,6 +57,26 @@ if ! command -v uv >/dev/null 2>&1; then
     exit 1
 fi
 
+# Report the installed distribution version without importing mlflow, which costs
+# ~0.7s and would dominate this script when nothing needs installing. uv pip show
+# exits non-zero when the package is absent, which is not an error here: an empty
+# venv, the normal state on a cold CI runner, only means nothing is installed.
+installed_mlflow_version() {
+    uv pip show --python "${PYTHON}" mlflow 2>/dev/null | awk '/^Version:/ {print $2; exit}' || true
+}
+
+# The version matrix runs one case per release, so the same version is requested
+# repeatedly. Skipping a satisfied install saves ~1s per repeat; a version switch
+# still installs. MLFLOW_FORCE_INSTALL=true reinstalls regardless.
+if [[ -n "${REQUESTED_VERSION}" && "${MLFLOW_FORCE_INSTALL:-false}" != "true" ]]; then
+    INSTALLED_VERSION="$(installed_mlflow_version)"
+    if [[ "${INSTALLED_VERSION}" == "${REQUESTED_VERSION}" ]]; then
+        echo "✅ MLflow ${REQUESTED_VERSION} is already installed in ${VENV_DIR}; skipping install"
+        echo "   Set MLFLOW_FORCE_INSTALL=true to reinstall."
+        exit 0
+    fi
+fi
+
 # anyio 4.15+ lazy-imports break starlette WSGI in mlflow server (/health returns 500).
 # See https://anyio.readthedocs.io/en/stable/versionhistory.html#id1
 ANYIO_PIN="anyio<4.15"
@@ -72,7 +92,7 @@ fi
 
 if [ -x "${VENV_DIR}/bin/mlflow" ]; then
     # mlflow --version prints "mlflow, version X.Y.Z"; compare the package version exactly.
-    MLFLOW_INSTALLED_VERSION=$("${PYTHON}" -c "import mlflow; print(mlflow.__version__)")
+    MLFLOW_INSTALLED_VERSION="$(installed_mlflow_version)"
     echo "✅ MLflow installed successfully!"
     echo "   Version: ${MLFLOW_INSTALLED_VERSION}"
     if [[ -n "${REQUESTED_VERSION}" ]] && [[ "${MLFLOW_INSTALLED_VERSION}" != "${REQUESTED_VERSION}" ]]; then
