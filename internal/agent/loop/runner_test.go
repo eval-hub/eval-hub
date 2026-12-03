@@ -555,6 +555,65 @@ func TestRunnerHidesToolErrorsAndBoundsProgress(t *testing.T) {
 			t.Fatalf("unsafe progress event: %+v", event)
 		}
 	}
+	modelCompletions, toolCompletions := 0, 0
+	for _, event := range events {
+		if event.Kind != EventModelCallCompleted && event.Kind != EventToolCallCompleted {
+			continue
+		}
+		if event.StartedAt.IsZero() || event.Duration < 0 || event.At.Before(event.StartedAt) {
+			t.Fatalf("completed operation is missing valid timing: %+v", event)
+		}
+		switch event.Kind {
+		case EventModelCallCompleted:
+			modelCompletions++
+		case EventToolCallCompleted:
+			toolCompletions++
+		}
+	}
+	if modelCompletions != 2 || toolCompletions != 1 {
+		t.Fatalf("completion timing events = model %d, tool %d; want 2 and 1", modelCompletions, toolCompletions)
+	}
+}
+
+func TestRunnerMeasuresModelAndToolExecutionDuration(t *testing.T) {
+	var events []ProgressEvent
+	config := DefaultConfig()
+	config.Progress = func(event ProgressEvent) { events = append(events, event) }
+	calls := 0
+	model := modelFunc(func(context.Context, ModelRequest) (ModelResponse, error) {
+		calls++
+		time.Sleep(5 * time.Millisecond)
+		if calls == 1 {
+			return callResponse(validCall("call-1", "list_catalog")), nil
+		}
+		return finalResponse("complete"), nil
+	})
+	registry := newTestRegistry(t, func(context.Context, json.RawMessage) (json.RawMessage, error) {
+		time.Sleep(5 * time.Millisecond)
+		return json.RawMessage(`null`), nil
+	})
+	runner := newTestRunner(t, model, registry, config)
+	if _, err := runner.Run(context.Background(), testInput()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	modelCompletions, toolCompletions := 0, 0
+	for _, event := range events {
+		if event.Kind == EventModelCallCompleted {
+			modelCompletions++
+			if event.Duration < 5*time.Millisecond {
+				t.Errorf("model operation duration = %s, want at least 5ms", event.Duration)
+			}
+		}
+		if event.Kind == EventToolCallCompleted {
+			toolCompletions++
+			if event.Duration < 5*time.Millisecond {
+				t.Errorf("tool operation duration = %s, want at least 5ms", event.Duration)
+			}
+		}
+	}
+	if modelCompletions != 2 || toolCompletions != 1 {
+		t.Fatalf("completion timing events = model %d, tool %d; want 2 and 1", modelCompletions, toolCompletions)
+	}
 }
 
 func TestRunnerRejectsOversizedToolResult(t *testing.T) {
