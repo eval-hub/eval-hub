@@ -1,6 +1,10 @@
 package api
 
-import "time"
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
 
 const (
 	// MaxCollectionGenerationGoalLength is the maximum evaluation_goal length in characters.
@@ -81,6 +85,27 @@ type CollectionGenerationAction struct {
 	Outcome    string   `json:"outcome" validate:"required,oneof=success error"`
 	StartedAt  DateTime `json:"started_at" validate:"required,datetime=2006-01-02T15:04:05Z07:00"`
 	DurationMS int64    `json:"duration_ms" validate:"gte=0"`
+}
+
+// UnmarshalJSON requires duration_ms to be present while allowing a valid zero
+// duration for actions that complete in less than one millisecond.
+func (a *CollectionGenerationAction) UnmarshalJSON(data []byte) error {
+	var required struct {
+		DurationMS *int64 `json:"duration_ms"`
+	}
+	if err := json.Unmarshal(data, &required); err != nil {
+		return err
+	}
+	if required.DurationMS == nil {
+		return errors.New("duration_ms is required")
+	}
+	type collectionGenerationAction CollectionGenerationAction
+	var decoded collectionGenerationAction
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*a = CollectionGenerationAction(decoded)
+	return nil
 }
 
 // CollectionGenerationBenchmarkReason provides a reason for a benchmark selection decision.

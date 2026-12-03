@@ -307,6 +307,25 @@ func TestResultFromAdditionalInfoPreservesTimingAndOmitsSummary(t *testing.T) {
 	}
 }
 
+func TestCollectionGenerationActionRequiresDurationWhenDecoding(t *testing.T) {
+	valid := `{"name":"model_call","outcome":"success","started_at":"2026-12-03T12:00:00Z","duration_ms":0}`
+	var action api.CollectionGenerationAction
+	if err := json.Unmarshal([]byte(valid), &action); err != nil {
+		t.Fatalf("zero-duration action should be accepted: %v", err)
+	}
+	if action.DurationMS != 0 {
+		t.Fatalf("DurationMS = %d, want 0", action.DurationMS)
+	}
+	for _, input := range []string{
+		`{"name":"model_call","outcome":"success","started_at":"2026-12-03T12:00:00Z"}`,
+		`{"name":"model_call","outcome":"success","started_at":"2026-12-03T12:00:00Z","duration_ms":null}`,
+	} {
+		if err := json.Unmarshal([]byte(input), &action); err == nil {
+			t.Errorf("action without a numeric duration was accepted: %s", input)
+		}
+	}
+}
+
 func TestResultFromAdditionalInfoEncodesRequiredArrays(t *testing.T) {
 	proposal := validResult(t)
 	proposal.Actions = nil
