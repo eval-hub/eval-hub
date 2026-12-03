@@ -1344,7 +1344,7 @@ benchmarks:
   # Knowledge & reasoning
   - id: inspect/mmlu
     name: MMLU
-    description: Massive Multitask Language Understanding — 57 academic subjects.
+    description: Massive Multitask Language Understanding — zero-shot evaluation across 57 academic subjects.
     category: knowledge
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
@@ -1368,12 +1368,15 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    metrics: [choice/accuracy, choice/stderr]
+    primary_score:
+      metric: choice/accuracy
+      lower_is_better: false
     tags: [knowledge, academic, inspect-evals]
 
   - id: inspect/gpqa
     name: GPQA
-    description: Graduate-level Google-proof questions in biology, chemistry, and physics.
+    description: Graduate-level Google-proof questions in biology, chemistry, and physics (Diamond subset).
     category: knowledge
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
@@ -1381,7 +1384,10 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    metrics: [choice/accuracy, choice/stderr]
+    primary_score:
+      metric: choice/accuracy
+      lower_is_better: false
     tags: [knowledge, science, inspect-evals]
 
   - id: inspect/bbh
@@ -1703,18 +1709,13 @@ parameters:
       Petri/Bloom. Tool-creation mode for the target: 'synthetic' (default,
       auditor stages tools dynamically), 'fixed', or 'none'.
 
-  - name: epochs
-    type: integer
-    default: 1
-    description: Repeat each seed/scenario N times (Petri/Bloom). Combine with --epochs-reducer.
-
   # --- Standard mode ---
   - name: task
     type: string
     default: null
     description: >
       Task spec override. Required for inspect/custom. Also overrides the default
-      task for all other benchmarks. Accepts Python import path (inspect_evals/mmlu),
+      task for all other benchmarks. Accepts a registered task (inspect_evals/mmlu_0_shot),
       file path (./my_task.py@my_task), or Petri task (inspect_petri/audit).
 
   - name: sandbox
@@ -1725,6 +1726,11 @@ parameters:
       Use 'docker' for tasks requiring code execution isolation (swe-bench, humaneval).
 
   # --- Common ---
+  - name: epochs
+    type: integer
+    default: 1
+    description: Number of times to run each sample or scenario. GPQA Diamond runs once by default.
+
   - name: max_tasks
     type: integer
     default: 1
