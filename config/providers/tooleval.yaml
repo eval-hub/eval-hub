@@ -37,7 +37,23 @@ benchmarks:
     domains: [tool_use_and_function_calling]
     tasks: [call_generation]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      parameters:
+        - name: enable_judge
+          type: boolean
+          default: true
+          description: When false, score by structural match instead of the judge model.
+      model_roles:
+        - role: target
+          required: true
+        - role: judge
+          required_when:
+            parameter: enable_judge
+            equals: true
+          default: target
+          capabilities: [chat_completions]
     metrics:
       - pass_rate
       - win_rate
@@ -61,7 +77,23 @@ benchmarks:
     domains: [tool_use_and_function_calling]
     tasks: [call_generation, multi_step_task_completion]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      parameters:
+        - name: enable_judge
+          type: boolean
+          default: true
+          description: When false, score by structural match instead of the judge model.
+      model_roles:
+        - role: target
+          required: true
+        - role: judge
+          required_when:
+            parameter: enable_judge
+            equals: true
+          default: target
+          capabilities: [chat_completions]
     metrics:
       - pass_rate
       - win_rate
@@ -85,7 +117,23 @@ benchmarks:
     domains: [tool_use_and_function_calling]
     tasks: [multi_step_task_completion]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      parameters:
+        - name: enable_judge
+          type: boolean
+          default: true
+          description: When false, score by structural match instead of the judge model.
+      model_roles:
+        - role: target
+          required: true
+        - role: judge
+          required_when:
+            parameter: enable_judge
+            equals: true
+          default: target
+          capabilities: [chat_completions]
     metrics:
       - pass_rate
       - win_rate
