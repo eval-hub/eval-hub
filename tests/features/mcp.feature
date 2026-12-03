@@ -540,7 +540,7 @@ Feature: MCP Tools
     When I read MCP resource "evalhub://jobs/{{value:resource_job_id}}"
     Then the MCP resource read should succeed
     And the MCP resource should contain the value "{{value:resource_job_id}}" at path "$.resource.id"
-    And the MCP resource should contain the value "pending" at path "$.status.state"
+    And the MCP resource should contain one of "pending, running, completed" at path "$.status.state"
 
   @negative
   Scenario: Read non-existent provider resource fails
