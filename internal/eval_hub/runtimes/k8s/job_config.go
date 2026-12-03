@@ -76,12 +76,12 @@ type jobConfig struct {
 	sidecarBaseURL          string // base URL for adapter/runtime to call sidecar's proxy (config.Sidecar.BaseURL)
 	evalHubInstanceName     string
 	// evalHubServiceIP is the address HostAlias pins for sidecar→EvalHub
-	// callbacks. Prefer the API pod IP (bypass kube-proxy); fall back to the
-	// Service ClusterIP. Kind/Podman often drop DNS and ClusterIP under
-	// adapter dataset/model lookup bursts.
+	// callbacks. Defaults to the Service ClusterIP; when Kind/dev networking
+	// workarounds are enabled, prefers this API pod IP (bypass kube-proxy).
 	evalHubServiceIP string
-	// modelServiceHost / modelServiceIP pin the sidecar model proxy target the
-	// same way when the model URL is an in-cluster DNS name.
+	// modelServiceHost / modelServiceIP pin the sidecar model proxy target via
+	// HostAlias when the model URL is an in-cluster DNS name. The model URL
+	// itself keeps the hostname so HTTPS TLS SAN checks still succeed.
 	modelServiceHost string
 	modelServiceIP   string
 	// evalHubCRNamespace is the namespace of the EvalHub CR (control plane); used for Job labels.

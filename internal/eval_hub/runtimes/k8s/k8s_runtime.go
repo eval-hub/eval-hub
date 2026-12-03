@@ -525,14 +525,11 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 	jobConfig.testDataInitImage = r.serviceConfig.Service.EvalInitImage
 	jobConfig.mlflowCABundleConfigMap = r.resolveMLFlowCABundleConfigMap(ctx, jobConfig, logger)
 	jobConfig.evalHubServiceIP = resolveEvalHubServiceIP(jobConfig)
+	// Pin in-cluster model DNS via HostAlias only. Keep the hostname in the
+	// model URL so HTTPS TLS verification still matches the certificate SAN.
 	if host, ip := resolveModelServiceHostAlias(jobConfig.modelTargetURL); ip != "" {
 		jobConfig.modelServiceHost = host
 		jobConfig.modelServiceIP = ip
-		// Rewrite the sidecar's upstream model URL to the resolved IP so model
-		// proxy traffic does not depend on CoreDNS under attack fan-out.
-		if rewritten, err := rewriteURLHost(jobConfig.modelTargetURL, ip); err == nil {
-			jobConfig.modelTargetURL = rewritten
-		}
 	}
 	logger.Info(
 		"kubernetes job config",
@@ -644,8 +641,9 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 		}
 		networkPolicy = policy
 	} else {
-		logger.Info(
-			"skipping job NetworkPolicy",
+		// Kind/dev only: removes job-pod ingress isolation. Never set in production.
+		logger.Warn(
+			"skipping job NetworkPolicy; EVALHUB_DISABLE_JOB_NETWORK_POLICY must not be set in production",
 			"job_id", evaluation.Resource.ID,
 			"benchmark_id", benchmarkID,
 			"env", envDisableJobNetworkPolicy,
@@ -1086,16 +1084,21 @@ func (r *K8sRuntime) resolveMLFlowCABundleConfigMap(ctx context.Context, cfg *jo
 }
 
 // resolveEvalHubServiceIP picks the address job HostAliases use for sidecar
-// callbacks. Prefer this API pod's IP so traffic bypasses kube-proxy: on
-// Kind/Podman, ClusterIP dials from evaluation jobs time out under pyrit load
-// even when quiet probes succeed. Fall back to <SERVICE>_SERVICE_HOST, then
-// DNS of evalHubURL (the EvalHub SA is not granted services get).
+// callbacks. Default to the Service ClusterIP (<SERVICE>_SERVICE_HOST), then
+// DNS of evalHubURL (the EvalHub SA is not granted services get). Only when
+// Kind/dev networking workarounds are enabled (EVALHUB_DISABLE_JOB_NETWORK_POLICY)
+// prefer this API pod's IP so traffic bypasses kube-proxy — Kind/Podman often
+// times out ClusterIP dials under pyrit load even when quiet probes succeed.
+// Pod-IP pinning must stay gated: it can miss other replicas and breaks after
+// the API pod restarts.
 func resolveEvalHubServiceIP(cfg *jobConfig) string {
 	if cfg == nil || cfg.evalHubInstanceName == "" {
 		return ""
 	}
-	if ip := thisPodIPv4(); ip != "" {
-		return ip
+	if pinJobHostAliasesToPodIP() {
+		if ip := thisPodIPv4(); ip != "" {
+			return ip
+		}
 	}
 	envKey := strings.ToUpper(strings.ReplaceAll(cfg.evalHubInstanceName, "-", "_")) + "_SERVICE_HOST"
 	if ip := strings.TrimSpace(os.Getenv(envKey)); ip != "" && net.ParseIP(ip) != nil {
@@ -1174,20 +1177,6 @@ func resolveModelServiceHostAlias(modelURL string) (host, ip string) {
 		return "", ""
 	}
 	return host, ip
-}
-
-func rewriteURLHost(rawURL, hostOrIP string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return "", err
-	}
-	port := u.Port()
-	if port != "" {
-		u.Host = net.JoinHostPort(hostOrIP, port)
-	} else {
-		u.Host = hostOrIP
-	}
-	return u.String(), nil
 }
 
 func lookupIPv4(host string) string {

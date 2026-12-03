@@ -14,23 +14,44 @@ import (
 const (
 	annotationJobNetworkPolicyEgressKey   = "eval-hub.github.io/network-policy-egress"
 	annotationJobNetworkPolicyEgressValue = "unmanaged-by-this-policy"
-	// envDisableJobNetworkPolicy skips creating the per-execution ingress NetworkPolicy.
-	// Kind/kindnet incorrectly isolates egress for pods selected by an Ingress-only
-	// policy, which blackholes sidecar callbacks and model proxy traffic. Explicit
-	// allow-all egress cannot be used here: NetworkPolicy egress allows are a union,
-	// so it would punch through airgap egress policies. Kind e2e sets this env on the
-	// EvalHub Deployment instead.
+	// envDisableJobNetworkPolicy enables Kind/dev networking workarounds on the
+	// EvalHub API Deployment:
+	//  1) skip creating the per-execution ingress NetworkPolicy
+	//  2) pin sidecar→EvalHub HostAliases to this API pod IP (bypass kube-proxy)
+	//
+	// Kind/kindnet incorrectly isolates egress for pods selected by an
+	// Ingress-only policy, which blackholes sidecar callbacks and model proxy
+	// traffic. Explicit allow-all egress cannot be used here: NetworkPolicy
+	// egress allows are a union, so it would punch through airgap egress
+	// policies.
+	//
+	// MUST NOT be set in production: it removes job-pod ingress isolation (peers
+	// can reach the sidecar) and can pin callbacks to a single replica that
+	// disappears on restart. Kind e2e (k8s-tests) sets this on the EvalHub
+	// Deployment only.
 	envDisableJobNetworkPolicy = "EVALHUB_DISABLE_JOB_NETWORK_POLICY"
 )
 
-// jobNetworkPolicyDisabled reports whether per-execution job NetworkPolicies are off.
-func jobNetworkPolicyDisabled() bool {
+// evalHubDevNetworkingEnabled reports whether Kind/dev networking workarounds
+// are on (EVALHUB_DISABLE_JOB_NETWORK_POLICY). Production must leave this unset.
+func evalHubDevNetworkingEnabled() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(envDisableJobNetworkPolicy))) {
 	case "1", "true", "yes", "on":
 		return true
 	default:
 		return false
 	}
+}
+
+// jobNetworkPolicyDisabled reports whether per-execution job NetworkPolicies are off.
+func jobNetworkPolicyDisabled() bool {
+	return evalHubDevNetworkingEnabled()
+}
+
+// pinJobHostAliasesToPodIP reports whether callback HostAliases should prefer
+// this API pod's IP over the Service ClusterIP (Kind/Podman only).
+func pinJobHostAliasesToPodIP() bool {
+	return evalHubDevNetworkingEnabled()
 }
 
 // buildJobNetworkPolicy denies peer-Pod ingress for one EvalHub execution.

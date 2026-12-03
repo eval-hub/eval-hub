@@ -11,7 +11,8 @@ func TestThisPodIPv4FromPOD_IPEnv(t *testing.T) {
 	}
 }
 
-func TestResolveEvalHubServiceIPPrefersPodIP(t *testing.T) {
+func TestResolveEvalHubServiceIPPrefersPodIPWhenDevNetworkingEnabled(t *testing.T) {
+	t.Setenv("EVALHUB_DISABLE_JOB_NETWORK_POLICY", "true")
 	t.Setenv("POD_IP", "10.244.1.9")
 	t.Setenv("EVALHUB_SERVICE_HOST", "10.96.0.50")
 	cfg := &jobConfig{evalHubInstanceName: "evalhub"}
@@ -20,7 +21,18 @@ func TestResolveEvalHubServiceIPPrefersPodIP(t *testing.T) {
 	}
 }
 
+func TestResolveEvalHubServiceIPPrefersClusterIPByDefault(t *testing.T) {
+	t.Setenv("EVALHUB_DISABLE_JOB_NETWORK_POLICY", "")
+	t.Setenv("POD_IP", "10.244.1.9")
+	t.Setenv("EVALHUB_SERVICE_HOST", "10.96.0.50")
+	cfg := &jobConfig{evalHubInstanceName: "evalhub"}
+	if got := resolveEvalHubServiceIP(cfg); got != "10.96.0.50" {
+		t.Fatalf("resolveEvalHubServiceIP() = %q, want ClusterIP 10.96.0.50", got)
+	}
+}
+
 func TestResolveEvalHubServiceIPFallsBackToServiceHost(t *testing.T) {
+	t.Setenv("EVALHUB_DISABLE_JOB_NETWORK_POLICY", "true")
 	t.Setenv("POD_IP", "")
 	t.Setenv("EVALHUB_SERVICE_HOST", "10.96.0.50")
 	// If this machine's /etc/hosts maps os.Hostname() to an IP, thisPodIPv4

@@ -24,12 +24,12 @@ import (
 
 func TestJobNetworkPolicyDisabledEnv(t *testing.T) {
 	t.Setenv(envDisableJobNetworkPolicy, "true")
-	if !jobNetworkPolicyDisabled() {
-		t.Fatal("expected jobNetworkPolicyDisabled() with EVALHUB_DISABLE_JOB_NETWORK_POLICY=true")
+	if !jobNetworkPolicyDisabled() || !pinJobHostAliasesToPodIP() || !evalHubDevNetworkingEnabled() {
+		t.Fatal("expected Kind/dev networking workarounds with EVALHUB_DISABLE_JOB_NETWORK_POLICY=true")
 	}
 	t.Setenv(envDisableJobNetworkPolicy, "")
-	if jobNetworkPolicyDisabled() {
-		t.Fatal("expected jobNetworkPolicyDisabled() false when unset")
+	if jobNetworkPolicyDisabled() || pinJobHostAliasesToPodIP() || evalHubDevNetworkingEnabled() {
+		t.Fatal("expected Kind/dev networking workarounds off when unset")
 	}
 }
 
