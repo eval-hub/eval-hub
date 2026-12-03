@@ -31,7 +31,7 @@ func TestCatalogPagesKeepFirstBenchmarkAndAdvance(t *testing.T) {
 				first.Domains = metadata
 				first.Tasks = metadata
 				first.Modalities = metadata
-				first.EvaluationTargets = metadata
+				first.Metadata = &api.BenchmarkMetadata{SchemaVersion: 1, EvaluationTargets: metadata}
 				first.Metrics = metadata
 			}
 			tools := catalogTools{source: source, options: collectiondesign.Options{Goal: "Evaluate toxicity"}}
