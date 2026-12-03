@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
@@ -31,6 +33,42 @@ func TestModelProxyWebSocket(t *testing.T) {
 			t.Run("rejected_body", func(t *testing.T) { testModelProxyRejectedUpgradeBodyTimesOut(t, mode.local) })
 		})
 	}
+}
+
+func TestModelProxyClosesLateWebSocketUpgrade(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		body, peer := net.Pipe()
+		defer func() { _ = body.Close() }()
+		defer func() { _ = peer.Close() }()
+		client := &http.Client{
+			Timeout: modelWebSocketTestTimeout,
+			Transport: webSocketTestTransport(func(req *http.Request) (*http.Response, error) {
+				// Order the response after the handshake timer fires, without a wall-clock race.
+				<-req.Context().Done()
+				return &http.Response{StatusCode: http.StatusSwitchingProtocols, Body: body}, nil
+			}),
+		}
+		req, err := http.NewRequest(http.MethodGet, "http://model.example/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+
+		resp, err := doModelProxyRequest(client, req)
+		if resp != nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("late upgrade returned response %v and error %v; want no response and context.DeadlineExceeded", resp, err)
+		}
+		if err := body.SetDeadline(time.Time{}); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("late upgrade body is not closed: SetDeadline returned %v", err)
+		}
+	})
+}
+
+type webSocketTestTransport func(*http.Request) (*http.Response, error)
+
+func (f webSocketTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
 func testModelProxyRelaysWebSocketUpgrade(t *testing.T, localMode bool) {
