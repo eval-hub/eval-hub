@@ -161,7 +161,8 @@ func (goal catalogGoal) match(benchmark api.BenchmarkResource) (score int, targe
 	if score == 0 || benchmark.ID == "" || (!goal.explicitEvaluation && !matchesTopic) {
 		return 0, false
 	}
-	if goal.target != "" && len(benchmark.EvaluationTargets) > 0 && !slices.Contains(benchmark.EvaluationTargets, goal.target) {
+	targets := benchmark.EffectiveEvaluationTargets()
+	if goal.target != "" && len(targets) > 0 && !slices.Contains(targets, goal.target) {
 		return 0, true
 	}
 	return score, false
@@ -277,7 +278,7 @@ func relevance(goal []string, benchmark api.BenchmarkResource) (score int, match
 	}
 	identity := normalizedTerms(benchmark.ID + " " + benchmark.Name)
 	classification := normalizedTerms(strings.Join(slices.Concat(benchmark.Domains,
-		benchmark.Tasks, benchmark.Tags, benchmark.Modalities, benchmark.EvaluationTargets,
+		benchmark.Tasks, benchmark.Tags, benchmark.Modalities, benchmark.EffectiveEvaluationTargets(),
 		[]string{benchmark.Category}), " "))
 	description := normalizedTerms(benchmark.Description)
 	matchesTopic = true

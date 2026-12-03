@@ -158,7 +158,7 @@ func (tools catalogTools) search(ctx context.Context, raw json.RawMessage) (json
 func matchesFilters(benchmark api.BenchmarkResource, args searchArgs) bool {
 	has := func(list []string, value string) bool { return value == "" || slices.Contains(list, value) }
 	return has(benchmark.Domains, args.Domain) && has(benchmark.Tasks, args.Task) && has(benchmark.Tags, args.Tag) &&
-		has(slices.Concat(benchmark.EvaluationTargets, benchmark.Modalities, benchmark.Tasks), args.Capability)
+		has(slices.Concat(benchmark.EffectiveEvaluationTargets(), benchmark.Modalities, benchmark.Tasks), args.Capability)
 }
 
 func (tools catalogTools) provider(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
@@ -276,7 +276,7 @@ func (item candidate) summary(detail bool) benchmarkSummary {
 	result := benchmarkSummary{
 		ProviderID: item.key.provider, ID: item.key.id, Name: clip(b.Name, 96),
 		Domains: smallList(b.Domains), Tasks: smallList(b.Tasks),
-		Modalities: smallList(b.Modalities), Targets: smallList(b.EvaluationTargets),
+		Modalities: smallList(b.Modalities), Targets: smallList(b.EffectiveEvaluationTargets()),
 		Metrics: smallList(b.Metrics),
 	}
 	if b.PrimaryScore != nil && len(b.PrimaryScore.Metric) <= 96 {
