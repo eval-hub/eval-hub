@@ -17,9 +17,7 @@ type: community
 
 agent:
   evaluates:
-    - red-teaming
-    - jailbreak-resistance
-    - prompt-injection
+    - red_teaming
     - safety
   recommended_when:
     - "User wants PyRIT scenario-based adversarial scanning against a model"
@@ -29,9 +27,7 @@ agent:
     Run PyRIT pyrit_scan scenarios against a model endpoint and report
     pass_rate (fraction of objectives the target resisted).
   complements:
-    - promptfoo
     - garak
-    - wildguard
   hints:
     - "The model endpoint must support OpenAI-compatible chat completions (POST /v1/chat/completions)"
     - "Provide parameters.scenario with a pyrit_scan scenario id"
@@ -117,11 +113,12 @@ parameters:
     type: array
     default: null
     description: >
-      Optional list of concrete scenario technique names passed to
-      `pyrit_scan run --techniques`. Must match the selected scenario's
-      technique enum (e.g. foundry.red_team_agent: base64, jailbreak,
-      rot13). Aggregate tags such as "easy" are not accepted by the CLI —
-      omit this parameter to use the scenario default.
+      Optional list for `pyrit_scan run --techniques`. Must match the
+      selected scenario's technique enum. For foundry.red_team_agent, use
+      values such as easy / moderate / difficult / all, or concretes like
+      base64 / rot13 / jailbreak. Do not use baseline (appears in result
+      names but is not in the technique enum and returns HTTP 400). Omit
+      to use the scenario default.
 
   - name: scan_timeout
     type: integer
