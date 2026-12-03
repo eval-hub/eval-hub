@@ -16,12 +16,14 @@ sequenceDiagram
     E->>E: Authorize tenant and resolve required profiles and capabilities
     alt Mandatory sandbox or required capability unavailable
         E-->>U: Descriptive error, no plain Job fallback
+    else Kueue-enabled installation with no qualified admission adapter
+        E-->>U: Refuse as unsupported before any sandbox launches, never dispatched unqueued
     else Preflight passes
         E->>E: Persist evaluation and durable dispatch intent
         E->>R: Create versioned SandboxedEvaluation (idempotent)
         E-->>U: Evaluation ID through existing asynchronous API
         R->>P: Ensure job (tenant UID, profiles, envelope, deadline)
-        P->>P: Obtain aggregate / Kueue admission where enabled
+        P->>P: Obtain aggregate admission for the declared footprint, through the qualified Kueue adapter where present
         P->>I: Obtain automation and job identity (audience, subject, role claim)
         P->>G: Ensure tenant workspace in the sandbox namespace, templates, credential and provider bindings, membership
         Note over P,B: One workspace per tenant, job-scoped capability,<br/>broker outside sandbox

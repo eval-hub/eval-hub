@@ -1,6 +1,7 @@
 # ADR 0003: Dedicated isolation for adversarial cyber evaluations
 
 - **Status:** Proposed
+- **Revised:** 2026-12-03 (diagram reconciliation) — the class run isolation diagram gains the run workspace with its membership, templates and provider bindings as a node destroyed with the run after the adapters, the normative destruction order, and the Phase 2 delivery / Phase 3 dispatch gate; the architecture diagram marks the same gate. No decision changed.
 - **Revised:** 2026-12-02 — class jobs contain one benchmark entry; teardown explicitly stops execution before export, revokes job identity before adapter removal, and retains finalizers on blocked cleanup. Lifecycle intent and observations use ADR 0002's authenticated platform API, and workspace/namespace destruction follows the recorded mode.
 - **Date:** 2026-11-27
 - **Deciders:** EvalHub, TrustyAI Service Operator, OpenShift AI platform and Security (named approvers still to be recorded)

@@ -1,10 +1,10 @@
 flowchart TB
-    U["Client / SDK"] --> API["EvalHub API + tenant authorization<br/>class resolved from trusted onboarding metadata<br/>reject any class job with more than one benchmark entry"]
+    U["Client / SDK"] --> API["EvalHub API + tenant authorization<br/>class resolved from trusted onboarding metadata<br/>reject any class job with more than one benchmark entry<br/>refuse a class benchmark with AdversarialIsolationUnavailable until the class contract is qualified"]
     API -->|class benchmark only| REC["SandboxedEvaluation + TrustyAI reconciler<br/>lives in the instance adapter namespace"]
     REC -->|durable job-bound lifecycle intent and observations| PS
     REC -->|request run provisioning| NC
     REC -->|reserve the declared run footprint| ADM
-    subgraph CG["Class gateway: ADR 0003 decision 2, separate from the shared gateway, one recorded workspace mode"]
+    subgraph CG["Class gateway: ADR 0003 decision 2, separate from the shared gateway, one recorded workspace mode<br/>delivered in Phase 2, dispatchable only after Phase 3 qualifies Kata"]
         PS["Platform sandbox service<br/>run workspace, membership, templates, credential and provider bindings"]
         NC["Run namespace controller<br/>attest and quarantine, manage operator-mode allowlisting<br/>coordinate driver lifecycle in managed mode"]
         ADM["Admission and reservation<br/>admits the whole declared run footprint before its namespace exists"]
@@ -15,12 +15,15 @@ flowchart TB
     end
     subgraph RN["One run namespace and one run workspace per class evaluation job<br/>nothing reused across jobs, tenants, instances or benchmark repeats"]
         NS["Run namespace<br/>fresh SCC-UID and MCS range, attested before dispatch"]
+        RW["Run workspace, membership, templates and provider bindings<br/>created for this run only, destroyed with the run, never reused"]
         PRI["Untrusted class sandbox<br/>primary evaluator, Kata mandatory"]
         CH["Child sandboxes<br/>permitted inside the run, forbidden outside it"]
         SIM["Declared simulation profile<br/>web, mail, DNS, database, CMS and other declared services"]
         SUP["Trusted supervisors<br/>policy and credential mediation"]
         Q["Per-run guardrails<br/>ResourceQuota, LimitRange, default-deny connectivity"]
         NS --- PRI
+        RW --- PRI
+        RW --- CH
         NS --- SIM
         SUP <-->|authenticated sandbox protocol| PRI
         SUP <-->|authenticated sandbox protocol| CH
@@ -43,8 +46,11 @@ flowchart TB
     REL --> STORE[("Tenant results / MLflow / OCI<br/>run-scoped and read-only after the run")]
     SUP -->|approved endpoints only| EXT["Model, judge and attacker endpoints"]
     LC["Platform lifecycle controller and TTL sweeper<br/>quarantine, orphan records, namespace deletion"]
+    LC -->|destroy membership, templates and bindings with the run| RW
     LC -->|coordinate mode-owned destruction, verify namespace UID absence| NS
     LC -->|count quarantined runs against the cap| ADM
+    ORD["Normative order: freeze and revoke, stop and export, delete sandboxes,<br/>revoke job identities, delete adapters, destroy workspace and namespace, verify"]
+    LC -.- ORD
     classDef trusted fill:#edf3f7,stroke:#3d586b,color:#132c3b
     classDef untrusted fill:#fff3df,stroke:#8d6429,color:#453213
     classDef external fill:#f5f5f5,stroke:#7a7a7a,color:#333333
@@ -53,7 +59,7 @@ flowchart TB
     class API,REC trusted
     class PRI,CH,SIM untrusted
     class U,EXT,STORE external
-    class NS annotation
+    class NS,ORD annotation
     style CG fill:#f4f8fb,stroke:#3d586b,color:#132c3b
     style AD fill:#f4f8fb,stroke:#3d586b,color:#132c3b
     style RN fill:#fbfbfb,stroke:#6b6b6b,color:#333333

@@ -2,8 +2,8 @@ flowchart TB
     U["Client / SDK"] --> API["EvalHub API + tenant authorization<br/>trusted provider / benchmark dispatch"]
     API -->|ordinary benchmark| JOB["Existing Kubernetes Job + sidecar<br/>tenant namespace, no sandbox compute"]
     API -->|sandbox required| REC["SandboxedEvaluation + TrustyAI reconciler<br/>durable lifecycle, status and finalizer"]
-    API -.->|adversarial cyber class, ADR 0003| CLASS["Separate class gateway and one run namespace per job<br/>never the shared sandbox namespace or a tenant workspace<br/>see the class run isolation diagram"]
-    subgraph P["Trusted platform module: gateway, identity, policy, lifecycle, recovery"]
+    API -.->|adversarial cyber class, ADR 0003: refused in Phases 1 and 2 with AdversarialIsolationUnavailable| CLASS["Separate class gateway and one run namespace per job<br/>never the shared sandbox namespace or a tenant workspace<br/>delivered in Phase 2, dispatchable only after Phase 3 qualifies Kata<br/>see the class run isolation diagram"]
+    subgraph P["Trusted platform module: platform-owned, or EvalHub-deployment-owned under ADR 0002's recorded option<br/>gateway, identity, policy, lifecycle, recovery"]
         PS["Platform sandbox service<br/>tenant workspace, templates, credential and provider bindings, job identity"]
         IDP["OIDC issuer / token broker<br/>required audience, stable subject, array role claim"]
         GW["OpenShell gateway + Kubernetes driver<br/>authenticated TLS and workspace RBAC"]
@@ -43,7 +43,7 @@ flowchart TB
     ASC -->|workload Pod| CH
     LC -->|TTL expiry and abandoned-resource reconciliation| GW
     ADM -.->|qualified once, enforced per sandbox| RES
-    PS -.->|bind only the job's broker capability| PRI
+    PS -.->|attach only the job-scoped capability binding| PRI
     PRI -->|job-authenticated requests| BR
     PRI -->|scoped events and artifacts| REL
     SUP -->|approved endpoint-bound requests| EXT["Model, judge and data endpoints"]

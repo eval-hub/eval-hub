@@ -11,7 +11,7 @@ sequenceDiagram
 
     Note over A,E: Stage 1 - cluster prerequisites, before the<br/>EvalHub operator
     A->>AS: Install Agent Sandbox v0.9.0 in openshift-operators
-    A->>PL: Check OpenShift 4.19+, StorageClass and Kata
+    A->>PL: Check OpenShift 4.19+ and a default StorageClass, plus Kata only if a provider declares profile kata (Phase 3)
     A->>PL: Create gateway namespace and SA UID range
     A->>G: Install the pinned openshell chart with workspaceResources.enabled=false and the Route hostname in pkiInitJob.serverDnsNames
     G->>AS: Preflight the supported Agent Sandbox API
@@ -31,7 +31,9 @@ sequenceDiagram
 
     Note over A,PL: Gateway bootstrap may be deployment-owned under<br/>ADR 0002, adapter namespace and baseline<br/>guardrails remain installation-owned
     Note over A,E: Stage 2 - the platform publishes the gateway<br/>contract
-    PL->>O: Publish openshell-gateway-info with qualified true, operator observes it
+    PL->>O: Publish openshell-gateway-info with qualified=true, only after every prerequisite and the lifecycle API proof pass
+    PL->>PL: Record the qualification outcome (versions, CNI egress, Kata, quota, storage class) with Security and the deployment owner
+    Note over PL,O: The operator mirrors the recorded qualification outcome in status and never re-derives it
     Note over PL,G: The contract names gateway and provisioning<br/>endpoints, provisioning audience, CA bundles,<br/>namespace UID, mode and versions. No<br/>administrator credential.
 
     Note over A,E: Stage 3 - instance enablement and readiness<br/>gates

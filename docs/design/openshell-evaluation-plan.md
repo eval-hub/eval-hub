@@ -4,6 +4,8 @@ Status: Proposed. Date: 2026-10-19. Revised: 2026-12-01 — the delivery plan is
 
 Revision (2026-12-02): reconciled component privileges, API-server credential isolation, adapter bootstrap, durable lifecycle signalling and acknowledged cleanup with both ADRs and the diagrams. Adversarial benchmarks require dedicated single-benchmark jobs; this revision adds no runtime implementation or qualification claim.
 
+Revision (2026-12-03): diagram reconciliation only — the class path and the class run isolation diagram now carry the Phase 2 delivery / Phase 3 dispatch gate and the run workspace in the destruction order, the shared-path sequence refuses Kueue-enabled dispatch without a qualified admission adapter at preflight, and the startup sequence records the qualification outcome. No phase, requirement or acceptance criterion changed.
+
 ## Proposed outcome
 
 Use the platform-managed internal OpenShell gateway proposed in [architecture PR 174](https://github.com/opendatahub-io/architecture-decision-records/pull/174) — or, under ADR 0002's [EvalHub-owned gateway option](../adr/0002-evaluation-sandboxes-through-internal-openshell-gateway.md#deployment-option-an-evalhub-owned-gateway), a gateway EvalHub installs and operates — as the mandatory execution backend for sandbox-required evaluation providers. Outside the adversarial cyber class described below, run every sandbox-required evaluator and child execution environment as an OpenShell sandbox in a dedicated, platform-provisioned sandbox namespace using the driver's `shared` workspace namespace mode: one static sandbox namespace for every evaluation job, one OpenShell workspace per EvalHub tenant (`X-Tenant`), and one primary sandbox per evaluation job rather than one per benchmark, with no namespace or workspace per sandbox. Keep a restricted Kubernetes compatibility adapter for providers that need it, outside the untrusted workload boundary.
@@ -71,7 +73,7 @@ The [latest strategy refinement](https://redhat.atlassian.net/browse/RHAISTRAT-2
 
 ![Evaluation sandbox architecture](../diagrams/openshell-evaluation-architecture.svg)
 
-[Editable architecture diagram](../diagrams/openshell-evaluation-architecture.mmd). Arrows distinguish orchestration, agent requests and model/result data flows. A plain Job is shown only for providers that do not require sandboxing, and the dashed node marks the adversarial cyber class that [ADR 0003](../adr/0003-adversarial-cyber-evaluation-isolation.md) moves to its own gateway and its own run namespaces. The fail-closed interceptor sits between the gateway and admission, so an interceptor that is not ready denies new dispatch.
+[Editable architecture diagram](../diagrams/openshell-evaluation-architecture.mmd). Arrows distinguish orchestration, agent requests and model/result data flows. A plain Job is shown only for providers that do not require sandboxing, and the dashed node marks the adversarial cyber class that [ADR 0003](../adr/0003-adversarial-cyber-evaluation-isolation.md) moves to its own gateway and its own run namespaces. That node carries the phase gate: a class benchmark is refused in Phases 1 and 2 with `AdversarialIsolationUnavailable`. The fail-closed interceptor sits between the gateway and admission, so an interceptor that is not ready denies new dispatch.
 
 ![Startup and enablement sequence](../diagrams/openshell-startup-sequence.svg)
 
@@ -105,7 +107,7 @@ The [latest strategy refinement](https://redhat.atlassian.net/browse/RHAISTRAT-2
 
 ![Class run isolation](../diagrams/openshell-class-run-isolation.svg)
 
-[Editable class run isolation diagram](../diagrams/openshell-class-run-isolation.mmd). ADR 0003's model, delivered in Phase 2 and dispatchable only after Phase 3: one run namespace and one run workspace per class evaluation job on a separate class gateway, the declared simulated internet inside that boundary, Kata mandatory, and the job's adapters outside it in the instance's adapter namespace. It shares no namespace, workspace, template or binding with the shared-namespace diagrams above.
+[Editable class run isolation diagram](../diagrams/openshell-class-run-isolation.mmd). ADR 0003's model, delivered in Phase 2 and dispatchable only after Phase 3: one run namespace and one run workspace per class evaluation job on a separate class gateway, the declared simulated internet inside that boundary, Kata mandatory, and the job's adapters outside it in the instance's adapter namespace. It shares no namespace, workspace, template or binding with the shared-namespace diagrams above. The diagram records the same phase gate and the normative destruction order, including the run workspace, membership, templates and provider bindings destroyed with the run after the adapters.
 
 ### Versioned asynchronous contract
 
