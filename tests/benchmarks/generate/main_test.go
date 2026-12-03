@@ -93,7 +93,7 @@ func TestJudgeProfiles(t *testing.T) {
 		{"inspect", "inspect/strong-reject", map[string]string{"grader_model": "${JUDGE_MODEL_NAME}"}},
 		{"followbench", "followbench", map[string]string{"judge_model": "${JUDGE_MODEL_NAME}"}},
 		{"ragas", "ragas_rag_default", map[string]string{"judge_model": "${JUDGE_MODEL_NAME}"}},
-		{"deepeval", "deepeval-faithfulness", map[string]string{"eval_model_name": "${JUDGE_MODEL_NAME}"}},
+		{"deepeval", "faithfulness", map[string]string{"eval_model_name": "${JUDGE_MODEL_NAME}"}},
 	} {
 		t.Run(tc.provider+"/"+tc.benchmark, func(t *testing.T) {
 			f, err := minimalFixture(tc.provider, tc.benchmark)
