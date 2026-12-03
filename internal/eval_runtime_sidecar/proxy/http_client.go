@@ -196,7 +196,7 @@ func NewModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger
 		targetURL = mc.URL
 	}
 	var tlsConfig *tls.Config
-	if caCertPath != "" || schemeRequiresTLS(targetURL) || (mc != nil && targetURL == "" && mc.AuthSecretMountPath != "") {
+	if caCertPath != "" || schemeRequiresTLS(targetURL) {
 		var err error
 		tlsConfig, err = buildTLSConfig(caCertPath, insecureSkipVerify, logger, "Model")
 		if err != nil {

@@ -139,6 +139,11 @@ func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *s
 			}
 		}
 
+		if target == nil {
+			pr.Out.Header.Set(xModelAuthError, "a role credential reference is required")
+			return
+		}
+
 		if credential != "" {
 			SetAuthHeader(pr.Out, credential)
 			switch {
