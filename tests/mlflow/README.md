@@ -39,7 +39,8 @@ Run `make help` for a short list.
 | `start-mlflow` | Install (locked), stop this port, then start MLflow in the background |
 | `stop-mlflow` | Stop the server on `MLFLOW_PORT` only, signalling only processes verified as that port's MLflow server (PID file / port listen) |
 | `test-godog-server` | Start server, run godog tests (`-tags=godog`), then stop server |
-| `test-unit-server` | Run the Go `TestMLFlowIntegration` version matrix (see below) |
+| `test-unit-server` | Run every case of the Go `TestMLFlowIntegration` version matrix (see below) |
+| `test-unit-server-fast` | Run the representative subset the default unit test run uses |
 | `clean` | Remove `bin/` (SQLite DB, logs, artifact dirs) and any stray `mlartifacts/` |
 | `cls` | Clear the terminal |
 
@@ -60,6 +61,10 @@ Override defaults on the `make` command line or in the environment:
 | `MLFLOW_DEFAULT_ARTIFACT_ROOT` | `./bin/mlruns_<port>` | Experiment artifact root (metadata location) |
 | `MLFLOW_ARTIFACTS_DESTINATION` | `./bin/mlartifacts_<port>` | Proxied artifact storage (`--serve-artifacts`; uploads via `/api/2.0/mlflow-artifacts`) |
 | `MLFLOW_TRACKING_URI` | `http://127.0.0.1:5000` | Used by `test-godog-server` and client apps |
+| `MLFLOW_WORKERS` | unset (MLflow's `4`) | `mlflow server --workers`; the Go tests pass `1` for a faster start |
+| `MLFLOW_SKIP_INSTALL` | `false` | `true` makes `start-mlflow` use whatever is already in `$(VENV_DIR)` |
+| `MLFLOW_FORCE_INSTALL` | `false` | `true` reinstalls even when the requested version is already present |
+| `MLFLOW_LOCK_FILE` | `bin/.mlflow.lock` | Lock serializing install+start; the Go tests use one per port |
 
 Examples:
 
@@ -112,16 +117,30 @@ release runs twice — with workspaces disabled and with `--enable-workspaces` �
 starting at **3.10.0**, the first `mlflow server` release that accepts the flag;
 3.8.x and 3.9.x only run the default case.
 
+Every case boots a real Python server (~6s), so **the default run only covers a
+representative subset**: the oldest release, the first workspaces-capable
+release, and the newest release (5 cases, ~25s instead of ~145s). The full
+matrix — 11 releases, 20 cases — runs in the `mlflow-version-matrix` CI job on
+pushes to `main`/`develop` and on release tags, and on demand:
+
+```bash
+make test-mlflow          # from the repo root: representative subset (also part of make test)
+make test-mlflow-matrix   # from the repo root: every supported release
+MLFLOW_VERSION_MATRIX=full go test ./internal/eval_hub/mlflow -run TestMLFlowIntegration -count=1
+make test-unit-server      # from tests/mlflow: every case
+go test -v ./internal/eval_hub/mlflow -run 'TestMLFlowIntegration/v3.16.1' -count=1   # one release
+go test ./tests/mlflow/testutil -v -count=1                                            # version-resolution unit tests
+```
+
 The version list is resolved over the network when the test starts. When GitHub
 is unreachable, rate-limited, or returns nothing, the test falls back to the
 pinned list in `tests/mlflow/testutil/versions.go` instead of failing. Set
 `GITHUB_TOKEN` to raise the unauthenticated API rate limit.
 
-```bash
-make test-unit-server      # from tests/mlflow: every case
-go test -v ./internal/eval_hub/mlflow -run 'TestMLFlowIntegration/v3.16.1' -count=1   # one release
-go test ./tests/mlflow/testutil -v -count=1                                            # version-resolution unit tests
-```
+The test installs each release once, up front (`testutil.EnsureVersion`), then
+starts that release's servers concurrently — `MLFLOW_TEST_PARALLEL` bounds how
+many run at once (default `4`). Installs skip a version that is already in the
+venv; set `MLFLOW_FORCE_INSTALL=true` to reinstall anyway.
 
 Each case gets its own port starting at `5010`, but the port is only a
 preference: before starting a server the test probes whether it can be bound and,
@@ -130,9 +149,11 @@ tries the next free port instead and logs the switch. A probe releases the port
 before MLflow binds it, so a process that claims it in that window cannot be
 prevented: the failed start is retried on the next free port (up to five attempts)
 and `scripts/stop_mlflow.sh` only signals processes verified as that port's MLflow
-server, leaving an unrelated listener running. Per-case make output is written
-to `bin/mlflow_<version_with_underscores>.log` (for example
-`bin/mlflow_3_16_1_workspaces.log`) and structured test logs to
+server, leaving an unrelated listener running. Concurrent starts are safe because
+each case has its own port, SQLite store, artifact directories and lock file
+(`bin/.mlflow_<port>.lock`); only the install touches the shared venv. Per-case
+make output is written to `bin/mlflow_<version_with_underscores>.log` (for
+example `bin/mlflow_3_16_1_workspaces.log`) and structured test logs to
 `bin/mlflow_tests.log`.
 
 ## Scripts

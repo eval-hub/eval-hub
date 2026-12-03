@@ -37,11 +37,17 @@ const (
 	stopTimeout    = 30 * time.Second
 	healthTimeout  = 30 * time.Second
 	healthInterval = 500 * time.Millisecond
+
+	// parallelServersEnv bounds how many servers run at once. Each server is a
+	// separate Python process, so the default stays well below the core count.
+	parallelServersEnv     = "MLFLOW_TEST_PARALLEL"
+	defaultParallelServers = 4
 )
 
-// startMu serializes install/start/stop against the shared tests/mlflow/.venv.
-// Script-level locking also applies cross-process; this covers same-process callers.
-var startMu sync.Mutex
+// installMu serializes installs into the shared tests/mlflow/.venv. Only the
+// install touches the venv; servers started afterwards only read it, so they can
+// run concurrently on distinct ports.
+var installMu sync.Mutex
 
 // ServerOptions configures MLflow server startup (passed to tests/mlflow Makefile targets).
 type ServerOptions struct {
@@ -52,7 +58,13 @@ type ServerOptions struct {
 	BackendStoreURI      string
 	ArtifactRoot         string
 	ArtifactsDestination string
-	Logger               *slog.Logger
+	// Workers is the number of `mlflow server --workers` processes. Zero leaves
+	// MLflow's default (4); tests use 1 to shorten startup.
+	Workers int
+	// LockFile serializes makes that touch this port. Empty derives it from Port
+	// so servers on different ports never wait on each other.
+	LockFile string
+	Logger   *slog.Logger
 }
 
 // Server represents a running MLflow tracking server started for a test.
@@ -62,11 +74,61 @@ type Server struct {
 	dir         string
 }
 
+// MaxParallelServers is how many tracking servers StartMLFlowServer may run at
+// once, from MLFLOW_TEST_PARALLEL (default 4). Each server is a separate Python
+// process, so a higher value trades memory for wall-clock time.
+func MaxParallelServers() int {
+	value := strings.TrimSpace(os.Getenv(parallelServersEnv))
+	if value == "" {
+		return defaultParallelServers
+	}
+	parallel, err := strconv.Atoi(value)
+	if err != nil || parallel < 1 {
+		return defaultParallelServers
+	}
+	return parallel
+}
+
+// EnsureVersion installs version into the shared tests/mlflow/.venv unless it is
+// already there, so concurrent servers can start without touching the venv.
+// Call it once per version before starting that version's servers: installs are
+// serialized and StartMLFlowServer deliberately does not install.
+func EnsureVersion(t *testing.T, version string, logger *slog.Logger) {
+	t.Helper()
+
+	if version == "" {
+		version = FallbackLatestVersion
+	}
+
+	dir, err := findMLFlowDir()
+	if err != nil {
+		if logger != nil {
+			logger.Error("Skipping install: MLflow test directory not found", "error", err)
+		}
+		t.Skipf("MLflow test directory not found: %v", err)
+	}
+
+	installMu.Lock()
+	defer installMu.Unlock()
+
+	opts := ServerOptions{Version: version, Logger: logger}
+	if err := runMakeTarget(t, dir, startTimeout, "install-mlflow", opts); err != nil {
+		if logger != nil {
+			logger.Error("Skipping tests: failed to install MLflow", "error", err, "version", version)
+		}
+		t.Fatalf("failed to install MLflow %s: %v", version, err)
+	}
+}
+
 // StartMLFlowServer installs (if needed) and starts MLflow via make start-mlflow.
 // The assigned port is probed first: when another process already holds it, the
 // next free port is used and the switch is logged. A probe cannot reserve the
 // port, so a start that loses it to another process in the meantime is retried on
 // the next free port instead of failing the test.
+//
+// The version must already be installed (see EnsureVersion): the start only reads
+// the shared venv and takes a per-port lock, so servers for different ports can
+// run concurrently.
 // Server start or health-check failures fail the test (t.Fatalf). If the
 // tests/mlflow directory cannot be found, the test is skipped (t.Skipf).
 func StartMLFlowServer(t *testing.T, opts ServerOptions) *Server {
@@ -83,12 +145,9 @@ func StartMLFlowServer(t *testing.T, opts ServerOptions) *Server {
 	// directories on every attempt.
 	base := opts.withConnectionDefaults()
 
-	startMu.Lock()
-	defer startMu.Unlock()
-
 	var started ServerOptions
 	for attempt := 1; ; attempt++ {
-		started = base.withAvailablePort(t).withStorageDefaults()
+		started = base.withAvailablePort(t).withStorageDefaults().withPortLock()
 
 		err := runMakeTarget(t, dir, startTimeout, "start-mlflow", started)
 		if err == nil {
@@ -127,11 +186,7 @@ func StartMLFlowServer(t *testing.T, opts ServerOptions) *Server {
 		options:     started,
 		dir:         dir,
 	}
-	t.Cleanup(func() {
-		startMu.Lock()
-		defer startMu.Unlock()
-		srv.stop(t)
-	})
+	t.Cleanup(func() { srv.stop(t) })
 	started.Logger.Info("MLflow server ready", "trackingURI", trackingURI, "version", started.Version, "workspaces", started.EnableWorkspaces)
 	return srv
 }
@@ -188,6 +243,15 @@ func (opts ServerOptions) withStorageDefaults() ServerOptions {
 	}
 	if opts.ArtifactsDestination == "" {
 		opts.ArtifactsDestination = fmt.Sprintf("./bin/mlartifacts_test_%d", opts.Port)
+	}
+	return opts
+}
+
+// withPortLock gives the options a lock file scoped to their port, so concurrent
+// servers do not serialize on the shared bin/.mlflow.lock.
+func (opts ServerOptions) withPortLock() ServerOptions {
+	if opts.LockFile == "" {
+		opts.LockFile = fmt.Sprintf("bin/.mlflow_%d.lock", opts.Port)
 	}
 	return opts
 }
@@ -255,12 +319,12 @@ func NextAvailablePort(host string, start, limit int) (int, error) {
 }
 
 func (opts ServerOptions) env() []string {
-	opts = opts.withDefaults()
+	opts = opts.withDefaults().withPortLock()
 	enableWorkspaces := "false"
 	if opts.EnableWorkspaces {
 		enableWorkspaces = "true"
 	}
-	return []string{
+	env := []string{
 		"MLFLOW_VERSION=" + opts.Version,
 		"MLFLOW_HOST=" + opts.Host,
 		"MLFLOW_PORT=" + strconv.Itoa(opts.Port),
@@ -269,7 +333,15 @@ func (opts ServerOptions) env() []string {
 		"MLFLOW_ARTIFACTS_DESTINATION=" + opts.ArtifactsDestination,
 		"MLFLOW_ENABLE_WORKSPACES=" + enableWorkspaces,
 		"MLFLOW_TRACKING_URI=" + fmt.Sprintf("http://%s:%d", opts.Host, opts.Port),
+		"MLFLOW_LOCK_FILE=" + opts.LockFile,
 	}
+	// The harness installs each version once with EnsureVersion, so a start must
+	// not touch the shared venv: only then can servers run concurrently.
+	env = append(env, "MLFLOW_SKIP_INSTALL=true")
+	if opts.Workers > 0 {
+		env = append(env, fmt.Sprintf("MLFLOW_WORKERS=%d", opts.Workers))
+	}
+	return env
 }
 
 func findMLFlowDir() (string, error) {

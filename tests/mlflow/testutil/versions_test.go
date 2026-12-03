@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
 
@@ -171,6 +172,76 @@ func TestVersionAtLeast(t *testing.T) {
 		t.Run(tc.version+" >= "+tc.minimum, func(t *testing.T) {
 			if got := VersionAtLeast(tc.version, tc.minimum); got != tc.want {
 				t.Fatalf("VersionAtLeast(%q, %q) = %t, want %t", tc.version, tc.minimum, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFullMatrix(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{value: "", want: false},
+		{value: "subset", want: false},
+		{value: "0", want: false},
+		{value: "full", want: true},
+		{value: "FULL", want: true},
+		{value: " all ", want: true},
+		{value: "1", want: true},
+		{value: "true", want: true},
+		{value: "yes", want: true},
+	} {
+		t.Run("value="+tc.value, func(t *testing.T) {
+			t.Setenv(FullMatrixEnv, tc.value)
+			if got := FullMatrix(); got != tc.want {
+				t.Fatalf("FullMatrix() with %s=%q = %t, want %t", FullMatrixEnv, tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRepresentativeVersions(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		versions []string
+		want     []string
+	}{
+		{
+			name:     "oldest first workspaces newest",
+			versions: []string{"3.8.1", "3.9.0", "3.10.1", "3.11.1", "3.18.0"},
+			want:     []string{"3.8.1", "3.10.1", "3.18.0"},
+		},
+		{
+			name:     "already representative",
+			versions: []string{"3.8.1", "3.10.1", "3.18.0"},
+			want:     []string{"3.8.1", "3.10.1", "3.18.0"},
+		},
+		{
+			name:     "single release",
+			versions: []string{"3.18.0"},
+			want:     []string{"3.18.0"},
+		},
+		{
+			name:     "no workspaces-capable release",
+			versions: []string{"3.8.1", "3.9.0"},
+			want:     []string{"3.8.1", "3.9.0"},
+		},
+		{
+			name:     "two releases",
+			versions: []string{"3.8.1", "3.18.0"},
+			want:     []string{"3.8.1", "3.18.0"},
+		},
+		{
+			name:     "empty",
+			versions: nil,
+			want:     nil,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RepresentativeVersions(tc.versions)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("RepresentativeVersions(%v) = %v, want %v", tc.versions, got, tc.want)
 			}
 		})
 	}

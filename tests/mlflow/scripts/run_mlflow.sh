@@ -36,6 +36,12 @@ ENABLE_WORKSPACES=""
 if [[ "${MLFLOW_ENABLE_WORKSPACES:-false}" == "true" ]]; then
     ENABLE_WORKSPACES="--enable-workspaces"
 fi
+# `mlflow server` defaults to 4 gunicorn workers. Tests pass 1: the server is
+# single-client, and fewer workers means a shorter startup.
+WORKERS=""
+if [[ -n "${MLFLOW_WORKERS:-}" ]]; then
+    WORKERS="--workers ${MLFLOW_WORKERS}"
+fi
 
 # True for filesystem paths; false for remote/proxy URIs (s3://, mlflow-artifacts:/, …).
 is_local_path() {
@@ -157,7 +163,7 @@ log_to_file "Backend store URI: ${BACKEND_URI}"
 log_to_file "Default artifact root: ${DEFAULT_ARTIFACT_ROOT}"
 log_to_file "Artifacts destination: ${ARTIFACTS_DESTINATION}"
 log_to_file "Enable workspaces: ${MLFLOW_ENABLE_WORKSPACES:-false}"
-log_to_file "Command: mlflow server --host ${HOST} --port ${PORT} ${ENABLE_WORKSPACES} --backend-store-uri ${BACKEND_URI} --default-artifact-root ${DEFAULT_ARTIFACT_ROOT} --artifacts-destination ${ARTIFACTS_DESTINATION}"
+log_to_file "Command: mlflow server --host ${HOST} --port ${PORT} ${ENABLE_WORKSPACES} ${WORKERS} --backend-store-uri ${BACKEND_URI} --default-artifact-root ${DEFAULT_ARTIFACT_ROOT} --artifacts-destination ${ARTIFACTS_DESTINATION}"
 
 # Log to file only — do not write server output to stdout. Background processes that
 # keep stdout open will cause "make start-mlflow" (and go test exec) to hang waiting
@@ -166,6 +172,7 @@ mlflow server \
     --host "$HOST" \
     --port "$PORT" \
     ${ENABLE_WORKSPACES} \
+    ${WORKERS} \
     --backend-store-uri "$BACKEND_URI" \
     --default-artifact-root "$DEFAULT_ARTIFACT_ROOT" \
     --artifacts-destination "$ARTIFACTS_DESTINATION" \
@@ -176,7 +183,11 @@ echo "${MLFLOW_PID}" > "${PID_FILE}"
 
 # Function to check if server is ready
 wait_for_server() {
-    local max_attempts=40  # 20 seconds with 0.5 second intervals
+    # Readiness is polled every 0.1s: the server is usually healthy within a few
+    # hundred milliseconds of `mlflow server` starting, and a 0.5s poll added
+    # ~0.25s to every case of the version matrix. The attempt budget keeps the
+    # overall limit at ~20 seconds.
+    local max_attempts=200
     local attempt=0
     local server_url="http://$HOST:$PORT"
 
@@ -215,7 +226,7 @@ wait_for_server() {
         fi
 
         attempt=$((attempt + 1))
-        sleep 0.5
+        sleep 0.1
     done
 
     echo -e "${RED}❌ Timeout: Server did not become ready within 20 seconds${NC}"
