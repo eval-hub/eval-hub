@@ -1,14 +1,21 @@
 local test = import 'test.libsonnet';
 local baseModel = test.model();
-local authSecretRef = test.env('GUIDELLM_MODEL_AUTH_SECRET_REF');
+local modelUrlOverride = test.env('GUIDELLM_MODEL_URL', '');
+local guidellmModelUrl = if modelUrlOverride != '' then modelUrlOverride else baseModel.url;
+local authSecretRef = test.env('GUIDELLM_MODEL_AUTH_SECRET_REF', '');
+// Reuse the default model credential only with its endpoint; custom URLs need their own auth ref.
+local guidellmAuth =
+  if authSecretRef != '' then {
+    auth: {
+      secret_ref: authSecretRef,
+    },
+  } else if modelUrlOverride == '' && std.objectHas(baseModel, 'auth') then {
+    auth: baseModel.auth,
+  } else {};
 local guidellmModel = {
-  url: test.env('GUIDELLM_MODEL_URL', baseModel.url),
+  url: guidellmModelUrl,
   name: baseModel.name,
-} + if authSecretRef != '' then {
-  auth: {
-    secret_ref: authSecretRef,
-  },
-} else {};
+} + guidellmAuth;
 
 test.mergeOptional(
   {

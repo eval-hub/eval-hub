@@ -137,9 +137,9 @@ type scenarioConfig struct {
 	matchedLogRecord *logspb.LogRecord
 
 	// MLflow artifact fetching
-	mlflowArtifactBody      []byte
-	mlflowArtifactError     error
-	mlflowArtifactFiles     map[string]int64
+	mlflowArtifactBody  []byte
+	mlflowArtifactError error
+	mlflowArtifactFiles map[string]int64
 
 	// OCI manifest fetching
 	ociManifestBody       []byte
