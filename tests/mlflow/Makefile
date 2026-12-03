@@ -1,4 +1,4 @@
-.PHONY: help clean init-python install-mlflow start-mlflow stop-mlflow cls test-godog-server test-unit-server test-unit-server-fast
+.PHONY: help clean clean-venvs init-python install-mlflow start-mlflow stop-mlflow cls test-godog-server test-unit-server test-unit-server-fast
 
 # Local Python environment (uv). Isolated from the repo-root .venv used for FVT.
 VENV_DIR ?= .venv
@@ -60,6 +60,10 @@ clean: ## Remove bin/ artifacts (DB, logs, mlruns, mlartifacts)
 	@echo "🧹 Cleaning up MLflow server..."
 	@rm -fr bin
 	@rm -fr mlartifacts
+
+clean-venvs: ## Remove the version-scoped virtualenvs the Go tests create (.venv-<version>)
+	@echo "🧹 Removing version-scoped MLflow virtualenvs..."
+	@rm -fr $(VENV_DIR)-*
 
 init-python: ## Create a local Python virtualenv with uv (required before install-mlflow)
 	@if ! command -v uv >/dev/null 2>&1; then \

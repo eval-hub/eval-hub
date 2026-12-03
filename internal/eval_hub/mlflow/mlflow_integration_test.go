@@ -131,9 +131,9 @@ func TestMLFlowIntegration(t *testing.T) {
 	logger := testLogger()
 	versions, cases := mlflowIntegrationCases(t, logger)
 
-	// Install each release once, up front: the shared tests/mlflow/.venv holds a
-	// single MLflow version at a time. Servers started afterwards only read the
-	// venv, so they can run concurrently.
+	// Install each release into its own version-scoped venv, up front: a venv holds
+	// a single MLflow distribution, so releases cannot share one. Servers started
+	// afterwards only read their own venv, so they can run concurrently.
 	for _, version := range versions {
 		testutil.EnsureVersion(t, version, logger)
 	}

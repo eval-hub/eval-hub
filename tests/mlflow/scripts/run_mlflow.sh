@@ -111,6 +111,17 @@ echo -e "  ${YELLOW}Default Artifact Root:${NC} $DEFAULT_ARTIFACT_ROOT"
 echo -e "  ${YELLOW}Artifacts Destination:${NC} $ARTIFACTS_DESTINATION"
 echo ""
 
+# MLFLOW_SKIP_INSTALL=true means the caller has already installed this exact release
+# into VENV_DIR: the Go test harness installs each version into its own venv and
+# then starts it without writing the venv. Falling back to an ambient `mlflow` on
+# PATH would silently run a different release, so fail instead of starting the wrong
+# version.
+if [[ "${MLFLOW_SKIP_INSTALL:-false}" == "true" ]] && [ ! -x "${VENV_DIR}/bin/mlflow" ]; then
+    echo -e "${RED}❌ MLFLOW_SKIP_INSTALL=true but ${VENV_DIR}/bin/mlflow is missing.${NC}"
+    echo -e "${YELLOW}   Install this release into the venv first: make install-mlflow MLFLOW_VERSION=${MLFLOW_VERSION:-} VENV_DIR=${VENV_DIR}${NC}"
+    exit 1
+fi
+
 # Check if MLflow is installed in the venv (or on PATH)
 if ! command -v mlflow &> /dev/null; then
     echo -e "${YELLOW}⚠️  MLflow not found. Run 'make install-mlflow' first.${NC}"

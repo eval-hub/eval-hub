@@ -42,16 +42,6 @@ jobs:
       with:
         python-version: '3.12'
 
-    - name: Cache the MLflow test virtualenv
-      # TestMLFlowIntegration installs each release into tests/mlflow/.venv; the
-      # cache keeps those installs off the critical path. Keyed on the version
-      # list and installer so a matrix or pin change rebuilds it. uv's own wheel
-      # cache is handled by astral-sh/setup-uv above.
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: tests/mlflow/.venv
-        key: mlflow-venv-${{ runner.os }}-py3.12-${{ hashFiles('tests/mlflow/testutil/versions.go', 'tests/mlflow/scripts/download_mlflow.sh', 'tests/mlflow/Makefile') }}
-
     - name: Install dependencies
       run: make install-deps
 
@@ -118,6 +108,8 @@ jobs:
     # case), so the full matrix runs on pushes to main/develop and on release tags
     # instead of on every pull request. Pull requests and `make test` cover the
     # representative subset; run `make test-mlflow-matrix` to reproduce this job.
+    # The per-release virtualenvs are not cached: one venv per release costs ~500 MB,
+    # and uv's wheel cache (astral-sh/setup-uv) already avoids re-downloading.
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
@@ -147,12 +139,6 @@ jobs:
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: '3.12'
-
-    - name: Cache the MLflow test virtualenv
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: tests/mlflow/.venv
-        key: mlflow-venv-${{ runner.os }}-py3.12-${{ hashFiles('tests/mlflow/testutil/versions.go', 'tests/mlflow/scripts/download_mlflow.sh', 'tests/mlflow/Makefile') }}
 
     - name: Install dependencies
       run: make install-deps

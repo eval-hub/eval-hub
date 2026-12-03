@@ -556,10 +556,11 @@ test-help: ## Display Go test flags documentation
 ## ------------------------------------------------------------------------------------------------
 
 .PHONY: test-scripts
-test-scripts: ## Run the Python regression tests for the development scripts (scripts/*.py)
+test-scripts: ## Run the Python regression tests for the development and MLflow scripts
 	@echo "Running development script regression tests..."
 	$(call require-python,test-scripts)
 	@$(PYTHON) -m unittest discover -s scripts -v
+	@$(PYTHON) -m unittest discover -s tests/mlflow/scripts -v
 	@echo "Development script regression tests complete"
 
 SERVER_URL ?= http://localhost:8080

@@ -38,20 +38,30 @@ const (
 	healthTimeout  = 30 * time.Second
 	healthInterval = 500 * time.Millisecond
 
+	// DefaultVenvDir is the virtualenv the scripts use by default and the venv a
+	// manual `make start-mlflow` works with. Test servers never use it: a venv
+	// holds one MLflow distribution at a time, so every release the tests exercise
+	// gets its own DefaultVenvDir-<version> (see VenvDirForVersion).
+	DefaultVenvDir = ".venv"
+
 	// parallelServersEnv bounds how many servers run at once. Each server is a
 	// separate Python process, so the default stays well below the core count.
 	parallelServersEnv     = "MLFLOW_TEST_PARALLEL"
 	defaultParallelServers = 4
 )
 
-// installMu serializes installs into the shared tests/mlflow/.venv. Only the
-// install touches the venv; servers started afterwards only read it, so they can
-// run concurrently on distinct ports.
+// installMu serializes installs, each of which writes one version-scoped
+// virtualenv. Only the install writes a venv; servers started afterwards only read
+// it, so they can run concurrently on distinct ports.
 var installMu sync.Mutex
 
 // ServerOptions configures MLflow server startup (passed to tests/mlflow Makefile targets).
 type ServerOptions struct {
-	Version              string
+	Version string
+	// VenvDir is the virtualenv (relative to tests/mlflow) holding Version's
+	// MLflow install. Empty derives it from Version through VenvDirForVersion, so
+	// two releases never share a venv.
+	VenvDir              string
 	EnableWorkspaces     bool
 	Host                 string
 	Port                 int
@@ -89,21 +99,30 @@ func MaxParallelServers() int {
 	return parallel
 }
 
-// EnsureVersion installs version into the shared tests/mlflow/.venv unless it is
-// already there, so concurrent servers can start without touching the venv.
-// Call it once per version before starting that version's servers: installs are
-// serialized and StartMLFlowServer deliberately does not install.
+// EnsureVersion installs version into its own version-scoped virtualenv (see
+// VenvDirForVersion) unless it is already there, so servers for that version can
+// start without writing the venv. Call it once per version before starting that
+// version's servers: installs are serialized and StartMLFlowServer deliberately
+// does not install.
 func EnsureVersion(t *testing.T, version string, logger *slog.Logger) {
 	t.Helper()
 
-	if version == "" {
-		version = FallbackLatestVersion
-	}
+	EnsureVenv(t, ServerOptions{Version: version, Logger: logger})
+}
+
+// EnsureVenv installs the release described by opts into the virtualenv opts
+// selects, its VenvDir or the one derived from opts.Version. A caller that pins
+// VenvDir on StartMLFlowServer must install through the same options, so the
+// release that is installed is the release that is started.
+func EnsureVenv(t *testing.T, opts ServerOptions) {
+	t.Helper()
+
+	opts = opts.withDefaults()
 
 	dir, err := findMLFlowDir()
 	if err != nil {
-		if logger != nil {
-			logger.Error("Skipping install: MLflow test directory not found", "error", err)
+		if opts.Logger != nil {
+			opts.Logger.Error("Skipping install: MLflow test directory not found", "error", err)
 		}
 		t.Skipf("MLflow test directory not found: %v", err)
 	}
@@ -111,24 +130,24 @@ func EnsureVersion(t *testing.T, version string, logger *slog.Logger) {
 	installMu.Lock()
 	defer installMu.Unlock()
 
-	opts := ServerOptions{Version: version, Logger: logger}
 	if err := runMakeTarget(t, dir, startTimeout, "install-mlflow", opts); err != nil {
-		if logger != nil {
-			logger.Error("Skipping tests: failed to install MLflow", "error", err, "version", version)
+		if opts.Logger != nil {
+			opts.Logger.Error("Skipping tests: failed to install MLflow", "error", err, "version", opts.Version, "venv", opts.VenvDir)
 		}
-		t.Fatalf("failed to install MLflow %s: %v", version, err)
+		t.Fatalf("failed to install MLflow %s into %s: %v", opts.Version, opts.VenvDir, err)
 	}
 }
 
-// StartMLFlowServer installs (if needed) and starts MLflow via make start-mlflow.
+// StartMLFlowServer starts MLflow via make start-mlflow, in the virtualenv that
+// holds opts.Version's install.
 // The assigned port is probed first: when another process already holds it, the
 // next free port is used and the switch is logged. A probe cannot reserve the
 // port, so a start that loses it to another process in the meantime is retried on
 // the next free port instead of failing the test.
 //
 // The version must already be installed (see EnsureVersion): the start only reads
-// the shared venv and takes a per-port lock, so servers for different ports can
-// run concurrently.
+// that version's virtualenv and takes a per-port lock, so servers for different
+// versions and ports can run concurrently.
 // Server start or health-check failures fail the test (t.Fatalf). If the
 // tests/mlflow directory cannot be found, the test is skipped (t.Skipf).
 func StartMLFlowServer(t *testing.T, opts ServerOptions) *Server {
@@ -143,7 +162,7 @@ func StartMLFlowServer(t *testing.T, opts ServerOptions) *Server {
 	// base keeps the caller's options: the port is resolved before the storage
 	// paths are derived, so a fallback port gets its own database and artifact
 	// directories on every attempt.
-	base := opts.withConnectionDefaults()
+	base := opts.withConnectionDefaults().withVenvDefault()
 
 	var started ServerOptions
 	for attempt := 1; ; attempt++ {
@@ -210,11 +229,11 @@ func (s *Server) stop(t *testing.T) {
 	}
 }
 
-// withDefaults fills unset options. It is split into connection and storage
+// withDefaults fills unset options. It is split into connection, venv and storage
 // defaults so the port-derived storage paths are only computed once the final
-// (available) port is known.
+// (available) port is known, and the venv is derived from the resolved version.
 func (opts ServerOptions) withDefaults() ServerOptions {
-	return opts.withConnectionDefaults().withStorageDefaults()
+	return opts.withConnectionDefaults().withVenvDefault().withStorageDefaults()
 }
 
 // withConnectionDefaults applies the version, host and port defaults needed to
@@ -230,6 +249,31 @@ func (opts ServerOptions) withConnectionDefaults() ServerOptions {
 		opts.Port = defaultPort
 	}
 	return opts
+}
+
+// withVenvDefault gives the options the virtualenv for their version, so installing
+// and starting always agree on where that release lives.
+func (opts ServerOptions) withVenvDefault() ServerOptions {
+	if opts.VenvDir == "" {
+		opts.VenvDir = VenvDirForVersion(opts.Version)
+	}
+	return opts
+}
+
+// VenvDirForVersion is the virtualenv, relative to tests/mlflow, that holds
+// version's MLflow install: DefaultVenvDir-<version> unless version is empty, in
+// which case DefaultVenvDir is returned.
+//
+// A venv holds exactly one MLflow distribution: installing a second release into
+// the same venv replaces the first, and every server started from it would then run
+// whichever release was installed last, whatever version it was started for. One
+// venv per release is what keeps a concurrent version matrix honest.
+func VenvDirForVersion(version string) string {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return DefaultVenvDir
+	}
+	return DefaultVenvDir + "-" + version
 }
 
 // withStorageDefaults derives the storage paths from opts.Port for callers that
@@ -326,6 +370,7 @@ func (opts ServerOptions) env() []string {
 	}
 	env := []string{
 		"MLFLOW_VERSION=" + opts.Version,
+		"VENV_DIR=" + opts.VenvDir,
 		"MLFLOW_HOST=" + opts.Host,
 		"MLFLOW_PORT=" + strconv.Itoa(opts.Port),
 		"MLFLOW_BACKEND_STORE_URI=" + opts.BackendStoreURI,
@@ -335,8 +380,9 @@ func (opts ServerOptions) env() []string {
 		"MLFLOW_TRACKING_URI=" + fmt.Sprintf("http://%s:%d", opts.Host, opts.Port),
 		"MLFLOW_LOCK_FILE=" + opts.LockFile,
 	}
-	// The harness installs each version once with EnsureVersion, so a start must
-	// not touch the shared venv: only then can servers run concurrently.
+	// The harness installs each version into that version's own venv with
+	// EnsureVersion, so a start must not write a venv: only then can servers for
+	// different releases run concurrently without replacing each other.
 	env = append(env, "MLFLOW_SKIP_INSTALL=true")
 	if opts.Workers > 0 {
 		env = append(env, fmt.Sprintf("MLFLOW_WORKERS=%d", opts.Workers))
