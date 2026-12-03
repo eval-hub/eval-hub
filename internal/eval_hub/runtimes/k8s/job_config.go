@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/shared"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	"github.com/google/uuid"
 	corev1 "k8s.io/api/core/v1"
@@ -39,6 +41,7 @@ const (
 )
 
 type jobConfig struct {
+	generationGuardrails     *config.GenerationGuardrailsConfig
 	jobID                    string
 	resourceGUID             string
 	namespace                string
@@ -353,7 +356,22 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 
 	resourceGUID := uuid.NewString()
 
+	var generationGuardrails *config.GenerationGuardrailsConfig
+	if generation.IsJob(&evaluation.EvaluationJobConfig) {
+		snapshot, err := generation.ConfigFromJob(&evaluation.EvaluationJobConfig)
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.Guardrails != nil && snapshot.Guardrails.Mode == guardrails.Required {
+			settings, ready := serviceConfig.Generation.EffectiveGuardrails()
+			if !ready || settings.Mode != guardrails.Required || settings.Policy.Version != snapshot.Guardrails.PolicyVersion {
+				return nil, fmt.Errorf("generation guardrail deployment settings no longer match the admitted policy")
+			}
+			generationGuardrails = &settings
+		}
+	}
 	out := &jobConfig{
+		generationGuardrails:       generationGuardrails,
 		jobID:                      evaluation.Resource.ID,
 		resourceGUID:               resourceGUID,
 		namespace:                  namespace,

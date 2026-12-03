@@ -239,6 +239,13 @@ func buildRuntimeContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]
 	return volumes, volumeMounts
 }
 
+const (
+	guardrailCredentialsVolumeName = "generation-guardrails"
+	guardrailsMountDir             = "/var/run/secrets/evalhub/guardrails"
+	guardrailJWTFileName           = "service-account.jwt"
+	guardrailCAKey                 = "ca-bundle.crt"
+)
+
 func buildSidecarContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]corev1.Volume, []corev1.VolumeMount) {
 	volumes := []corev1.Volume{
 		{
@@ -285,6 +292,29 @@ func buildSidecarContainerVolumesAndMounts(configMap string, cfg *jobConfig) ([]
 			Name:      terminationFileVolumeName,
 			MountPath: adapterTerminationSharedMountPath,
 		},
+	}
+
+	if safety := cfg.generationGuardrails; safety != nil {
+		// Let a missing CA reach the worker as a pollable guardrail failure.
+		optional := true
+		expiration := int64(600)
+		volumes = append(volumes, corev1.Volume{
+			Name: guardrailCredentialsVolumeName,
+			VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+				Sources: []corev1.VolumeProjection{
+					{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+						Audience: safety.Endpoint, ExpirationSeconds: &expiration, Path: guardrailJWTFileName,
+					}},
+					{ConfigMap: &corev1.ConfigMapProjection{
+						LocalObjectReference: corev1.LocalObjectReference{Name: safety.CAConfigMap},
+						Items:                []corev1.KeyToPath{{Key: guardrailCAKey, Path: guardrailCAKey}}, Optional: &optional,
+					}},
+				},
+			}},
+		})
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{
+			Name: guardrailCredentialsVolumeName, MountPath: guardrailsMountDir, ReadOnly: true,
+		})
 	}
 
 	serviceCAConfigMap := cfg.serviceCAConfigMap

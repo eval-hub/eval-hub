@@ -3,7 +3,7 @@
   "info": {
     "title": "Eval Hub",
     "description": "API REST server for evaluation backend orchestration",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "contact": {
       "name": "API Support"
     },
@@ -7484,6 +7484,8 @@
               "prompt_injection",
               "exfiltration",
               "topic_relevance",
+              "unsupported_language",
+              "unsafe_output",
               "unsupported_capability"
             ],
             "description": "Required when code is guardrails_rejected; absent for other error codes."
