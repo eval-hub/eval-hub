@@ -175,7 +175,7 @@ example `bin/mlflow_3_16_1_workspaces.log`) and structured test logs to
 
 | Script | Role |
 |--------|------|
-| `scripts/download_mlflow.sh` | Installs MLflow into `$(VENV_DIR)` via `uv pip install` |
+| `scripts/download_mlflow.sh` | Installs MLflow plus the pinned dependencies (see the pin comments in the script) into `$(VENV_DIR)` via `uv pip install`; skipped only when the venv already holds the requested release **and** the current pin set |
 | `scripts/run_mlflow.sh` | Starts `mlflow server`, waits for `/health`, logs to `bin/mlflow.log` |
 | `scripts/stop_mlflow.sh` | Stops background MLflow server processes on `MLFLOW_PORT`, killing only processes verified as that port's MLflow server |
 
