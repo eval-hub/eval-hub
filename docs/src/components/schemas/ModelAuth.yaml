@@ -3,4 +3,17 @@ description: The model authentication configuration
 properties:
   secret_ref:
     type: string
-    description: The reference to the secret containing the model authentication credentials
+    description: >-
+      Name of the Secret containing model credentials and optional role endpoints.
+      For example, judge_url defines a judge endpoint and judge_api-key or
+      judge_sa_token provides the matching credential reference.
+      When model.url is omitted, a Secret with role endpoints enables the model
+      proxy. Each non-empty <role>_url must be an absolute HTTP or HTTPS URL with
+      a host and must have a corresponding <role>_api-key or <role>_sa_token
+      entry, and each role credential must have a non-blank endpoint.
+      Job setup fails if a pair is incomplete or the referenced Secret is missing.
+      Blank role URLs are omitted from the adapter's projected Secret.
+      The adapter's credential reference selects the endpoint by role.
+      In this mode, an empty <role>_api-key sends the request without an
+      Authorization header. An empty <role>_sa_token uses the job's service
+      account token.

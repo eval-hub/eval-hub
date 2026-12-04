@@ -196,9 +196,46 @@ get:
                         parameter: judge_model
                         message: supply a judge model name and configure its connection before running.
                   actions:
+                    - name: guardrails_check
+                      outcome: success
+                      started_at: '2026-10-29T12:00:05.120Z'
+                      duration_ms: 8
                     - name: search_benchmarks
                       outcome: success
-                      summary: Visible benchmark catalog search completed.
+                      started_at: '2026-10-29T12:00:05.130Z'
+                      duration_ms: 12
+                    - name: model_call
+                      outcome: success
+                      started_at: '2026-10-29T12:00:05.145Z'
+                      duration_ms: 1840
+                    - name: get_provider_details
+                      outcome: success
+                      started_at: '2026-10-29T12:00:07.010Z'
+                      duration_ms: 4
+                    - name: model_call
+                      outcome: success
+                      started_at: '2026-10-29T12:00:07.018Z'
+                      duration_ms: 920
+                    - name: validate_proposal
+                      outcome: success
+                      started_at: '2026-10-29T12:00:07.020Z'
+                      duration_ms: 15
+                    - name: resolve_runtime_requirements
+                      outcome: success
+                      started_at: '2026-10-29T12:00:07.040Z'
+                      duration_ms: 2
+                    - name: calibrate_proposal
+                      outcome: success
+                      started_at: '2026-10-29T12:00:07.045Z'
+                      duration_ms: 7
+                    - name: finalize_proposal
+                      outcome: success
+                      started_at: '2026-10-29T12:00:07.060Z'
+                      duration_ms: 1
+                    - name: guardrails_output_check
+                      outcome: success
+                      started_at: '2026-10-29T12:00:07.062Z'
+                      duration_ms: 31
             failed_guardrail_rejected:
               summary: Input rejected by the guardrail gate after admission
               value:

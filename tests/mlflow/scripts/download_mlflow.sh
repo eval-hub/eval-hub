@@ -63,16 +63,62 @@ ANYIO_PIN="anyio<4.15"
 # SQLAlchemy 2.1+ removed FallbackAsyncAdaptedQueuePool; MLflow 3.8.x still imports it
 # and dies on startup (backend store init). MLflow only declares sqlalchemy<3.
 SQLALCHEMY_PIN="sqlalchemy<2.1"
+# opentelemetry-api 1.46 made LoggerProvider.get_logger() keyword-only, but the
+# FastAPI telemetry middleware that `mlflow server` serves through still passes
+# version/logger-provider positionally, so every request (including /health)
+# raises TypeError and returns 500. The server stays up but never turns healthy,
+# which fails the 3.8.x/3.10.x integration cases. 0.165.1 (the fastapi MLflow's
+# fastapi<1 allows) needs opentelemetry-api>=1.44, so 1.45.x still satisfies it.
+# opentelemetry-sdk is pinned too: it requires an exact opentelemetry-api match.
+OTEL_API_PIN="opentelemetry-api<1.46"
+OTEL_SDK_PIN="opentelemetry-sdk<1.46"
+PINS=("${ANYIO_PIN}" "${SQLALCHEMY_PIN}" "${OTEL_API_PIN}" "${OTEL_SDK_PIN}")
+
+# The pin set is recorded in the venv. A venv built before a pin was added still
+# holds the incompatible dependency (for example opentelemetry-api 1.46), so it
+# must be reinstalled rather than reused: otherwise the install reports success
+# and the server keeps returning 500 from /health.
+PIN_STAMP="$(printf '%s\n' "${PINS[@]}" | LC_ALL=C sort | tr '\n' ' ')"
+PIN_STAMP_FILE="${VENV_DIR}/.mlflow-pins"
+
+# Report the installed distribution version without importing mlflow, which costs
+# ~0.7s and would dominate this script when nothing needs installing. uv pip show
+# exits non-zero when the package is absent, which is not an error here: an empty
+# venv, the normal state on a cold CI runner, only means nothing is installed.
+installed_mlflow_version() {
+    uv pip show --python "${PYTHON}" mlflow 2>/dev/null | awk '/^Version:/ {print $2; exit}' || true
+}
+
+# Report whether this venv was last installed with the pins above.
+pinned_dependencies_current() {
+    [ -f "${PIN_STAMP_FILE}" ] && [ "$(cat "${PIN_STAMP_FILE}")" == "${PIN_STAMP}" ]
+}
+
+# The version matrix runs one case per release, so the same version is requested
+# repeatedly. Skipping a satisfied install saves ~1s per repeat; a version switch
+# or a changed pin set still installs. MLFLOW_FORCE_INSTALL=true reinstalls
+# regardless.
+if [[ -n "${REQUESTED_VERSION}" && "${MLFLOW_FORCE_INSTALL:-false}" != "true" ]]; then
+    INSTALLED_VERSION="$(installed_mlflow_version)"
+    if [[ "${INSTALLED_VERSION}" == "${REQUESTED_VERSION}" ]]; then
+        if pinned_dependencies_current; then
+            echo "✅ MLflow ${REQUESTED_VERSION} is already installed in ${VENV_DIR} with the current dependency pins; skipping install"
+            echo "   Set MLFLOW_FORCE_INSTALL=true to reinstall."
+            exit 0
+        fi
+        echo "🔁 MLflow ${REQUESTED_VERSION} in ${VENV_DIR} predates the current dependency pins; reinstalling"
+    fi
+fi
 
 if [[ -n "${REQUESTED_VERSION}" ]]; then
-    uv pip install --python "${PYTHON}" "mlflow==${REQUESTED_VERSION}" "${ANYIO_PIN}" "${SQLALCHEMY_PIN}"
+    uv pip install --python "${PYTHON}" "mlflow==${REQUESTED_VERSION}" "${PINS[@]}"
 else
-    uv pip install --python "${PYTHON}" mlflow "${ANYIO_PIN}" "${SQLALCHEMY_PIN}"
+    uv pip install --python "${PYTHON}" mlflow "${PINS[@]}"
 fi
 
 if [ -x "${VENV_DIR}/bin/mlflow" ]; then
     # mlflow --version prints "mlflow, version X.Y.Z"; compare the package version exactly.
-    MLFLOW_INSTALLED_VERSION=$("${PYTHON}" -c "import mlflow; print(mlflow.__version__)")
+    MLFLOW_INSTALLED_VERSION="$(installed_mlflow_version)"
     echo "✅ MLflow installed successfully!"
     echo "   Version: ${MLFLOW_INSTALLED_VERSION}"
     if [[ -n "${REQUESTED_VERSION}" ]] && [[ "${MLFLOW_INSTALLED_VERSION}" != "${REQUESTED_VERSION}" ]]; then
@@ -81,6 +127,8 @@ if [ -x "${VENV_DIR}/bin/mlflow" ]; then
         echo "   Another install may have raced on ${VENV_DIR}; retry with the lock held."
         exit 1
     fi
+    # Stamped last, so a raced or failed install never looks reusable to the next run.
+    printf '%s' "${PIN_STAMP}" > "${PIN_STAMP_FILE}"
     echo ""
     echo "🎉 MLflow is ready to use!"
     echo "   Run 'make start-mlflow' to start the server"

@@ -81,7 +81,7 @@ benchmarks:
           capabilities: [embeddings]
       test_data:
         requirement: required
-        accepted_types: [data_set]
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - answer_relevancy
       - context_precision
@@ -118,7 +118,7 @@ benchmarks:
           capabilities: [embeddings]
       test_data:
         requirement: required
-        accepted_types: [data_set]
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - answer_relevancy
       - context_precision
