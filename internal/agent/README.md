@@ -55,16 +55,20 @@ one user message. Each model request also includes the registered tool definitio
   when it needs more evidence, and return one JSON proposal. The proposal
   includes a rationale and short reasons for selected and considered-but-rejected
   benchmarks. EvalHub handles calibration and supplies catalog-backed defaults.
-  [System prompt](../eval_hub/generation/orchestration/runner.go#L203) ·
+  [System prompt](../eval_hub/generation/orchestration/runner.go#L231) ·
   [Shared domain guidance](../collectiondesign/guidance.md?plain=1#L28)
 - **Remaining budget (system).** The runner updates the model call, iteration,
-  tool call, and estimated token limits before each model request. The message
-  asks the model to return a concise proposal once it has enough evidence.
-  [Budget template](loop/runner.go#L542) · [Per-request update](loop/runner.go#L358)
+  tool call, estimated token, and wall clock limits before each model request.
+  The message asks the model to return a concise proposal once it has enough
+  evidence and to finalize with the evidence it already has when 30 seconds or
+  less remain.
+  [Budget template](loop/runner.go#L548) · [Per-request update](loop/runner.go#L358)
 - **Job input (user).** EvalHub builds this JSON message for each job from the
-  evaluation goal, optional collection name and description, provider filter,
-  benchmark limit, strictness, and an initial page of eligible catalog evidence.
-  [Job input assembly](../eval_hub/generation/orchestration/runner.go#L179)
+  screened evaluation goal, provider filter, benchmark limit, strictness, and
+  an initial page of eligible catalog evidence. EvalHub applies any requested
+  collection name and description during validation and screens them with the
+  proposal before publishing it.
+  [Job input assembly](../eval_hub/generation/orchestration/runner.go#L205)
 - **Catalog tools (`tools`).** Fixed descriptions and argument schemas explain
   how to use `search_benchmarks`, `get_provider_details`, and `list_collections`.
   The model can choose which tools to call through `tool_choice: "auto"`.
@@ -72,7 +76,7 @@ one user message. Each model request also includes the registered tool definitio
 - **Draft correction (user).** If validation rejects a draft, EvalHub sends
   structured findings and asks for a complete replacement JSON proposal. The
   runner allows up to two corrections within the job budget.
-  [Correction template](../eval_hub/generation/orchestration/runner.go#L309) ·
+  [Correction template](../eval_hub/generation/orchestration/runner.go#L348) ·
   [Follow-up message](loop/runner.go#L151)
 
 ## Budgets and progress
@@ -91,7 +95,7 @@ The shipped defaults are:
 | Effort | Iterations | Model calls | Tool calls | Total accounted tokens | Output tokens per response | Duration |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | low | 8 | 8 | 24 | 32,768 | 2,048 | 2 minutes |
-| standard | 20 | 20 | 60 | 131,072 | 4,096 | 2 minutes |
+| standard | 20 | 20 | 60 | 131,072 | 4,096 | 5 minutes |
 | high | 40 | 40 | 120 | 524,288 | 8,192 | 10 minutes |
 
 These are library defaults; the service can replace them with validated,
@@ -114,11 +118,12 @@ Terminal generation records are visible for 24 hours by default. Set
 that window. See [resource maintenance](../../ARCHITECTURE.md#resource-maintenance-internaleval_hubmaintenance)
 for the separate schedule that removes expired records from storage.
 
-The loop tells the model its remaining call, turn, tool, and token budget. This
-is guidance only: the loop enforces the immutable snapshot, caps each response,
-and stops before dispatching a tool batch when no final model turn remains. A
-complete final response returned within budget can succeed at the last allowed
-call. If the budget or deadline expires before a final response, the loop
+The loop tells the model its remaining calls, turns, tools, tokens, and time.
+The suggestion to finalize with 30 seconds left is guidance. The loop enforces
+the immutable budget snapshot, caps each response, and stops before dispatching
+a tool batch when no final model turn remains. A complete final response
+returned within budget can succeed at the last allowed call. If the budget or
+deadline expires before a final response, the loop
 returns `ErrBudgetExceeded`; it does not return an incomplete proposal as a
 success. Callers perform domain validation and trusted finalization on a
 complete response.

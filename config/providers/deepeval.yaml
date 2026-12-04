@@ -16,7 +16,7 @@ runtime:
   local: null
 
 benchmarks:
-  - id: deepeval-faithfulness
+  - id: faithfulness
     name: Faithfulness
     description: >
       Tests if LLM output is faithful to the provided context. Measures whether
@@ -25,7 +25,12 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [rag, grounding_discipline]
     modalities: [text]
-    evaluation_targets: [rag_system]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [rag_system]
+      test_data:
+        requirement: required
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - faithfulness_score
       - claims_count
@@ -40,7 +45,7 @@ benchmarks:
     pass_criteria:
       threshold: 0.5
 
-  - id: deepeval-relevancy
+  - id: relevancy
     name: Answer Relevancy
     description: >
       Tests if LLM output is relevant to the input query. Evaluates whether the
@@ -49,7 +54,12 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [rag]
     modalities: [text]
-    evaluation_targets: [rag_system]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [rag_system]
+      test_data:
+        requirement: required
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - relevancy_score
     tags:
@@ -62,7 +72,7 @@ benchmarks:
     pass_criteria:
       threshold: 0.5
 
-  - id: deepeval-hallucination
+  - id: hallucination
     name: Hallucination
     description: >
       Tests for hallucinated content in LLM output. Detects statements that are
@@ -71,7 +81,12 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [grounding_discipline]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: required
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - hallucination_score
       - hallucination_detected
@@ -85,7 +100,7 @@ benchmarks:
     pass_criteria:
       threshold: 0.3
 
-  - id: deepeval-correctness
+  - id: correctness
     name: Correctness
     description: >
       Tests factual correctness of LLM answers against expected output.
@@ -94,7 +109,12 @@ benchmarks:
     domains: [instruction_and_output_reliability]
     tasks: [answer_correctness]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: required
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - correctness_score
     tags:
@@ -107,7 +127,7 @@ benchmarks:
     pass_criteria:
       threshold: 0.5
 
-  - id: deepeval-summarization
+  - id: summarization
     name: Summarization
     description: >
       Tests summarization quality of LLM output. Evaluates alignment with
@@ -116,7 +136,12 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [summarization]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      test_data:
+        requirement: required
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - summarization_score
     tags:

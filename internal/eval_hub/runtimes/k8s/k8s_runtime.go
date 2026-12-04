@@ -530,9 +530,12 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 		"mlflow_ca_bundle_configmap", jobConfig.mlflowCABundleConfigMap,
 		"eval_hub_url", jobConfig.evalHubURL,
 	)
-	// When a model URL is present, redirect the adapter through the sidecar model proxy so
-	// all model traffic (open and authenticated) flows through the sidecar. For pre-recorded-data
-	// jobs the model URL is empty and the entire model proxy / auth pipeline is skipped.
+	// A primary model URL gives the sidecar a default target for all model requests.
+	// With no primary URL, non-empty <role>_url keys such as judge_url and sdg_url
+	// enable routing by credential reference. Each role URL requires a matching
+	// <role>_api-key or <role>_sa_token key. An empty API key sends no Authorization
+	// header, and an empty SA token entry uses the job's service-account token.
+	// Without a role URL, a job with no primary URL skips the model proxy.
 	var secretInfo modelSecretInfo
 	if jobConfig.modelTargetURL != "" {
 		rewrittenModelURL, err := rewriteModelURLForSidecar(jobConfig.sidecarBaseURL, jobConfig.modelTargetURL)
@@ -556,6 +559,47 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 			if !secretInfo.hasCredentialKeys {
 				logger.Info("model credential secret has no proxy-injectable keys; sidecar proxy active for SA token")
 			}
+		}
+	} else if jobConfig.modelAuthSecretRef != "" {
+		roleSecretInfo, err := inspectModelSecret(ctx, jobConfig.namespace, jobConfig.modelAuthSecretRef, r.helper)
+		if err != nil {
+			return fmt.Errorf("job %s benchmark %s: reading model auth secret: %w", evaluation.Resource.ID, benchmarkID, err)
+		}
+		if missing := missingModelRoleURLKeys(roleSecretInfo.data); len(missing) > 0 {
+			return fmt.Errorf("job %s benchmark %s: model auth secret %q is missing non-blank role endpoints: %s",
+				evaluation.Resource.ID, benchmarkID, jobConfig.modelAuthSecretRef, strings.Join(missing, ", "))
+		}
+		switch {
+		case !hasModelRoleURL(roleSecretInfo.data):
+			logger.Info("Model auth Secret has no role URL and job has no model URL; model proxy disabled",
+				"benchmark_id", benchmarkID, "secret", jobConfig.modelAuthSecretRef)
+			jobConfig.modelAuthSecretRef = ""
+		default:
+			for key, value := range roleSecretInfo.data {
+				if !strings.HasSuffix(key, modelURLSuffix) || strings.TrimSpace(string(value)) == "" {
+					continue
+				}
+				endpoint, err := url.Parse(strings.TrimSuffix(strings.TrimSpace(string(value)), "/"))
+				if err != nil || endpoint.Hostname() == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
+					return fmt.Errorf("job %s benchmark %s: model auth secret %q key %q must contain an absolute HTTP or HTTPS URL with a host",
+						evaluation.Resource.ID, benchmarkID, jobConfig.modelAuthSecretRef, key)
+				}
+			}
+			if incomplete := incompleteModelRoleURLKeys(roleSecretInfo.data); len(incomplete) > 0 {
+				logger.Error("Model auth Secret declares a role URL without a matching credential reference",
+					"benchmark_id", benchmarkID,
+					"secret", jobConfig.modelAuthSecretRef,
+					"unpaired_keys", strings.Join(incomplete, ", "))
+				return fmt.Errorf(
+					"job %s benchmark %s: model auth secret %q declares %s without a matching credential reference: supply a <role>_api-key entry (empty for unauthenticated access) or a <role>_sa_token entry (empty to use the job's service-account token), or remove the unpaired URL",
+					evaluation.Resource.ID, benchmarkID, jobConfig.modelAuthSecretRef, strings.Join(incomplete, ", "))
+			}
+			secretInfo = roleSecretInfo
+			if !jobConfig.generationWorkload {
+				jobConfig.modelInternalRefSecretName = buildK8sName(jobConfig.jobID, jobConfig.resourceGUID, "-model-ref")
+			}
+			logger.Info("Model proxy configured from Secret endpoints for job without a model URL",
+				"benchmark_id", benchmarkID, "secret", jobConfig.modelAuthSecretRef)
 		}
 	}
 	// Build sidecar config after inspecting the model secret so modelInternalRefSecretName is set.

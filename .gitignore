@@ -141,6 +141,9 @@ celerybeat.pid
 .env
 .envrc
 .venv
+# Version-scoped MLflow test virtualenvs created by TestMLFlowIntegration
+# (tests/mlflow/.venv-<version>): each release needs its own venv.
+.venv-*/
 env/
 venv/
 ENV/

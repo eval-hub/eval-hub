@@ -1,0 +1,48 @@
+type: object
+description: |
+  Declarative, machine-readable capability metadata for one benchmark. It
+  describes capability, never values: models, credentials, dataset locations
+  and parameter values stay in the evaluation job.
+
+  The block is declared per benchmark (`benchmarks[].metadata`); a provider has
+  no metadata block of its own and nothing is inherited. The schema is closed,
+  so unknown keys are rejected. A section a block omits means the adapter's
+  documented default path, and a benchmark without a `metadata` block keeps
+  today's behaviour (implicit `target` role, `data_set` accepted, parameters
+  passed through).
+additionalProperties: false
+required:
+  - schema_version
+  - evaluation_targets
+properties:
+  schema_version:
+    type: integer
+    enum: [1]
+    description: >
+      Metadata schema version. Required. A block whose version a consumer does
+      not know is rejected as a whole; it is never partially interpreted.
+  evaluation_targets:
+    type: array
+    minItems: 1
+    items:
+      type: string
+      enum: [model, agent, ai_app, rag_system]
+    description: >
+      Kind of AI entity this benchmark evaluates. Required and benchmark-only;
+      the collection-level answer is the union of its benchmarks' values.
+      `ai_app` and `rag_system` avoid forcing applications and
+      retrieval-augmented pipelines into `agent`.
+  parameters:
+    type: array
+    items:
+      $ref: ./BenchmarkMetadataParameter.yaml
+    description: Parameter schema (not values) for this benchmark.
+  model_roles:
+    type: array
+    items:
+      $ref: ./BenchmarkMetadataModelRole.yaml
+    description: Model roles this benchmark resolves.
+  tokenizer:
+    $ref: ./BenchmarkMetadataTokenizer.yaml
+  test_data:
+    $ref: ./BenchmarkMetadataTestData.yaml

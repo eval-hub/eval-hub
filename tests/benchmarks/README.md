@@ -44,10 +44,10 @@ cluster routes with untrusted certificates. Identity headers are not forwarded t
 
 Default concurrency is **2 evaluation jobs across all providers**. Each job uses
 its fixture deadline (initially five minutes), and the suite has a 30-minute
-deadline. The catalog this checkout deploys is 307 benchmarks, 285 of which
-submit a job (the rest skip for a missing fixture or a missing input), and a full
-sweep can take longer than 30 minutes even with tiny inputs: select a provider or
-benchmark first, or increase the suite deadline deliberately.
+deadline. The number of submitted jobs depends on the discovered catalog and
+fixture prerequisites. A full sweep can take longer than 30 minutes even with
+tiny inputs: select a provider or benchmark first, or increase the suite deadline
+deliberately.
 
 ```bash
 make test-benchmarks BENCHMARK_RUN='TestBenchmarkSmoke/lm_evaluation_harness/arc_easy$'
@@ -579,7 +579,7 @@ also need an endpoint implementing the vLLM completions echo contract
 provides it, and `EVALHUB_LIGHTEVAL_LOGLIKELIHOOD_TOKENIZATION=joint` is the
 adapter fallback for real servers that do not.
 
-For 11 of the 12 dataset-loader failures, the fixtures now use prepared offline data
+The six Pile fixtures use prepared offline data
 and a matching local tokenizer through `test_data_ref.hf`. See
 [offline preparation](offline/README.md) for the build command, runtime
 requirements, and `LM_EVAL_OFFLINE_HF_REPO_ID` / `LM_EVAL_OFFLINE_HF_REVISION`
@@ -602,7 +602,6 @@ queued, are described under **Run** above.
 | --- | --- | --- |
 | LM `blimp` and its 14 `blimp_*` tasks, `truthfulqa_mc1`, `lambada_standard_cloze_yaml` | `Invalid HF URI 'hf://datasets/blimp@<sha>/.huggingface.yaml'. Repository id must be 'namespace/name', got 'blimp'` | Adapter support for lm-eval's legacy bare dataset paths (`blimp`, `truthful_qa`, `lambada`), or prepared offline data as above |
 | LM `humaneval`, `mbpp`, `careqa_open_perplexity` | `module 'huggingface_hub.hf_api' has no attribute 'HfFolder'` | LM Evaluation Harness image dependency pin |
-| LM `humaneval_instruct` | `Evaluation failed: 'humaneval_instruct'` (unregistered task name) | LM Evaluation Harness task/alias resolution |
 | LM `tinyTruthfulQA` | `index 1 is out of bounds for axis 0 with size 1` | LM Evaluation Harness metric that assumes more than the one sample this fixture requests |
 | LM `scrolls_qasper`, `cruxeval_output` | SCROLLS metric cache on a read-only `/test_data`; `confirm_run_unsafe_code` not forwarded | Adapter support (see the Qasper note in `offline/README.md`) |
 | LM `paloma_wikitext_103`, `leaderboard_gpqa`; LightEval `gpqa:diamond`; Inspect `gaia`, `hle` | gated HuggingFace dataset (`Idavidrein/gpqa`, `cais/hle`, …) | Dataset access plus an `hf-token` key in the model auth Secret |

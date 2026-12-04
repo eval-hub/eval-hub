@@ -121,15 +121,19 @@ const (
 	EventToolCallCompleted  EventKind = "tool_call_completed"
 )
 
-// ProgressEvent contains bounded, runner-authored progress. It never contains
-// model prose, prompts, tool arguments, tool results, URLs, or credentials.
+// ProgressEvent contains bounded, runner-authored progress. StartedAt and
+// Duration are set on completed model/tool events and measure the operation
+// itself, excluding progress callback time. Events never contain model prose,
+// prompts, tool arguments, tool results, URLs, or credentials.
 type ProgressEvent struct {
-	At       time.Time
-	Kind     EventKind
-	Call     int
-	ToolName string
-	Outcome  string
-	Summary  string
+	At        time.Time
+	StartedAt time.Time
+	Duration  time.Duration
+	Kind      EventKind
+	Call      int
+	ToolName  string
+	Outcome   string
+	Summary   string
 }
 
 // ProgressFunc receives trusted, bounded lifecycle events.

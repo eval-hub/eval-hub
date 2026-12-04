@@ -399,12 +399,12 @@ start-inspector-mcp:
 
 lint: vet golangci-lint ## Lint the code (go vet + golangci-lint)
 
-# Pinned for the Go toolchain declared in go.mod, currently go 1.27.3: v2.15.0
+# Pinned for the Go toolchain declared in go.mod, currently go 1.27.4: v2.15.0
 # bundles golang.org/x/tools v0.52.0, which understands Go 1.27 export data
 # (version 5). v2.12.2 and v2.13.x predate that support and fail under
-# GOTOOLCHAIN=go1.27.3 with "cannot decode ... export data version 5 is greater
+# GOTOOLCHAIN=go1.27.4 with "cannot decode ... export data version 5 is greater
 # than maximum supported version 4"; v2.14.0 is the oldest release that works, so
-# this pin must not be downgraded below v2.14.0 while go.mod targets go 1.27.3.
+# this pin must not be downgraded below v2.14.0 while go.mod targets go 1.27.4.
 # Keep in sync with .github/workflows/golangci-lint.yml (see AGENTS.md -> Code
 # Quality): bump both when go.mod or this version changes.
 GOLANGCI_LINT_VERSION ?= v2.15.0
@@ -433,10 +433,10 @@ $(GOLANGCI_LINT):
 	@echo "Installing golangci-lint $(GOLANGCI_LINT_VERSION) with $(GO_TOOLCHAIN) into $(dir $(GOLANGCI_LINT))..."
 	GOBIN='$(dir $(GOLANGCI_LINT))' GOTOOLCHAIN=$(GO_TOOLCHAIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
-# Pinned for the Go toolchain declared in go.mod, currently go 1.27.3: v1.9.0
+# Pinned for the Go toolchain declared in go.mod, currently go 1.27.4: v1.9.0
 # bundles golang.org/x/tools v0.52.0. v1.1.4 (x/tools v0.29.0) panics in the SSA
 # builder with `panic: unexpected expr: *ast.KeyValueExpr` while analysing the
-# linux-tagged standard-library sources under go1.27.3, so it fails on the Linux
+# linux-tagged standard-library sources under go1.27.4, so it fails on the Linux
 # CI runner even though it can pass on macOS with the same binary. Like
 # golangci-lint this tool parses the standard library, so the pin must move with
 # go.mod (see AGENTS.md -> Code Quality).
@@ -502,8 +502,9 @@ FUZZTIME ?= 10000x
 # than a few minutes, so the unit-test budget is deliberately generous.
 GO_TEST_TIMEOUT ?= 30m
 # The full disconnected curated-collection suite stages four adapter bundles
-# and submits benchmark jobs serially; allow enough time for all 24 smoke cases.
+# and submits benchmark jobs serially; allow enough time for all 23 smoke cases.
 E2E_TEST_TIMEOUT ?= 480m
+E2E_GENERATION_TIMEOUT ?= 30m
 # Packages that define Fuzz* tests. Keep in sync when adding new fuzz targets.
 FUZZ_PACKAGES ?= ./internal/eval_hub/runtimes/k8s ./pkg/ociclient ./pkg/mlflowclient ./pkg/api ./internal/eval_hub/handlers ./internal/eval_hub/storage/sql/shared ./internal/eval_hub/config ./internal/eval_runtime_sidecar/handlers ./internal/eval_runtime_sidecar/proxy ./internal/evalhub_mcp/server ./internal/safefile ./cmd/eval_runtime_init
 
@@ -517,6 +518,14 @@ test: ## Run unit tests (including fuzz seed corpora and a short fuzzing pass)
 
 test-e2e: ## Auto-discover and run applicable end-to-end tests against the current Kubernetes context
 	@go test -v -count=1 -timeout=$(E2E_TEST_TIMEOUT) ./tests/e2e/...
+
+.PHONY: test-e2e-generation
+test-e2e-generation: ## Run collection-generation tests against the deployed Kind profile
+	@EVALHUB_GENERATION_E2E=true KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" \
+		EVALHUB_KUBECONFIG_FILE="$(EVALHUB_KUBECONFIG_FILE)" \
+		go test -v -count=1 -timeout=$(E2E_GENERATION_TIMEOUT) ./tests/e2e -run '^TestCollectionGenerationKind$$'
+	@go test -v -count=1 ./internal/eval_hub/server ./internal/eval_hub/generation/worker ./internal/guardrails \
+		-run '^Test(CollectionGenerationAdmissionAndRoutes|CollectionGenerationFailuresAndCleanupRetry|WorkerRunsGenerationThroughSidecar|NeMoDecisions)$$'
 
 test-fuzz: ## Run mutational fuzzing briefly for each Fuzz* test
 	@echo "Running fuzz tests (fuzztime=$(FUZZTIME))..."
@@ -556,10 +565,11 @@ test-help: ## Display Go test flags documentation
 ## ------------------------------------------------------------------------------------------------
 
 .PHONY: test-scripts
-test-scripts: ## Run the Python regression tests for the development scripts (scripts/*.py)
+test-scripts: ## Run the Python regression tests for the development and MLflow scripts
 	@echo "Running development script regression tests..."
 	$(call require-python,test-scripts)
 	@$(PYTHON) -m unittest discover -s scripts -v
+	@$(PYTHON) -m unittest discover -s tests/mlflow/scripts -v
 	@echo "Development script regression tests complete"
 
 SERVER_URL ?= http://localhost:8080
@@ -801,6 +811,18 @@ test-fvt-server-coverage: start-service-coverage ## Run FVT tests using godog ag
 	@echo "Coverage report generated: $(BIN_DIR)/coverage-fvt.html"
 
 test-all-coverage: test-coverage test-fvt-server-coverage ## Run all tests (unit + FVT) with coverage
+
+.PHONY: test-mlflow test-mlflow-matrix
+MLFLOW_PKG ?= ./internal/eval_hub/mlflow
+# The default unit run exercises a representative MLflow subset (oldest release,
+# first workspaces-capable release, newest release) because every case starts a
+# real tracking server (~6s each). The full release matrix runs in its own CI job
+# and can be run on demand with `make test-mlflow-matrix`.
+test-mlflow: ## Run the representative MLflow integration subset
+	@MLFLOW_VERSION_MATRIX=subset go test -timeout=$(GO_TEST_TIMEOUT) -v $(MLFLOW_PKG) -run TestMLFlowIntegration -count=1
+
+test-mlflow-matrix: ## Run the full MLflow release matrix (every supported version)
+	@MLFLOW_VERSION_MATRIX=full go test -timeout=$(GO_TEST_TIMEOUT) -v $(MLFLOW_PKG) -run TestMLFlowIntegration -count=1
 
 ${GOBIN}/go-cover-treemap:
 	go install github.com/nikolaydubina/go-cover-treemap@latest
