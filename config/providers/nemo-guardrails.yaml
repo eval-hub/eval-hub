@@ -331,7 +331,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [ai_app]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [ai_app]
     metrics:
       - accuracy
       - blocked_precision
