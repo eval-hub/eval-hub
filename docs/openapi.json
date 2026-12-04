@@ -3,7 +3,7 @@
   "info": {
     "title": "Eval Hub",
     "description": "API REST server for evaluation backend orchestration",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "contact": {
       "name": "API Support"
     },
@@ -3030,9 +3030,64 @@
                         },
                         "actions": [
                           {
+                            "name": "guardrails_check",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:05.120Z",
+                            "duration_ms": 8
+                          },
+                          {
                             "name": "search_benchmarks",
                             "outcome": "success",
-                            "summary": "Visible benchmark catalog search completed."
+                            "started_at": "2026-10-29T12:00:05.130Z",
+                            "duration_ms": 12
+                          },
+                          {
+                            "name": "model_call",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:05.145Z",
+                            "duration_ms": 1840
+                          },
+                          {
+                            "name": "get_provider_details",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.010Z",
+                            "duration_ms": 4
+                          },
+                          {
+                            "name": "model_call",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.018Z",
+                            "duration_ms": 920
+                          },
+                          {
+                            "name": "validate_proposal",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.020Z",
+                            "duration_ms": 15
+                          },
+                          {
+                            "name": "resolve_runtime_requirements",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.040Z",
+                            "duration_ms": 2
+                          },
+                          {
+                            "name": "calibrate_proposal",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.045Z",
+                            "duration_ms": 7
+                          },
+                          {
+                            "name": "finalize_proposal",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.060Z",
+                            "duration_ms": 1
+                          },
+                          {
+                            "name": "guardrails_output_check",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.062Z",
+                            "duration_ms": 31
                           }
                         ]
                       }
@@ -4468,7 +4523,7 @@
         "properties": {
           "secret_ref": {
             "type": "string",
-            "description": "The reference to the secret containing the model authentication credentials"
+            "description": "Name of the Secret containing model credentials and optional role endpoints. For example, judge_url defines a judge endpoint and judge_api-key or judge_sa_token provides the matching credential reference. When model.url is omitted, a Secret with role endpoints enables the model proxy. Each non-empty <role>_url must be an absolute HTTP or HTTPS URL with a host and must have a corresponding <role>_api-key or <role>_sa_token entry, and each role credential must have a non-blank endpoint. Job setup fails if a pair is incomplete or the referenced Secret is missing. Blank role URLs are omitted from the adapter's projected Secret. The adapter's credential reference selects the endpoint by role. In this mode, an empty <role>_api-key sends the request without an Authorization header. An empty <role>_sa_token uses the job's service account token."
           }
         }
       },
@@ -6418,6 +6473,279 @@
           }
         }
       },
+      "BenchmarkMetadataRequiredWhen": {
+        "type": "object",
+        "description": "Object form of a conditional requirement. It replaces prose such as \"required\nwhen `scoring_mode` is `reference`\": `parameter` names another parameter\ndeclared by the same metadata block, and `equals` holds a literal of that\nparameter's `type`.\n\nOnly the declaration is validated: `parameter` must name a parameter the same\nblock declares and `equals` must hold a literal of that parameter's `type`.\nEvaluating the condition against a job's parameter values is deferred, so a\nsubmission that ignores it is not rejected yet.\n",
+        "additionalProperties": false,
+        "required": [
+          "parameter",
+          "equals"
+        ],
+        "properties": {
+          "parameter": {
+            "type": "string",
+            "description": "Name of a parameter declared by the same metadata block."
+          },
+          "equals": {
+            "description": "Literal of that parameter's `type`."
+          }
+        }
+      },
+      "BenchmarkMetadataParameterItems": {
+        "type": "object",
+        "description": "Element type of an `array` parameter. Required when `type` is `array` and rejected otherwise.\n",
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "integer",
+              "number",
+              "boolean",
+              "object"
+            ],
+            "description": "Element type. Nested array parameters are not supported."
+          }
+        }
+      },
+      "BenchmarkMetadataParameter": {
+        "type": "object",
+        "description": "One entry of a benchmark parameter schema. This is a schema, not a value:\ncollection and job `parameters` carry values.\n\nThe declaration itself is validated against this schema when the provider\ndocument is loaded or submitted. Enforcing it against a submitted job is\ndeferred: this release does not yet reject a job that omits a required\nparameter or supplies a value outside `enum`, `minimum` or `maximum`, so the\nentries below describe intent rather than a guaranteed rejection.\n",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "type"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Parameter name. Required and unique within the block."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "integer",
+              "number",
+              "boolean",
+              "array",
+              "object"
+            ],
+            "description": "Closed JSON Schema subset. `number` covers integral and fractional values, which is why `float` and union types are not accepted.\n"
+          },
+          "required": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether the parameter must be supplied. Defaults to false."
+          },
+          "required_when": {
+            "$ref": "#/components/schemas/BenchmarkMetadataRequiredWhen"
+          },
+          "default": {
+            "description": "Default value. Must validate against this entry's `type`, `enum`, `items`, `minimum` and `maximum`.\n"
+          },
+          "enum": {
+            "type": "array",
+            "items": {
+              "description": "Literal of the parameter's own `type`."
+            },
+            "description": "Accepted values. Allowed for `string`, `integer` and `number` only; every member must match `type`.\n"
+          },
+          "items": {
+            "$ref": "#/components/schemas/BenchmarkMetadataParameterItems"
+          },
+          "minimum": {
+            "type": "number",
+            "description": "Inclusive minimum. Allowed for `integer` and `number` only, and must not exceed `maximum`.\n"
+          },
+          "maximum": {
+            "type": "number",
+            "description": "Inclusive maximum. Allowed for `integer` and `number` only, and must not be below `minimum`.\n"
+          },
+          "description": {
+            "type": "string",
+            "description": "Free text shown by the UI and returned by MCP. An entry without one degrades to its bare name.\n"
+          }
+        }
+      },
+      "BenchmarkMetadataModelRole": {
+        "type": "object",
+        "description": "One model role a benchmark resolves. `target` is the evaluated entity and is\nwhat makes a job require a model; declaring any other role means the job must\nresolve it (directly, through `default`, or through the deprecated flat\n`<role>_model` parameter).\n",
+        "additionalProperties": false,
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "target",
+              "judge",
+              "scorer",
+              "grader",
+              "auditor",
+              "scenario",
+              "realism",
+              "embedding"
+            ],
+            "description": "Role name. `pre_recorded_data` is not a role; it is a `TestDataRef.type`. `target` is bound from `model`, never from `model_roles`.\n"
+          },
+          "required": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether the role must resolve for the job. Defaults to false."
+          },
+          "required_when": {
+            "$ref": "#/components/schemas/BenchmarkMetadataRequiredWhen"
+          },
+          "default": {
+            "type": "string",
+            "description": "What a binding inherits when the job does not supply one: `target` (the evaluated model), another role name (resolved transitively; cycles are rejected), or a literal model name.\n"
+          },
+          "separate_connection": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true the role must not share the target connection; its credentials and endpoint come from `<role>_api-key` and `<role>_url` in `model.auth.secret_ref`. When false a separate connection is optional and falls back to the target.\n"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "chat_completions",
+                "structured_output",
+                "tool_calling",
+                "vision",
+                "embeddings",
+                "tokenizer_access"
+              ]
+            },
+            "description": "Advisory capabilities. A consumer may warn that a bound model does not advertise one, but no adapter is blocked by it.\n"
+          }
+        }
+      },
+      "BenchmarkMetadataTokenizer": {
+        "type": "object",
+        "description": "Tokenizer requirement of a benchmark. `required` is authoritative: when true a\njob is expected to yield a tokenizer, either through the declared `parameter`,\nthrough a deterministically resolvable `source`, or through a usable literal\n`default`. `source` and `parameter` only describe where the adapter may derive\nit from.\n\nOnly the declaration is validated; enforcing the requirement on a submitted job\nis deferred.\n",
+        "additionalProperties": false,
+        "required": [
+          "required"
+        ],
+        "properties": {
+          "required": {
+            "type": "boolean",
+            "description": "Whether the benchmark requires a tokenizer. Required: a `tokenizer` section without it is rejected, while an explicit `false` is accepted.\n"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "model_name",
+              "hf_repo",
+              "explicit_path"
+            ],
+            "description": "Where the adapter may derive the tokenizer from: `model_name` from `model.name`, `hf_repo` from a repository id, `explicit_path` from a mounted path.\n"
+          },
+          "parameter": {
+            "type": "string",
+            "description": "Job parameter that carries the tokenizer, for example RULER's `tokenizer_path`.\n"
+          },
+          "default": {
+            "type": "string",
+            "description": "Usable literal the tokenizer falls back to."
+          }
+        }
+      },
+      "BenchmarkMetadataTestData": {
+        "type": "object",
+        "description": "Test data requirement of a benchmark. `requirement` replaces a boolean so a\nconsumer can tell a hard requirement from an adapter that can obtain input\nanother way, instead of over-blocking a valid configuration.\n\n`required` must be satisfied. `optional_with_alternatives` may be satisfied by\na mechanism that is not a `TestDataRef.type`, for example IBM CLEAR reading\ntraces from MLflow. `bundled` and `generated` accept no external test data at\nall: the data ships with the adapter image, or the adapter synthesises it at\nrun time (garak's built-in probes).\n\n`accepted_types` lists the `TestDataRef.type` values a job may supply. It must\nbe empty for `bundled` and `generated`, and must declare at least one type for\n`required` and `optional_with_alternatives`. Omitting the types of a\nrequirement that needs them is an error rather than a default, so a consumer\nnever has to materialise one.\n\nA plain \"optional\" value is deliberately absent: no bundled benchmark accepts a\n`test_data_ref` while having a documented default, and the vocabulary can be\nextended without breaking a consumer once one does.\n\nOnly the declaration is validated: every `accepted_types` value must be a\n`TestDataRef.type`. Enforcing the requirement on a submitted job is deferred,\nso this release neither rejects a job that needs test data and supplies none\nnor one whose `test_data_ref.type` is absent from `accepted_types`.\n",
+        "additionalProperties": false,
+        "required": [
+          "requirement"
+        ],
+        "properties": {
+          "requirement": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional_with_alternatives",
+              "bundled",
+              "generated"
+            ],
+            "description": "Whether the benchmark can run without caller-supplied test data. Only the declaration is validated; enforcement on a submitted job is deferred (see the section description).\n"
+          },
+          "accepted_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "data_set",
+                "pre_recorded_data"
+              ]
+            },
+            "description": "Accepted `TestDataRef.type` values. An empty list declares that no external test data is accepted, which is required for `bundled` and `generated` and rejected for the other requirements.\n"
+          },
+          "example": {
+            "type": "object",
+            "description": "UI prefill only. It never reaches an adapter, the init container or the sidecar.\n"
+          }
+        }
+      },
+      "BenchmarkMetadata": {
+        "type": "object",
+        "description": "Declarative, machine-readable capability metadata for one benchmark. It\ndescribes capability, never values: models, credentials, dataset locations\nand parameter values stay in the evaluation job.\n\nThe block is declared per benchmark (`benchmarks[].metadata`); a provider has\nno metadata block of its own and nothing is inherited. The schema is closed,\nso unknown keys are rejected. A section a block omits means the adapter's\ndocumented default path, and a benchmark without a `metadata` block keeps\ntoday's behaviour (implicit `target` role, `data_set` accepted, parameters\npassed through).\n",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "evaluation_targets"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "enum": [
+              1
+            ],
+            "description": "Metadata schema version. Required. A block whose version a consumer does not know is rejected as a whole; it is never partially interpreted.\n"
+          },
+          "evaluation_targets": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "model",
+                "agent",
+                "ai_app",
+                "rag_system"
+              ]
+            },
+            "description": "Kind of AI entity this benchmark evaluates. Required and benchmark-only; the collection-level answer is the union of its benchmarks' values. `ai_app` and `rag_system` avoid forcing applications and retrieval-augmented pipelines into `agent`.\n"
+          },
+          "parameters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkMetadataParameter"
+            },
+            "description": "Parameter schema (not values) for this benchmark."
+          },
+          "model_roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkMetadataModelRole"
+            },
+            "description": "Model roles this benchmark resolves."
+          },
+          "tokenizer": {
+            "$ref": "#/components/schemas/BenchmarkMetadataTokenizer"
+          },
+          "test_data": {
+            "$ref": "#/components/schemas/BenchmarkMetadataTestData"
+          }
+        }
+      },
       "BenchmarkResource": {
         "type": "object",
         "description": "Benchmark specification (from a provider)",
@@ -6500,7 +6828,10 @@
             "items": {
               "type": "string"
             },
-            "description": "AI entity types this benchmark evaluates (snake_case). Matches the CollectionConfig.evaluation_targets vocabulary. Used to auto-populate collection-level evaluation_targets when not explicitly set on the collection. Example values: model, agent.\n"
+            "description": "AI entity types this benchmark evaluates (snake_case). Matches the CollectionConfig.evaluation_targets vocabulary. Used to auto-populate collection-level evaluation_targets when not explicitly set on the collection. Example values: model, agent. Deprecated: declare metadata.evaluation_targets instead. This field stays readable as a deprecated alias, and metadata.evaluation_targets wins when both are present.\n"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/BenchmarkMetadata"
           }
         }
       },
@@ -7049,11 +7380,14 @@
           "name": {
             "type": "string",
             "enum": [
+              "model_call",
               "guardrails_check",
+              "guardrails_output_check",
               "search_benchmarks",
               "get_provider_details",
               "list_collections",
               "validate_proposal",
+              "resolve_runtime_requirements",
               "calibrate_proposal",
               "finalize_proposal"
             ],
@@ -7391,18 +7725,19 @@
       "CollectionGenerationAction": {
         "type": "object",
         "title": "CollectionGenerationAction",
-        "description": "Bounded, redacted summary of a runner action; never a raw tool result or prompt.",
+        "description": "Bounded, redacted timing record for one model request, tool call, or fixed generation action. It contains no prompt, tool arguments, tool results, or model-generated prose.",
         "required": [
           "name",
           "outcome",
-          "summary"
+          "started_at",
+          "duration_ms"
         ],
         "properties": {
           "name": {
             "type": "string",
             "minLength": 1,
             "maxLength": 64,
-            "description": "Fixed action/tool name."
+            "description": "Fixed model, tool, or workflow action name. Every model request is a separate model_call record, including retries."
           },
           "outcome": {
             "type": "string",
@@ -7411,11 +7746,15 @@
               "error"
             ]
           },
-          "summary": {
+          "started_at": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 300,
-            "description": "Sanitized short summary without credentials or arbitrary model text."
+            "format": "date-time",
+            "description": "UTC start time recorded by the generation runner."
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Elapsed action time in milliseconds, measured by the generation runner."
           }
         },
         "additionalProperties": false
@@ -7485,14 +7824,14 @@
           "actions": {
             "type": "array",
             "maxItems": 50,
-            "description": "At most 50 redacted action summaries in execution order.",
+            "description": "At most 50 redacted model-call, tool-call, and workflow timing records in execution order. Each model request, including a retry, has its own record; later records are omitted when actions_truncated is true.",
             "items": {
               "$ref": "#/components/schemas/CollectionGenerationAction"
             }
           },
           "actions_truncated": {
             "type": "boolean",
-            "description": "True when more than 50 actions occurred and later summaries were omitted."
+            "description": "True when more than 50 actions occurred and later records were omitted."
           }
         },
         "additionalProperties": false

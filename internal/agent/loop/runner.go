@@ -20,6 +20,10 @@ var (
 	ErrToolExecutionFailed  = errors.New("tool execution failed")
 )
 
+// finalizationReserve gives the model a clear point to stop searching and
+// return a proposal before the runner's wall-clock deadline.
+const finalizationReserve = 30 * time.Second
+
 // Config bounds all model-controlled and tool-controlled data retained by the
 // loop. MaxRetries counts additional attempts and each attempt consumes a model
 // call from the job budget.
@@ -104,7 +108,7 @@ func (r *Runner) Run(parent context.Context, input Input) (Result, error) {
 	definitions := r.definitions
 	messages := []Message{
 		{Role: RoleSystem, Content: input.SystemPrompt},
-		{Role: RoleSystem, Content: budgetNotice(input.Budget.MaxModelCalls, input.Budget.MaxIterations, input.Budget.MaxToolCalls, input.Budget.MaxTotalTokens)},
+		{Role: RoleSystem, Content: budgetNotice(input.Budget.MaxModelCalls, input.Budget.MaxIterations, input.Budget.MaxToolCalls, input.Budget.MaxTotalTokens, remainingDuration(ctx))},
 		{Role: RoleUser, Content: input.UserPrompt},
 	}
 	if historySize(messages) > r.config.MaxHistoryBytes {
@@ -180,7 +184,7 @@ func (r *Runner) Run(parent context.Context, input Input) (Result, error) {
 		if result.ToolCalls > input.Budget.MaxToolCalls-len(assistant.ToolCalls) {
 			return Result{}, ErrBudgetExceeded
 		}
-		if !r.canFitFinalTurnAfterTools(input, iteration, definitions, messages, assistant.ToolCalls, result) {
+		if !r.canFitFinalTurnAfterTools(ctx, input, iteration, definitions, messages, assistant.ToolCalls, result) {
 			return Result{}, ErrBudgetExceeded
 		}
 		for i, call := range assistant.ToolCalls {
@@ -196,9 +200,10 @@ func (r *Runner) Run(parent context.Context, input Input) (Result, error) {
 			if err := ctx.Err(); err != nil {
 				return Result{}, budgetOrContextError(parent, err)
 			}
+			toolStartedAt := time.Now()
 			toolResult, succeeded, executeErr := executeTool(ctx, tool, call.Function.Arguments, r.config.MaxToolArgumentBytes, r.config.MaxToolResultBytes)
 			if executeErr != nil {
-				r.emit(EventToolCallCompleted, result.ModelCalls, tool.Definition.Function.Name, "failed", "Registered tool result was rejected")
+				r.emitTimed(EventToolCallCompleted, result.ModelCalls, tool.Definition.Function.Name, "failed", "Registered tool result was rejected", toolStartedAt, time.Since(toolStartedAt))
 				return Result{}, ErrToolExecutionFailed
 			}
 			outcome := "completed"
@@ -214,7 +219,7 @@ func (r *Runner) Run(parent context.Context, input Input) (Result, error) {
 			if outcome == "failed" {
 				summary = label + " failed safely"
 			}
-			r.emit(EventToolCallCompleted, result.ModelCalls, tool.Definition.Function.Name, outcome, summary)
+			r.emitTimed(EventToolCallCompleted, result.ModelCalls, tool.Definition.Function.Name, outcome, summary, toolStartedAt, time.Since(toolStartedAt))
 			if historySize(messages) > r.config.MaxHistoryBytes {
 				return Result{}, ErrInvalidModelResponse
 			}
@@ -223,7 +228,7 @@ func (r *Runner) Run(parent context.Context, input Input) (Result, error) {
 	return Result{}, ErrBudgetExceeded
 }
 
-func (r *Runner) canFitFinalTurnAfterTools(input Input, iteration int, definitions ToolDefinitions, messages []Message, calls []ToolCall, result Result) bool {
+func (r *Runner) canFitFinalTurnAfterTools(ctx context.Context, input Input, iteration int, definitions ToolDefinitions, messages []Message, calls []ToolCall, result Result) bool {
 	remainingTokens := input.Budget.MaxTotalTokens - result.AccountedTokens
 	if remainingTokens <= 0 || len(messages) < 2 {
 		return false
@@ -234,6 +239,7 @@ func (r *Runner) canFitFinalTurnAfterTools(input Input, iteration int, definitio
 		input.Budget.MaxIterations-iteration-1,
 		input.Budget.MaxToolCalls-result.ToolCalls-len(calls),
 		remainingTokens,
+		remainingDuration(ctx),
 	)
 	minimumFinalTokens, err := minimumFinalResponseTokens()
 	if err != nil || remainingTokens <= minimumFinalTokens {
@@ -360,7 +366,7 @@ func (r *Runner) completeTurn(ctx context.Context, input Input, iteration int, d
 		remainingTools := input.Budget.MaxToolCalls - result.ToolCalls
 		remainingTokens := input.Budget.MaxTotalTokens - result.AccountedTokens
 		outputLimit := min(input.Budget.MaxOutputTokens, int(min(remainingTokens, int64(math.MaxInt))))
-		messages[1].Content = budgetNotice(remainingCalls, remainingIterations, remainingTools, remainingTokens)
+		messages[1].Content = budgetNotice(remainingCalls, remainingIterations, remainingTools, remainingTokens, remainingDuration(ctx))
 		promptEstimate, err := promptTokenEstimate(messages, definitions)
 		if err != nil || promptEstimate >= remainingTokens {
 			return ModelResponse{}, 0, ErrBudgetExceeded
@@ -369,21 +375,26 @@ func (r *Runner) completeTurn(ctx context.Context, input Input, iteration int, d
 		if outputLimit <= 0 {
 			return ModelResponse{}, 0, ErrBudgetExceeded
 		}
-		request := ModelRequest{
-			Model: input.Model, Messages: cloneMessages(messages), Tools: cloneDefinitions(definitions),
-			MaxOutputTokens: outputLimit, ReasoningEffort: input.ReasoningEffort,
-		}
 		result.ModelCalls++
 		r.emit(EventModelCallStarted, result.ModelCalls, "", "started", "Model request started")
 		if err := ctx.Err(); err != nil {
 			return ModelResponse{}, 0, err
 		}
+		// Publishing progress can consume time. Refresh the notice before sending
+		// the request. The countdown can only shrink, so the estimate remains an
+		// upper bound on the serialized prompt size.
+		messages[1].Content = budgetNotice(remainingCalls, remainingIterations, remainingTools, remainingTokens, remainingDuration(ctx))
+		request := ModelRequest{
+			Model: input.Model, Messages: cloneMessages(messages), Tools: cloneDefinitions(definitions),
+			MaxOutputTokens: outputLimit, ReasoningEffort: input.ReasoningEffort,
+		}
+		modelStartedAt := time.Now()
 		response, callErr := r.model.Complete(ctx, request)
 		if callErr == nil {
-			r.emit(EventModelCallCompleted, result.ModelCalls, "", "completed", "Model response received")
+			r.emitTimed(EventModelCallCompleted, result.ModelCalls, "", "completed", "Model response received", modelStartedAt, time.Since(modelStartedAt))
 			return response, promptEstimate, nil
 		}
-		r.emit(EventModelCallCompleted, result.ModelCalls, "", "failed", "Model request failed")
+		r.emitTimed(EventModelCallCompleted, result.ModelCalls, "", "failed", "Model request failed", modelStartedAt, time.Since(modelStartedAt))
 		if attempt >= r.config.MaxRetries || result.ModelCalls >= input.Budget.MaxModelCalls || !isRetryable(callErr) {
 			return ModelResponse{}, 0, ErrModelCallFailed
 		}
@@ -427,13 +438,23 @@ func (r *Runner) validateToolBatch(calls []ToolCall, seen map[string]struct{}) (
 }
 
 func (r *Runner) emit(kind EventKind, call int, toolName, outcome, summary string) {
+	r.emitTimed(kind, call, toolName, outcome, summary, time.Time{}, 0)
+}
+
+func (r *Runner) emitTimed(kind EventKind, call int, toolName, outcome, summary string, startedAt time.Time, duration time.Duration) {
 	if r.config.Progress == nil {
 		return
 	}
 	if len(summary) > r.config.MaxActionSummaryBytes {
 		summary = summary[:r.config.MaxActionSummaryBytes]
 	}
-	r.config.Progress(ProgressEvent{At: time.Now().UTC(), Kind: kind, Call: call, ToolName: toolName, Outcome: outcome, Summary: summary})
+	if !startedAt.IsZero() {
+		startedAt = startedAt.UTC()
+	}
+	r.config.Progress(ProgressEvent{
+		At: time.Now().UTC(), StartedAt: startedAt, Duration: duration,
+		Kind: kind, Call: call, ToolName: toolName, Outcome: outcome, Summary: summary,
+	})
 }
 
 func (d ToolDefinition) validate() error {
@@ -539,8 +560,27 @@ func accountedUsage(inputEstimate, outputEstimate int64, usage *TokenUsage) (int
 	return total, nil
 }
 
-func budgetNotice(remainingCalls, remainingIterations, remainingTools int, remainingTokens int64) string {
-	return fmt.Sprintf("Runner budget guidance (runner-enforced): at most %d model calls remain, %d loop turns remain, and %d tool calls remain; estimated token budget remaining is %d. These limits are advisory to you but are enforced by the runner. Prefer a concise final proposal as soon as you have enough evidence.", remainingCalls, remainingIterations, remainingTools, remainingTokens)
+func budgetNotice(remainingCalls, remainingIterations, remainingTools int, remainingTokens int64, remainingTime time.Duration) string {
+	remainingSeconds := int64(0)
+	if remainingTime > 0 {
+		remainingSeconds = int64((remainingTime + time.Second - 1) / time.Second)
+	}
+	return fmt.Sprintf(
+		"Runner budget guidance (runner-enforced): at most %d model calls remain, %d loop turns remain, and %d tool calls remain; estimated token budget remaining is %d; approximately %d seconds remain on the wall-clock deadline. These limits are advisory to you but are enforced by the runner. Prefer a concise final proposal as soon as you have enough evidence. When %d seconds or less remain, stop searching, do not start another tool call, and immediately return the best valid proposal supported by the evidence already collected; state unresolved requirements instead of continuing to search.",
+		remainingCalls, remainingIterations, remainingTools, remainingTokens, remainingSeconds, int64(finalizationReserve/time.Second),
+	)
+}
+
+func remainingDuration(ctx context.Context) time.Duration {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0
+	}
+	remaining := time.Until(deadline)
+	if remaining < 0 {
+		return 0
+	}
+	return remaining
 }
 
 func historySize(messages []Message) int {

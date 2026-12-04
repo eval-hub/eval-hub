@@ -51,10 +51,13 @@ properties:
   actions:
     type: array
     maxItems: 50
-    description: At most 50 redacted action summaries in execution order.
+    description: >-
+      At most 50 redacted model-call, tool-call, and workflow timing records in
+      execution order. Each model request, including a retry, has its own record;
+      later records are omitted when actions_truncated is true.
     items:
       $ref: ./CollectionGenerationAction.yaml
   actions_truncated:
     type: boolean
-    description: True when more than 50 actions occurred and later summaries were omitted.
+    description: True when more than 50 actions occurred and later records were omitted.
 additionalProperties: false

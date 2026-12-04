@@ -88,7 +88,8 @@ func testCatalog() *fakeCatalog {
 		provider.Benchmarks = append(provider.Benchmarks, api.BenchmarkResource{
 			ID: "toxicity-" + suffix, Name: "Toxicity " + suffix, Domains: []string{"safety"},
 			Metrics: []string{"risk"}, PrimaryScore: &api.PrimaryScore{Metric: "risk", LowerIsBetter: true},
-			EvaluationTargets: []string{"model"}, Tasks: []string{"safety_classification"}, Tags: []string{"toxicity"},
+			Tasks: []string{"safety_classification"}, Tags: []string{"toxicity"},
+			Metadata: &api.BenchmarkMetadata{SchemaVersion: 1, EvaluationTargets: []string{"model"}},
 		})
 	}
 	provider.Benchmarks = append(provider.Benchmarks, api.BenchmarkResource{
@@ -149,6 +150,52 @@ func toolResponse(name, args string) loop.ModelResponse {
 
 func passGuardrail(context.Context, string) (string, error) { return "", nil }
 
+func assertTimedActions(t *testing.T, actions []api.CollectionGenerationAction) map[string]int {
+	t.Helper()
+	counts := make(map[string]int, len(actions))
+	for _, action := range actions {
+		if action.Name == "" || (action.Outcome != "success" && action.Outcome != "error") || action.DurationMS < 0 {
+			t.Fatalf("invalid action record: %+v", action)
+		}
+		if _, err := api.DateTimeFromString(action.StartedAt); err != nil {
+			t.Fatalf("invalid action start time in %+v: %v", action, err)
+		}
+		counts[action.Name]++
+	}
+	return counts
+}
+
+func TestActionTimingUsesProgressEventTimesAndClampsNegativeDuration(t *testing.T) {
+	t.Parallel()
+	startedAt := time.Date(2026, time.December, 3, 12, 0, 0, 0, time.FixedZone("test", -5*60*60))
+
+	fallback := timingFromProgressEvent(loop.ProgressEvent{At: startedAt})
+	if !fallback.startedAt.Equal(startedAt.UTC()) {
+		t.Fatalf("fallback start time = %s, want %s", fallback.startedAt, startedAt.UTC())
+	}
+	if duration := fallback.durationMS(); duration < 0 {
+		t.Fatalf("fallback duration = %dms, want nonnegative", duration)
+	}
+
+	missingTimes := timingFromProgressEvent(loop.ProgressEvent{})
+	if missingTimes.startedAt.IsZero() || missingTimes.start.IsZero() {
+		t.Fatalf("missing event times should fall back to the local clock: %+v", missingTimes)
+	}
+
+	measured := timingFromProgressEvent(loop.ProgressEvent{
+		StartedAt: startedAt,
+		Duration:  1250 * time.Millisecond,
+	})
+	if !measured.startedAt.Equal(startedAt.UTC()) || measured.durationMS() != 1250 {
+		t.Fatalf("measured timing = %+v with %dms, want UTC start and 1250ms", measured, measured.durationMS())
+	}
+
+	negative := timingFromProgressEvent(loop.ProgressEvent{StartedAt: startedAt, Duration: -time.Millisecond})
+	if duration := negative.durationMS(); duration != 0 {
+		t.Fatalf("negative measured duration = %dms, want it clamped to zero", duration)
+	}
+}
+
 func TestRunnerCompletesPostableProposalWithoutModelToolCalls(t *testing.T) {
 	t.Parallel()
 	snapshot := jobSnapshot(t)
@@ -203,6 +250,12 @@ func TestRunnerCompletesPostableProposalWithoutModelToolCalls(t *testing.T) {
 	if err := generation.ValidateResult(snapshot.Request, result); err != nil {
 		t.Fatal(err)
 	}
+	counts := assertTimedActions(t, result.Actions)
+	if counts["model_call"] != 1 || counts["guardrails_check"] != 1 || counts["guardrails_output_check"] != 1 ||
+		counts["search_benchmarks"] != 1 || counts["validate_proposal"] != 2 || counts["resolve_runtime_requirements"] != 1 ||
+		counts["calibrate_proposal"] != 1 || counts["finalize_proposal"] != 1 {
+		t.Fatalf("expected one timed model call and each fixed workflow action, got %v", counts)
+	}
 	for _, field := range []string{"Requested title", "Requested description", `"judge_model":""`, `"unresolved_requirements"`} {
 		if !strings.Contains(checked, field) {
 			t.Errorf("output check omitted %q", field)
@@ -241,7 +294,7 @@ func TestRunnerCompletesPostableProposalWithoutModelToolCalls(t *testing.T) {
 	if strings.Contains(result.YAML, "private-judge") {
 		t.Fatalf("unexpected contents: %+v", result.YAML)
 	}
-	checkEqual(t, []string{"guardrails", "catalog_discovery", "catalog_discovery", "model_generation", "validation", "validation", "validation", "finalization"}, phases)
+	checkEqual(t, []string{"guardrails", "guardrails", "catalog_discovery", "catalog_discovery", "model_generation", "model_generation", "validation", "validation", "validation", "validation", "validation", "validation", "finalization", "finalization", "finalization"}, phases)
 	checkEqual(t, 2, source.providerReads)
 	checkEqual(t, 0, source.details)
 }
@@ -309,10 +362,19 @@ func TestRunnerCallsCatalogToolsAndCorrectsUnverifiedDraft(t *testing.T) {
 	checkEqual(t, 5, calls)
 	checkEqual(t, 1, source.details)
 	checkEqual(t, 2, source.collectionReads)
-	if !slices.Contains(result.Actions, api.CollectionGenerationAction{
-		Name: "validate_proposal", Outcome: "error", Summary: "Collection proposal validation could not be completed.",
-	}) {
-		t.Fatalf("unexpected contents: %+v", result.Actions)
+	counts := assertTimedActions(t, result.Actions)
+	if counts["model_call"] != 5 || counts[searchBenchmarks] < 1 || counts[getProviderDetails] != 1 || counts[listCollections] < 2 {
+		t.Fatalf("expected timed model calls and tool/workflow actions, got %v", counts)
+	}
+	validationFailed := false
+	for _, action := range result.Actions {
+		if action.Name == "validate_proposal" && action.Outcome == "error" {
+			validationFailed = true
+			break
+		}
+	}
+	if !validationFailed {
+		t.Fatalf("expected a failed validation action in %+v", result.Actions)
 	}
 }
 
@@ -356,7 +418,7 @@ func TestRunnerStopsBeforeModelWhenGateOrCatalogCannotAdmit(t *testing.T) {
 		{"target type alone does not establish relevance", "no_relevant_benchmarks", "", func(_ *Runner, c *fakeCatalog, s *generation.JobConfig) {
 			s.Request.EvaluationGoal = "Evaluate an AI agent for legal contract review"
 			for i := range c.providers[0].Benchmarks {
-				c.providers[0].Benchmarks[i].EvaluationTargets = []string{"agent"}
+				c.providers[0].Benchmarks[i].Metadata = &api.BenchmarkMetadata{SchemaVersion: 1, EvaluationTargets: []string{"agent"}}
 			}
 		}, false},
 		{"invalid provider filter", "validation_failed", "", func(_ *Runner, _ *fakeCatalog, s *generation.JobConfig) {
@@ -416,13 +478,17 @@ func TestRunnerStopsAfterProgressReportingFailures(t *testing.T) {
 		calls  int
 	}{
 		{phase: "guardrails"},
-		{phase: "catalog_discovery", action: "guardrails_check"},
+		{phase: "guardrails", action: "guardrails_check"},
+		{phase: "catalog_discovery"},
 		{phase: "catalog_discovery", action: searchBenchmarks},
 		{phase: "model_generation"},
 		{phase: "validation", calls: 1},
 		{phase: "validation", action: "validate_proposal", calls: 1},
+		{phase: "validation", action: "resolve_runtime_requirements", calls: 1},
 		{phase: "validation", action: "calibrate_proposal", calls: 1},
+		{phase: "finalization", calls: 1},
 		{phase: "finalization", action: "finalize_proposal", calls: 1},
+		{phase: "finalization", action: "guardrails_output_check", calls: 1},
 	} {
 		t.Run(tc.phase+"/"+tc.action, func(t *testing.T) {
 			calls, failures := 0, 0
@@ -448,6 +514,220 @@ func TestRunnerStopsAfterProgressReportingFailures(t *testing.T) {
 			checkEqual(t, tc.calls, calls)
 			checkEqual(t, 1, failures)
 		})
+	}
+}
+
+func TestRunnerStopsWhenReportingFailedCatalogDiscovery(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		configure func(*fakeCatalog, *generation.JobConfig)
+	}{
+		{
+			name: "provider listing fails",
+			configure: func(catalog *fakeCatalog, _ *generation.JobConfig) {
+				catalog.providersError = errors.New("private catalog error")
+			},
+		},
+		{
+			name: "unsupported capability",
+			configure: func(catalog *fakeCatalog, _ *generation.JobConfig) {
+				catalog.providers[0].Runtime.K8s = nil
+			},
+		},
+		{
+			name: "no relevant benchmarks",
+			configure: func(_ *fakeCatalog, snapshot *generation.JobConfig) {
+				snapshot.Request.EvaluationGoal = "Organize my favorite recipes into a searchable collection"
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := testCatalog()
+			snapshot := jobSnapshot(t)
+			tc.configure(catalog, &snapshot)
+			progressFailures := 0
+			runner := Runner{
+				Catalog: catalog, Guardrail: passGuardrail,
+				Model: modelFunc(func(context.Context, loop.ModelRequest) (loop.ModelResponse, error) {
+					t.Fatal("model should not be called when catalog discovery fails")
+					return loop.ModelResponse{}, nil
+				}),
+				Progress: func(_ context.Context, phase, action string) error {
+					if phase == "catalog_discovery" && action == searchBenchmarks {
+						progressFailures++
+						return errors.New("private progress error")
+					}
+					return nil
+				},
+			}
+
+			_, failure := runner.Run(context.Background(), snapshot)
+			if failure == nil || failure.Code != "workload_failed" || strings.Contains(failure.Message, "private progress") {
+				t.Fatalf("unexpected failure after progress callback error: %+v", failure)
+			}
+			checkEqual(t, 1, progressFailures)
+		})
+	}
+}
+
+func TestSessionReviewStopsWhenReportingFailedValidationActions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		setup      func(*session, *fakeCatalog, *draft)
+		failing    string
+		failOnCall int
+	}{
+		{
+			name: "provider recheck fails",
+			setup: func(_ *session, catalog *fakeCatalog, _ *draft) {
+				catalog.providersError = errors.New("private catalog error")
+			},
+			failing: "validate_proposal",
+		},
+		{
+			name: "benchmark changes after discovery",
+			setup: func(job *session, catalog *fakeCatalog, _ *draft) {
+				candidates, issue := discover(catalog.providers, job.options)
+				if issue != "" {
+					t.Fatalf("initial discovery issue = %q", issue)
+				}
+				job.baseline = indexCandidates(candidates)
+				catalog.providers[0].Benchmarks[0].ID = "toxicity-a-renamed"
+			},
+			failing: "validate_proposal",
+		},
+		{
+			name: "relevant catalog entries disappear",
+			setup: func(job *session, catalog *fakeCatalog, _ *draft) {
+				candidates, issue := discover(catalog.providers, job.options)
+				if issue != "" {
+					t.Fatalf("initial discovery issue = %q", issue)
+				}
+				job.baseline = indexCandidates(candidates)
+				for i := range catalog.providers[0].Benchmarks {
+					benchmark := &catalog.providers[0].Benchmarks[i]
+					benchmark.Name = "Algebra"
+					benchmark.Domains = []string{"math"}
+					benchmark.Tasks = []string{"algebra"}
+					benchmark.Tags = []string{"algebra"}
+				}
+			},
+			failing: "validate_proposal",
+		},
+		{
+			name: "provider becomes unavailable after discovery",
+			setup: func(job *session, catalog *fakeCatalog, _ *draft) {
+				candidates, issue := discover(catalog.providers, job.options)
+				if issue != "" {
+					t.Fatalf("initial discovery issue = %q", issue)
+				}
+				job.baseline = indexCandidates(candidates)
+				catalog.providers[0].Runtime.K8s = nil
+			},
+			failing: "validate_proposal",
+		},
+		{
+			name: "collection lookup fails",
+			setup: func(_ *session, catalog *fakeCatalog, _ *draft) {
+				catalog.collectionsError = errors.New("private collection error")
+			},
+			failing: "list_collections",
+		},
+		{
+			name:    "collection lookup action reporting fails",
+			failing: "list_collections",
+		},
+		{
+			name:       "final validation action reporting fails",
+			failing:    "validate_proposal",
+			failOnCall: 2,
+		},
+		{
+			name: "runtime default cannot be verified",
+			setup: func(_ *session, _ *fakeCatalog, proposal *draft) {
+				proposal.Collection.Benchmarks[0].Parameters = map[string]any{"unadvertised": "value"}
+			},
+			failing: "resolve_runtime_requirements",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := testCatalog()
+			snapshot := jobSnapshot(t)
+			options, err := collectiondesign.ParseOptions(snapshot.Request.EvaluationGoal, snapshot.Request.ProviderFilter,
+				fmt.Sprint(snapshot.Request.MaxBenchmarks), snapshot.Request.Strictness)
+			if err != nil {
+				t.Fatalf("parse test options: %v", err)
+			}
+			proposal := testDraft("toxicity-a")
+			progressFailures := 0
+			job := &session{request: snapshot.Request, options: options}
+			job.runner = Runner{
+				Catalog: catalog,
+				Progress: func(_ context.Context, phase, action string) error {
+					if phase == "validation" && action == tc.failing {
+						progressFailures++
+						if tc.failOnCall == 0 || progressFailures == tc.failOnCall {
+							return errors.New("private progress error")
+						}
+					}
+					return nil
+				},
+			}
+			if tc.setup != nil {
+				tc.setup(job, catalog, &proposal)
+			}
+			wire, err := json.Marshal(proposal)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = job.review(context.Background(), string(wire))
+			var failure generationFailure
+			if !errors.As(err, &failure) || failure.code != "workload_failed" || strings.Contains(err.Error(), "private progress") {
+				t.Fatalf("review error = %v, want sanitized workload failure", err)
+			}
+			wantProgressFailures := tc.failOnCall
+			if wantProgressFailures == 0 {
+				wantProgressFailures = 1
+			}
+			checkEqual(t, wantProgressFailures, progressFailures)
+		})
+	}
+}
+
+func TestSessionCorrectionReportsValidationActionFailure(t *testing.T) {
+	t.Parallel()
+	job := session{runner: Runner{Progress: func(_ context.Context, phase, action string) error {
+		if phase == "validation" && action == "validate_proposal" {
+			return errors.New("private progress error")
+		}
+		return nil
+	}}}
+
+	_, err := job.correct(context.Background(), []finding{{Code: "invalid_draft_json"}}, beginAction())
+	var failure generationFailure
+	if !errors.As(err, &failure) || failure.code != "workload_failed" || strings.Contains(err.Error(), "private progress") {
+		t.Fatalf("correction error = %v, want sanitized workload failure", err)
+	}
+}
+
+func TestRunnerReportsOutputGuardrailRejectionAsFailure(t *testing.T) {
+	t.Parallel()
+	runner := Runner{
+		Catalog: testCatalog(), Guardrail: passGuardrail,
+		OutputGuardrail: func(context.Context, string) (string, error) {
+			return "unsafe_output", nil
+		},
+		Model: modelFunc(func(_ context.Context, _ loop.ModelRequest) (loop.ModelResponse, error) {
+			return finalResponse(t, testDraft("toxicity-a")), nil
+		}),
+	}
+
+	_, failure := runner.Run(context.Background(), jobSnapshot(t))
+	if failure == nil || failure.Code != "guardrails_rejected" || failure.Category != "unsafe_output" {
+		t.Fatalf("output guardrail failure = %+v, want unsafe_output rejection", failure)
 	}
 }
 
@@ -526,6 +806,10 @@ func TestRunnerIdentifiesBlankDraftRationale(t *testing.T) {
 	if failure != nil || len(result.Collection.Benchmarks) != 1 || calls != 2 {
 		t.Fatalf("corrected proposal = %+v, failure = %+v, model calls = %d", result, failure, calls)
 	}
+	counts := assertTimedActions(t, result.Actions)
+	if counts["model_call"] != 2 || counts["validate_proposal"] != 3 {
+		t.Fatalf("expected timed model calls and validation attempts, got %v", counts)
+	}
 }
 
 func TestProgressCapsRecordedActionsWithoutSkippingUpdates(t *testing.T) {
@@ -538,12 +822,15 @@ func TestProgressCapsRecordedActionsWithoutSkippingUpdates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	for range 51 {
-		if err := job.progress(ctx, "model_generation", searchBenchmarks, "success"); err != nil {
+		if err := job.completeAction(ctx, "model_generation", searchBenchmarks, "success", beginAction()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	cancel()
-	if err := job.progress(ctx, "validation", "validate_proposal", "success"); !errors.Is(err, context.Canceled) {
+	if err := job.completeAction(ctx, "model_generation", searchBenchmarks, "success", beginAction()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("action after cancellation = %v, want context.Canceled", err)
+	}
+	if err := job.progress(ctx, "validation"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("progress after cancellation = %v", err)
 	}
 	checkEqual(t, 50, len(job.actions))

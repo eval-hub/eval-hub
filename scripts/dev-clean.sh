@@ -462,7 +462,7 @@ delete_evalhub_workloads() {
 delete_e2e_test_resources() {
   local resource names name selector
   selector='app.kubernetes.io/managed-by=evalhub-test-e2e'
-  for resource in pod pvc secret; do
+  for resource in pod pvc secret configmap service; do
     names="$(kubectl --kubeconfig "$KUBECONFIG_FILE" -n "$NAMESPACE" get "$resource" \
       --selector="$selector" --ignore-not-found \
       -o 'go-template={{range .items}}{{.metadata.name}}{{"\n"}}{{end}}')" ||
