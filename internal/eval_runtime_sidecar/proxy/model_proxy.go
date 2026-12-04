@@ -358,7 +358,7 @@ func resolveUpstreamURL(logger *slog.Logger, key string, secretCache map[string]
 		invalidReason = "expected HTTP or HTTPS"
 	}
 	if invalidReason != "" {
-		logger.Warn("Ignoring invalid role endpoint", "url_key", urlKey,
+		logger.Warn("Ignoring invalid role endpoint",
 			"reason", invalidReason, "fallback_to_default", defaultTarget != nil)
 		return defaultTarget
 	}
