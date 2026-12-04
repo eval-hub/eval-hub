@@ -104,17 +104,18 @@ func TestRunSpecReportsOnlySafeLifecycleEventsThroughLoopback(t *testing.T) {
 	if err := RunSpec(context.Background(), data, client); err != nil {
 		t.Fatalf("RunSpec(): %v", err)
 	}
-	if len(events) != 3 || events[0].BenchmarkStatusEvent.Status != api.StateRunning ||
+	if len(events) != 4 || events[0].BenchmarkStatusEvent.Status != api.StateRunning ||
 		events[1].BenchmarkStatusEvent.CollectionGenerationProgress.Phase != "guardrails" ||
-		events[2].BenchmarkStatusEvent.Status != api.StateFailed {
+		events[2].BenchmarkStatusEvent.CollectionGenerationProgress.LastCompletedAction != "guardrails_check" ||
+		events[3].BenchmarkStatusEvent.Status != api.StateFailed {
 		t.Fatalf("reported lifecycle events = %+v", events)
 	}
-	if len(events[2].BenchmarkStatusEvent.AdditionalInfo) != 1 {
-		t.Fatalf("failure event contains unexpected fields: %+v", events[2].BenchmarkStatusEvent.AdditionalInfo)
+	if len(events[3].BenchmarkStatusEvent.AdditionalInfo) != 1 {
+		t.Fatalf("failure event contains unexpected fields: %+v", events[3].BenchmarkStatusEvent.AdditionalInfo)
 	}
-	failure, ok := events[2].BenchmarkStatusEvent.AdditionalInfo["collection_generation_error"].(map[string]any)
+	failure, ok := events[3].BenchmarkStatusEvent.AdditionalInfo["collection_generation_error"].(map[string]any)
 	if !ok || failure["code"] != "guardrails_unavailable" || failure["message"] != "Generation safety checks are temporarily unavailable." {
-		t.Fatalf("failure was not sanitized: %+v", events[2].BenchmarkStatusEvent.AdditionalInfo)
+		t.Fatalf("failure was not sanitized: %+v", events[3].BenchmarkStatusEvent.AdditionalInfo)
 	}
 }
 

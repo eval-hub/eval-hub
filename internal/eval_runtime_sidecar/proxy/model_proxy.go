@@ -65,25 +65,24 @@ func loggerForRequest(logger *slog.Logger, req *http.Request) *slog.Logger {
 // in-memory cache. The mount is a static Kubernetes secret volume — files do not change
 // for the pod's lifetime — so per-request file reads are unnecessary.
 //
-// Per-request behaviour:
-//  1. If the Authorization header carries a ref token (e.g. "Bearer kfp_sa_token:ref"):
-//     a. The credential is looked up from the in-memory cache by key name.
-//     b. For *_api-key keys: credential must be non-empty; upstream URL comes from *_url.
-//     c. For *_sa_token keys: when the secret value is empty the SA token from saTokenPath is
-//     injected instead — this is the KFP path (kfp_sa_token: "" in the secret, SA injected).
-//     d. The upstream URL is looked up from the cache under *_url for both suffixes;
-//     falls back to defaultTarget when absent.
-//  2. If resolution fails (key not in cache, path traversal, empty _api-key) the proxy
-//     returns HTTP 400 to the eval container — the request is never forwarded.
-//  3. If the Authorization header carries an explicit hardcoded token ("Bearer token:<secret>"),
-//     the "token:" prefix is stripped and the remainder is forwarded as the Bearer token.
-//  4. Otherwise the SA token from saTokenPath is always injected, replacing any adapter-sent
-//     placeholder (e.g. "Bearer local" from OPENAI_API_KEY workarounds) or absent/empty auth.
-//     The adapter cannot read the SA token (pod-level auto-mount is disabled); the sidecar
-//     injects it on its behalf.
-//  5. Resolved credentials are forwarded on both HTTP and HTTPS upstreams. In-cluster model
-//     endpoints are often plain HTTP but still require SA or secret-backed auth; stripping
-//     Authorization on HTTP caused 401s for those services.
+// A reference such as "Bearer judge_api-key:ref" selects the credential and
+// its matching role endpoint (judge_url). A role reference falls back to the
+// default target when its endpoint is absent or invalid. An empty *_sa_token
+// entry requests the Pod's service account token (for example, kfp_sa_token).
+//
+// With a default target, "Bearer token:<secret>" forwards the explicit token
+// after stripping the prefix. Other non-reference requests use the Pod's
+// service account token when available, including adapter placeholders such as
+// "Bearer local". The sidecar reads that token on behalf of the adapter.
+//
+// Without a default target, the request must carry a role credential reference
+// with a matching HTTP or HTTPS endpoint. An empty *_api-key in this mode
+// selects the endpoint and removes Authorization before forwarding. An empty
+// API key with a default target is rejected.
+//
+// Resolved credentials are forwarded to HTTP and HTTPS upstreams, including
+// in-cluster HTTP endpoints that require authentication. Failed resolution
+// returns HTTP 400 without forwarding.
 func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *slog.Logger, secretMountPath, saTokenPath string) *httputil.ReverseProxy {
 	secretCache := loadSecretCache(secretMountPath, logger)
 
@@ -110,14 +109,16 @@ func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *s
 			if err != nil {
 				// Signal the RoundTripper to return 400 without forwarding.
 				pr.Out.Header.Set(xModelAuthError, err.Error())
-				pr.Out.URL.Scheme = defaultTarget.Scheme
-				pr.Out.URL.Host = defaultTarget.Host
-				pr.Out.Host = defaultTarget.Host
-				pr.Out.RequestURI = ""
 				return
 			}
 			target = resolvedTarget
 			credential = realToken
+			if credential == "" {
+				pr.Out.Header.Del("Authorization")
+			}
+		case defaultTarget == nil:
+			pr.Out.Header.Set(xModelAuthError, "a role credential reference is required")
+			return
 		case isExplicitHardcodedToken(authHeader):
 			if tok := extractExplicitHardcodedToken(authHeader); tok != "" {
 				credential = tok
@@ -136,6 +137,11 @@ func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *s
 			} else {
 				reqLog.Warn("SA token injection skipped: token unavailable", "path", saTokenPath)
 			}
+		}
+
+		if target == nil {
+			pr.Out.Header.Set(xModelAuthError, "a role credential reference is required")
+			return
 		}
 
 		if credential != "" {
@@ -307,14 +313,17 @@ func resolveModelCredential(logger *slog.Logger, authHeader string, secretCache 
 			logger.Info("Injected SA token for _sa_token credential", "key", key)
 		}
 	default:
-		// api-key and *_api-key: value must be non-empty.
-		if secretValue == "" {
+		// With no default target, an empty role key selects an unauthenticated endpoint.
+		if secretValue == "" && (defaultTarget != nil || !strings.HasSuffix(key, modelAPIKeySuffix)) {
 			return nil, "", fmt.Errorf("credential for key %q is empty", key)
 		}
 		realToken = secretValue
 	}
 
 	target := resolveUpstreamURL(logger, key, secretCache, defaultTarget)
+	if target == nil {
+		return nil, "", fmt.Errorf("no valid upstream URL for credential key %q", key)
+	}
 	logger.Info("Resolved model ref token", "key", key, "target_host", target.Host)
 	return target, realToken, nil
 }
@@ -339,9 +348,18 @@ func resolveUpstreamURL(logger *slog.Logger, key string, secretCache map[string]
 		return defaultTarget
 	}
 	parsed, err := url.Parse(strings.TrimSuffix(rawURL, "/"))
-	if err != nil || !parsed.IsAbs() || parsed.Host == "" {
-		logger.Warn("service URL in secret cache is invalid, using default target",
-			"url_key", urlKey, "error", err)
+	var invalidReason string
+	switch {
+	case err != nil:
+		invalidReason = "could not parse URL"
+	case !parsed.IsAbs() || parsed.Host == "":
+		invalidReason = "expected an absolute URL with a host"
+	case defaultTarget == nil && parsed.Scheme != "http" && parsed.Scheme != "https":
+		invalidReason = "expected HTTP or HTTPS"
+	}
+	if invalidReason != "" {
+		logger.Warn("Ignoring invalid role endpoint",
+			"reason", invalidReason, "fallback_to_default", defaultTarget != nil)
 		return defaultTarget
 	}
 	return parsed
