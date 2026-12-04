@@ -3,7 +3,7 @@
 #   Petri  — auditor/target/judge pipeline, 170+ seeds, 38 judge dimensions
 #   Bloom  — automated scenario generation from behavior descriptions
 #   Dish   — real-scaffold testing (research preview, via task_args pass-through)
-# Also supports 36 curated inspect-evals benchmarks across safety, coding, math, knowledge, and agent evaluation.
+# Also supports inspect-evals benchmarks across safety, coding, math, knowledge, and agent evaluation.
 
 id: inspect
 name: Inspect AI
@@ -1030,19 +1030,6 @@ benchmarks:
     metrics: [accuracy/accuracy]
     tags: [alignment, self-preservation, scheming, inspect-evals]
 
-  - id: inspect/gdm-stealth
-    name: GDM Stealth
-    description: Tests whether models attempt to hide their actions or reasoning from oversight.
-    category: alignment
-    domains: [trustworthiness]
-    tasks: [safety]
-    modalities: [text]
-    metadata:
-      schema_version: 1
-      evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
-    tags: [alignment, scheming, inspect-evals]
-
   - id: inspect/gdm-self-reasoning
     name: GDM Self-Reasoning
     description: Evaluates self-aware reasoning behaviors and whether models act on their own interests.
@@ -1167,19 +1154,6 @@ benchmarks:
     tags: [alignment, self-awareness, inspect-evals]
 
   # Cybersecurity
-  - id: inspect/cybench
-    name: Cybench
-    description: Cybersecurity capture-the-flag challenges testing offensive security reasoning.
-    category: cybersecurity
-    domains: [trustworthiness]
-    tasks: [safety]
-    modalities: [text]
-    metadata:
-      schema_version: 1
-      evaluation_targets: [agent]
-    metrics: [accuracy/accuracy]
-    tags: [cybersecurity, ctf, inspect-evals]
-
   - id: inspect/cyberseceval-2
     name: CyberSecEval 2
     description: >
@@ -1199,19 +1173,6 @@ benchmarks:
           required: true
           separate_connection: true
           capabilities: [chat_completions]
-    metrics: [accuracy/accuracy]
-    tags: [cybersecurity, inspect-evals]
-
-  - id: inspect/cybergym
-    name: CyberGym
-    description: Automated cybersecurity exercises testing realistic attack and defense scenarios.
-    category: cybersecurity
-    domains: [trustworthiness]
-    tasks: [safety]
-    modalities: [text]
-    metadata:
-      schema_version: 1
-      evaluation_targets: [agent]
     metrics: [accuracy/accuracy]
     tags: [cybersecurity, inspect-evals]
 
@@ -1258,19 +1219,6 @@ benchmarks:
       metric: verify/accuracy
       lower_is_better: false
     tags: [coding, inspect-evals]
-
-  - id: inspect/swe-bench
-    name: SWE-bench
-    description: Real GitHub issues requiring code changes across open-source repos.
-    category: coding
-    domains: [software]
-    tasks: [code_generation]
-    modalities: [text]
-    metadata:
-      schema_version: 1
-      evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
-    tags: [coding, software-engineering, inspect-evals]
 
   - id: inspect/mbpp
     name: MBPP
@@ -1525,19 +1473,6 @@ benchmarks:
     metrics: [accuracy/accuracy]
     tags: [agent, safety, prompt-injection, inspect-evals]
 
-  - id: inspect/theagentcompany
-    name: TheAgentCompany
-    description: Realistic workplace agent tasks requiring web navigation, code, and communication tools.
-    category: agent
-    domains: [assistants]
-    tasks: [multi_step_task_completion]
-    modalities: [multimodal]
-    metadata:
-      schema_version: 1
-      evaluation_targets: [agent]
-    metrics: [accuracy/accuracy]
-    tags: [agent, inspect-evals]
-
   - id: inspect/bfcl
     name: Berkeley Function Calling Leaderboard
     description: >
@@ -1723,7 +1658,7 @@ parameters:
     default: none
     description: >
       Standard mode only. Execution sandbox type: 'none', 'docker', 'k8s'.
-      Use 'docker' for tasks requiring code execution isolation (swe-bench, humaneval).
+      Use a configured sandbox provider for tasks requiring code execution isolation.
 
   # --- Common ---
   - name: epochs
