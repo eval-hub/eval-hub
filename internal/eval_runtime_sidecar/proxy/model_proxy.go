@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -88,7 +90,7 @@ func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *s
 
 	rp := &httputil.ReverseProxy{
 		Transport: &modelRoundTripper{
-			inner:  &roundTripperFromClient{client: client},
+			client: client,
 			logger: logger,
 		},
 	}
@@ -173,10 +175,9 @@ func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *s
 	return rp
 }
 
-// modelRoundTripper wraps an inner RoundTripper and intercepts requests marked with the
-// xModelAuthError sentinel header, returning 400 Bad Request without forwarding.
+// modelRoundTripper handles model auth errors and forwards model requests.
 type modelRoundTripper struct {
-	inner  http.RoundTripper
+	client *http.Client
 	logger *slog.Logger
 }
 
@@ -187,7 +188,42 @@ func (t *modelRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 			"request_id", getOrCreateRequestID(req), "error", errMsg)
 		return newSyntheticResponse(req, http.StatusBadRequest, strings.NewReader(errMsg+"\n")), nil
 	}
-	return t.inner.RoundTrip(req)
+	return doModelProxyRequest(t.client, req)
+}
+
+// doModelProxyRequest forwards requests for both the per-job and local model proxies.
+func doModelProxyRequest(client *http.Client, req *http.Request) (*http.Response, error) {
+	// ReverseProxy only forwards Upgrade when Connection contains the upgrade token.
+	if client.Timeout <= 0 || !strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
+		return client.Do(req)
+	}
+
+	// Client.Timeout hides the Write method ReverseProxy needs on a 101 body.
+	// Keep the same transport and redirect policy, but enforce the budget via
+	// the request context so we can stop the timer once the upgrade succeeds.
+	upgradeClient := *client
+	upgradeClient.Timeout = 0
+	ctx, cancel := context.WithCancelCause(req.Context())
+	timer := time.AfterFunc(client.Timeout, func() { cancel(context.DeadlineExceeded) })
+	stopOnCancel := context.AfterFunc(ctx, func() { timer.Stop() })
+
+	resp, err := upgradeClient.Do(req.WithContext(ctx))
+	if err != nil {
+		cancel(err)
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		stopOnCancel()
+		if !timer.Stop() {
+			// The timer fired (or the downstream canceled) as the 101 arrived.
+			cancel(context.DeadlineExceeded)
+			_ = resp.Body.Close()
+			return nil, context.Cause(ctx)
+		}
+	}
+	// A non-101 response keeps the original budget through its body. In both
+	// cases the proxy request's context still owns cancellation on disconnect.
+	return resp, nil
 }
 
 // isModelRefToken reports whether authHeader is a Bearer ref token.

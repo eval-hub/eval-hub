@@ -134,7 +134,7 @@ type localModelRoundTripper struct {
 
 func (t *localModelRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if state := localProxyStateFromContext(req.Context()); state != nil && state.client != nil {
-		return state.client.Do(req)
+		return doModelProxyRequest(state.client, req)
 	}
 	return t.inner.RoundTrip(req)
 }
