@@ -61,6 +61,32 @@ func incompleteModelRoleURLKeys(data map[string][]byte) []string {
 	return incomplete
 }
 
+// missingModelRoleURLKeys returns the endpoint keys required by role credentials.
+func missingModelRoleURLKeys(data map[string][]byte) []string {
+	missing := make(map[string]bool)
+	for key := range data {
+		var role string
+		switch {
+		case strings.HasSuffix(key, modelAPIKeySuffix):
+			role = strings.TrimSuffix(key, modelAPIKeySuffix)
+		case strings.HasSuffix(key, modelSATokenSuffix):
+			role = strings.TrimSuffix(key, modelSATokenSuffix)
+		default:
+			continue
+		}
+		urlKey := role + modelURLSuffix
+		if strings.TrimSpace(string(data[urlKey])) == "" {
+			missing[urlKey] = true
+		}
+	}
+	keys := make([]string, 0, len(missing))
+	for key := range missing {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
 // modelSecretInfo holds the result of inspecting the model credential secret.
 type modelSecretInfo struct {
 	// hasCredentialKeys is true when the secret contains at least one proxy-injectable
@@ -75,14 +101,14 @@ type modelSecretInfo struct {
 // proxy-injectable credential keys. When hasCredentialKeys=true the full data map is
 // returned so the caller can pass it directly to buildInternalModelRefSecret without a
 // second GetSecret call. When hasCredentialKeys=false (e.g. ca_cert-only secret), no
-// internalModelRef secret is created and no model proxy is started.
+// internalModelRef Secret is created.
 func inspectModelSecret(ctx context.Context, namespace, secretName string, helper *KubernetesHelper) (modelSecretInfo, error) {
 	realSecret, err := helper.GetSecret(ctx, namespace, secretName)
 	if err != nil {
 		return modelSecretInfo{}, fmt.Errorf("get model credential secret %q: %w", secretName, err)
 	}
-	for k := range realSecret.Data {
-		if isModelCredentialKey(k) {
+	for k, value := range realSecret.Data {
+		if isModelCredentialKey(k) && (!strings.HasSuffix(k, modelURLSuffix) || strings.TrimSpace(string(value)) != "") {
 			return modelSecretInfo{hasCredentialKeys: true, data: realSecret.Data}, nil
 		}
 	}
@@ -123,7 +149,11 @@ func buildInternalModelRefSecret(
 		switch {
 		case isModelCredentialKey(k):
 			if strings.HasSuffix(k, modelURLSuffix) {
-				rewritten, err := rewriteModelURLForSidecar(sidecarProxyURL, strings.TrimSpace(string(v)))
+				endpoint := strings.TrimSpace(string(v))
+				if endpoint == "" {
+					continue
+				}
+				rewritten, err := rewriteModelURLForSidecar(sidecarProxyURL, endpoint)
 				if err != nil {
 					return nil, fmt.Errorf("model credential secret key %q: %w", k, err)
 				}

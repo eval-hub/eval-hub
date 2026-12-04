@@ -1,6 +1,10 @@
 package api
 
-import "time"
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
 
 const (
 	// MaxCollectionGenerationGoalLength is the maximum evaluation_goal length in characters.
@@ -58,7 +62,7 @@ type CollectionGenerationRequest struct {
 type CollectionGenerationProgressEvent struct {
 	Sequence            uint64 `json:"sequence" validate:"required,min=1"`
 	Phase               string `json:"phase" validate:"required,oneof=guardrails catalog_discovery model_generation validation finalization"`
-	LastCompletedAction string `json:"last_completed_action,omitempty" validate:"omitempty,oneof=guardrails_check search_benchmarks get_provider_details list_collections validate_proposal calibrate_proposal finalize_proposal"`
+	LastCompletedAction string `json:"last_completed_action,omitempty" validate:"omitempty,oneof=model_call guardrails_check guardrails_output_check search_benchmarks get_provider_details list_collections validate_proposal resolve_runtime_requirements calibrate_proposal finalize_proposal"`
 }
 
 // CollectionGenerationProgress stores the public progress fields alongside the
@@ -74,11 +78,34 @@ type CollectionGenerationProgressAction struct {
 	CompletedAt time.Time `json:"completed_at"`
 }
 
-// CollectionGenerationAction is a bounded, redacted action summary in a completed proposal.
+// CollectionGenerationAction is a bounded, redacted record of one model call,
+// tool call, or fixed generation workflow action in a completed proposal.
 type CollectionGenerationAction struct {
-	Name    string `json:"name" validate:"required,min=1,max=64"`
-	Outcome string `json:"outcome" validate:"required,oneof=success error"`
-	Summary string `json:"summary" validate:"required,min=1,max=300"`
+	Name       string   `json:"name" validate:"required,min=1,max=64"`
+	Outcome    string   `json:"outcome" validate:"required,oneof=success error"`
+	StartedAt  DateTime `json:"started_at" validate:"required,datetime=2006-01-02T15:04:05Z07:00"`
+	DurationMS int64    `json:"duration_ms" validate:"gte=0"`
+}
+
+// UnmarshalJSON requires duration_ms to be present while allowing a valid zero
+// duration for actions that complete in less than one millisecond.
+func (a *CollectionGenerationAction) UnmarshalJSON(data []byte) error {
+	var required struct {
+		DurationMS *int64 `json:"duration_ms"`
+	}
+	if err := json.Unmarshal(data, &required); err != nil {
+		return err
+	}
+	if required.DurationMS == nil {
+		return errors.New("duration_ms is required")
+	}
+	type collectionGenerationAction CollectionGenerationAction
+	var decoded collectionGenerationAction
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*a = CollectionGenerationAction(decoded)
+	return nil
 }
 
 // CollectionGenerationBenchmarkReason provides a reason for a benchmark selection decision.

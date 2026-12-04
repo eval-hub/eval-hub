@@ -727,7 +727,7 @@ func TestResolveUpstreamURLInvalidFallsBackToDefault(t *testing.T) {
 	if got.String() != defaultTarget.String() {
 		t.Fatalf("got %q, want default %q", got, defaultTarget)
 	}
-	if !strings.Contains(logBuf.String(), "service URL in secret cache is invalid") {
+	if !strings.Contains(logBuf.String(), "Ignoring invalid role endpoint") || !strings.Contains(logBuf.String(), "fallback_to_default=true") {
 		t.Fatalf("logs = %q, want invalid URL warning", logBuf.String())
 	}
 }

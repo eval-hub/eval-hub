@@ -562,14 +562,14 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 		}
 	} else if jobConfig.modelAuthSecretRef != "" {
 		roleSecretInfo, err := inspectModelSecret(ctx, jobConfig.namespace, jobConfig.modelAuthSecretRef, r.helper)
-		if err != nil && !apierrors.IsNotFound(err) {
+		if err != nil {
 			return fmt.Errorf("job %s benchmark %s: reading model auth secret: %w", evaluation.Resource.ID, benchmarkID, err)
 		}
+		if missing := missingModelRoleURLKeys(roleSecretInfo.data); len(missing) > 0 {
+			return fmt.Errorf("job %s benchmark %s: model auth secret %q is missing non-blank role endpoints: %s",
+				evaluation.Resource.ID, benchmarkID, jobConfig.modelAuthSecretRef, strings.Join(missing, ", "))
+		}
 		switch {
-		case apierrors.IsNotFound(err):
-			logger.Warn("Model auth Secret not found for job without a model URL; model proxy disabled",
-				"benchmark_id", benchmarkID, "secret", jobConfig.modelAuthSecretRef)
-			jobConfig.modelAuthSecretRef = ""
 		case !hasModelRoleURL(roleSecretInfo.data):
 			logger.Info("Model auth Secret has no role URL and job has no model URL; model proxy disabled",
 				"benchmark_id", benchmarkID, "secret", jobConfig.modelAuthSecretRef)

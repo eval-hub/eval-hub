@@ -348,9 +348,18 @@ func resolveUpstreamURL(logger *slog.Logger, key string, secretCache map[string]
 		return defaultTarget
 	}
 	parsed, err := url.Parse(strings.TrimSuffix(rawURL, "/"))
-	if err != nil || !parsed.IsAbs() || parsed.Host == "" || (defaultTarget == nil && parsed.Scheme != "http" && parsed.Scheme != "https") {
-		logger.Warn("service URL in secret cache is invalid, using default target",
-			"url_key", urlKey, "error", err)
+	var invalidReason string
+	switch {
+	case err != nil:
+		invalidReason = "could not parse URL"
+	case !parsed.IsAbs() || parsed.Host == "":
+		invalidReason = "expected an absolute URL with a host"
+	case defaultTarget == nil && parsed.Scheme != "http" && parsed.Scheme != "https":
+		invalidReason = "expected HTTP or HTTPS"
+	}
+	if invalidReason != "" {
+		logger.Warn("Ignoring invalid role endpoint", "url_key", urlKey,
+			"reason", invalidReason, "fallback_to_default", defaultTarget != nil)
 		return defaultTarget
 	}
 	return parsed

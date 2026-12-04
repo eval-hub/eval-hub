@@ -2825,6 +2825,7 @@ func TestModelAuthCombinations(t *testing.T) {
 			emptyModelURL: true,
 			secretData: map[string][]byte{
 				"judge_api-key": []byte("sk-judge"),
+				"unused_url":    []byte(" \n"),
 				"judge_url":     []byte("https://judge.example.com/v1\n"),
 			},
 			wantInternalRefSecret:     true,
@@ -2903,6 +2904,19 @@ func TestModelAuthCombinations(t *testing.T) {
 			name:              "empty model URL with missing auth secret",
 			emptyModelURL:     true,
 			missingAuthSecret: true,
+			wantErr:           true,
+			wantErrContains:   "reading model auth secret",
+		},
+		{
+			name:          "empty model URL with an orphan role credential",
+			emptyModelURL: true,
+			secretData: map[string][]byte{
+				"judge_url":       []byte("https://judge.example.com/v1"),
+				"judge_api-key":   []byte("test-key"),
+				"grader_sa_token": nil,
+			},
+			wantErr:         true,
+			wantErrContains: "missing non-blank role endpoints: grader_url",
 		},
 		{
 			name:          "empty model URL with relative role URL",
@@ -3360,6 +3374,13 @@ func TestModelAuthCombinations(t *testing.T) {
 			}
 			// raw credentials must never appear in the ref secret
 			if refSecret != nil {
+				for key, value := range tc.secretData {
+					if strings.HasSuffix(key, modelURLSuffix) && strings.TrimSpace(string(value)) == "" {
+						if _, ok := refSecret.Data[key]; ok {
+							t.Errorf("blank role URL %q must not appear in the internalModelRef secret", key)
+						}
+					}
+				}
 				for _, forbidden := range []string{"ca_cert", "hf-token"} {
 					if _, ok := refSecret.Data[forbidden]; ok {
 						t.Errorf("%q must not appear in the internalModelRef secret", forbidden)
