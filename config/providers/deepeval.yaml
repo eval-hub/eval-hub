@@ -30,7 +30,7 @@ benchmarks:
       evaluation_targets: [rag_system]
       test_data:
         requirement: required
-        accepted_types: [data_set]
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - faithfulness_score
       - claims_count
@@ -59,7 +59,7 @@ benchmarks:
       evaluation_targets: [rag_system]
       test_data:
         requirement: required
-        accepted_types: [data_set]
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - relevancy_score
     tags:
@@ -86,7 +86,7 @@ benchmarks:
       evaluation_targets: [model]
       test_data:
         requirement: required
-        accepted_types: [data_set]
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - hallucination_score
       - hallucination_detected
@@ -114,7 +114,7 @@ benchmarks:
       evaluation_targets: [model]
       test_data:
         requirement: required
-        accepted_types: [data_set]
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - correctness_score
     tags:
@@ -141,7 +141,7 @@ benchmarks:
       evaluation_targets: [model]
       test_data:
         requirement: required
-        accepted_types: [data_set]
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - summarization_score
     tags:

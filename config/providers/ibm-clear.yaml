@@ -28,7 +28,7 @@ benchmarks:
       evaluation_targets: [agent]
       test_data:
         requirement: optional_with_alternatives
-        accepted_types: [data_set]
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - total_interactions
       - total_issues
