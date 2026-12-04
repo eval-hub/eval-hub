@@ -83,11 +83,22 @@ ANYIO_PIN="anyio<4.15"
 # SQLAlchemy 2.1+ removed FallbackAsyncAdaptedQueuePool; MLflow 3.8.x still imports it
 # and dies on startup (backend store init). MLflow only declares sqlalchemy<3.
 SQLALCHEMY_PIN="sqlalchemy<2.1"
+# opentelemetry-api 1.46 made LoggerProvider.get_logger() keyword-only, but the
+# FastAPI telemetry middleware that `mlflow server` serves through still passes
+# version/logger-provider positionally, so every request (including /health)
+# raises TypeError and returns 500. The server stays up but never turns healthy,
+# which fails the 3.8.x/3.10.x integration cases. 0.165.1 (the fastapi MLflow's
+# fastapi<1 allows) needs opentelemetry-api>=1.44, so 1.45.x still satisfies it.
+# opentelemetry-sdk is pinned too: it requires an exact opentelemetry-api match.
+OTEL_API_PIN="opentelemetry-api<1.46"
+OTEL_SDK_PIN="opentelemetry-sdk<1.46"
 
 if [[ -n "${REQUESTED_VERSION}" ]]; then
-    uv pip install --python "${PYTHON}" "mlflow==${REQUESTED_VERSION}" "${ANYIO_PIN}" "${SQLALCHEMY_PIN}"
+    uv pip install --python "${PYTHON}" "mlflow==${REQUESTED_VERSION}" \
+        "${ANYIO_PIN}" "${SQLALCHEMY_PIN}" "${OTEL_API_PIN}" "${OTEL_SDK_PIN}"
 else
-    uv pip install --python "${PYTHON}" mlflow "${ANYIO_PIN}" "${SQLALCHEMY_PIN}"
+    uv pip install --python "${PYTHON}" mlflow \
+        "${ANYIO_PIN}" "${SQLALCHEMY_PIN}" "${OTEL_API_PIN}" "${OTEL_SDK_PIN}"
 fi
 
 if [ -x "${VENV_DIR}/bin/mlflow" ]; then
