@@ -76,7 +76,7 @@ func DefaultPresets() Presets {
 		EffortStandard: {
 			Limits: Limits{
 				MaxIterations: 20, MaxModelCalls: 20, MaxToolCalls: 60,
-				MaxTotalTokens: 131_072, MaxOutputTokens: 4_096, MaxDuration: 2 * time.Minute,
+				MaxTotalTokens: 131_072, MaxOutputTokens: 4_096, MaxDuration: 5 * time.Minute,
 			},
 		},
 		EffortHigh: {
@@ -140,6 +140,15 @@ func (l HardLimits) validate() error {
 
 func (l HardLimits) exceeds(ceiling HardLimits) bool {
 	return l.MaxIterations > ceiling.MaxIterations || l.MaxModelCalls > ceiling.MaxModelCalls || l.MaxToolCalls > ceiling.MaxToolCalls || l.MaxTotalTokens > ceiling.MaxTotalTokens || l.MaxOutputTokens > ceiling.MaxOutputTokens || l.MaxDuration > ceiling.MaxDuration
+}
+
+// ValidateAgainst checks a persisted per-run budget against the service's
+// hard limits. It is used when loading immutable job snapshots from storage.
+func (b Budget) ValidateAgainst(limits HardLimits) error {
+	if err := limits.validate(); err != nil {
+		return fmt.Errorf("invalid hard limits: %w", err)
+	}
+	return b.validateAgainst(limits)
 }
 
 func (b Budget) validateAgainst(l HardLimits) error {

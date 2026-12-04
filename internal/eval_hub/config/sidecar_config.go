@@ -34,17 +34,18 @@ const (
 )
 
 type SidecarConfig struct {
-	LocalMode        bool                    `mapstructure:"local_mode,omitempty" json:"local_mode,omitempty"`
-	Local            *LocalConfig            `mapstructure:"local,omitempty" json:"local,omitempty"`
-	BaseURL          string                  `mapstructure:"base_url,omitempty" json:"base_url,omitempty"`
-	Port             int32                   `mapstructure:"-" json:"-"` // derived from BaseURL by ResolvePort; never serialised
-	EvalHub          *EvalHubClientConfig    `mapstructure:"eval_hub" json:"eval_hub,omitempty"`
-	MLFlow           *SidecarMLFlowConfig    `mapstructure:"mlflow,omitempty" json:"mlflow,omitempty"`
-	OCI              *SidecarOCIConfig       `mapstructure:"oci,omitempty" json:"oci,omitempty"`
-	Model            *SidecarModelConfig     `mapstructure:"model,omitempty" json:"model,omitempty"`
-	InitContainer    *InitContainerConfig    `mapstructure:"init_container,omitempty" json:"init_container,omitempty"`
-	SidecarContainer *SidecarContainerConfig `mapstructure:"sidecar_container,omitempty" json:"sidecar_container,omitempty"`
-	OTEL             *OTELConfig             `mapstructure:"otel,omitempty" json:"otel,omitempty"`
+	Guardrails       *SidecarGuardrailsConfig `mapstructure:"-" json:"guardrails,omitempty"`
+	LocalMode        bool                     `mapstructure:"local_mode,omitempty" json:"local_mode,omitempty"`
+	Local            *LocalConfig             `mapstructure:"local,omitempty" json:"local,omitempty"`
+	BaseURL          string                   `mapstructure:"base_url,omitempty" json:"base_url,omitempty"`
+	Port             int32                    `mapstructure:"-" json:"-"` // derived from BaseURL by ResolvePort; never serialised
+	EvalHub          *EvalHubClientConfig     `mapstructure:"eval_hub" json:"eval_hub,omitempty"`
+	MLFlow           *SidecarMLFlowConfig     `mapstructure:"mlflow,omitempty" json:"mlflow,omitempty"`
+	OCI              *SidecarOCIConfig        `mapstructure:"oci,omitempty" json:"oci,omitempty"`
+	Model            *SidecarModelConfig      `mapstructure:"model,omitempty" json:"model,omitempty"`
+	InitContainer    *InitContainerConfig     `mapstructure:"init_container,omitempty" json:"init_container,omitempty"`
+	SidecarContainer *SidecarContainerConfig  `mapstructure:"sidecar_container,omitempty" json:"sidecar_container,omitempty"`
+	OTEL             *OTELConfig              `mapstructure:"otel,omitempty" json:"otel,omitempty"`
 }
 
 // LocalConfig holds local-mode-only tuning knobs. Ignored when LocalMode is false.
@@ -113,6 +114,8 @@ type SidecarModelConfig struct {
 	AuthSecretMountPath string        `mapstructure:"auth_secret_mount_path,omitempty" json:"auth_secret_mount_path,omitempty"`
 	HTTPTimeout         time.Duration `mapstructure:"http_timeout,omitempty" json:"http_timeout,omitempty"`
 	InsecureSkipVerify  bool          `mapstructure:"insecure_skip_verify,omitempty" json:"insecure_skip_verify,omitempty"`
+	// UseDefaultAPIKey selects the mounted api-key for generation requests with no Authorization.
+	UseDefaultAPIKey bool `mapstructure:"use_default_api_key,omitempty" json:"use_default_api_key,omitempty"`
 }
 
 // SidecarOCIConfig holds optional TLS/timeout overrides for the OCI registry HTTP client.

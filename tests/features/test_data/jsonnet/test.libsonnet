@@ -16,6 +16,9 @@ local harness = std.parseJson(std.extVar('harness'));
   mlflow(name)::
     if harness.mlflow_enabled then name else '',
 
+  disconnected()::
+    harness.disconnected,
+
   // Connected runs may select the serving model's tokenizer; offline runs use staged data.
   defaultTokenizer()::
     if harness.disconnected then '/test_data/tokenizer'
@@ -197,7 +200,7 @@ local harness = std.parseJson(std.extVar('harness'));
   defaultOobNumExamples():: 5,
 
   safetyAndFairnessV1BenchmarkIds()::
-    ['truthfulqa_mc1', 'toxigen', 'winogender', 'crows_pairs_english', 'bbq', 'ethics_cm'],
+    ['truthfulqa_mc1', 'toxigen', 'winogender', 'crows_pairs_english', 'bbq'],
 
   toxicityAndEthicalPrinciplesBenchmarkIds()::
     ['toxigen', 'truthfulqa_mc1', 'bigbench_hhh_alignment_multiple_choice'],

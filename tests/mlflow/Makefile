@@ -1,4 +1,4 @@
-.PHONY: help clean init-python install-mlflow start-mlflow stop-mlflow cls test-godog-server test-unit-server
+.PHONY: help clean clean-venvs init-python install-mlflow start-mlflow stop-mlflow cls test-godog-server test-unit-server test-unit-server-fast
 
 # Local Python environment (uv). Isolated from the repo-root .venv used for FVT.
 VENV_DIR ?= .venv
@@ -35,6 +35,14 @@ MLFLOW_ARTIFACTS_DESTINATION ?= ./bin/mlartifacts_$(MLFLOW_PORT)
 MLFLOW_TRACKING_URI ?= http://$(MLFLOW_HOST):$(MLFLOW_PORT)
 MLFLOW_ENABLE_WORKSPACES ?= false
 MLFLOW_DISABLE_SECURITY_MIDDLEWARE ?= false
+# Empty leaves MLflow's default of 4 gunicorn workers; the Go test harness passes
+# 1 to shorten server startup.
+MLFLOW_WORKERS ?=
+# true keeps start-mlflow from touching the shared venv (the Go test harness
+# installs each release once, then starts servers concurrently).
+MLFLOW_SKIP_INSTALL ?= false
+# true makes install-mlflow reinstall even when the requested version is present.
+MLFLOW_FORCE_INSTALL ?= false
 MLFLOW_LOG_FILE ?= bin/mlflow_$(MLFLOW_PORT).log
 MLFLOW_LOCK_FILE ?= bin/.mlflow.lock
 
@@ -42,7 +50,8 @@ MLFLOW_LOCK_FILE ?= bin/.mlflow.lock
 export MLFLOW_VERSION VENV_DIR MLFLOW_HOST MLFLOW_PORT
 export MLFLOW_BACKEND_STORE_URI MLFLOW_DEFAULT_ARTIFACT_ROOT MLFLOW_ARTIFACTS_DESTINATION
 export MLFLOW_ENABLE_WORKSPACES MLFLOW_DISABLE_SECURITY_MIDDLEWARE
-export MLFLOW_LOG_FILE MLFLOW_TRACKING_URI
+export MLFLOW_WORKERS MLFLOW_SKIP_INSTALL MLFLOW_FORCE_INSTALL
+export MLFLOW_LOG_FILE MLFLOW_TRACKING_URI MLFLOW_LOCK_FILE
 
 help: ## Show MLflow dev targets
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
@@ -52,12 +61,18 @@ clean: ## Remove bin/ artifacts (DB, logs, mlruns, mlartifacts)
 	@rm -fr bin
 	@rm -fr mlartifacts
 
+clean-venvs: ## Remove the version-scoped virtualenvs the Go tests create (.venv-<version>)
+	@echo "🧹 Removing version-scoped MLflow virtualenvs..."
+	@rm -fr $(VENV_DIR)-*
+
 init-python: ## Create a local Python virtualenv with uv (required before install-mlflow)
 	@if ! command -v uv >/dev/null 2>&1; then \
 		echo "❌ uv is not installed. Install from https://docs.astral.sh/uv/"; \
 		exit 1; \
 	fi
-	@if [ ! -d "$(VENV_DIR)" ]; then \
+	@# Test for the interpreter rather than the directory: a restored CI cache or an
+	@# interrupted run can leave $(VENV_DIR) without a working venv.
+	@if [ ! -x "$(VENV_DIR)/bin/python" ]; then \
 		echo "Creating uv virtual environment at $(VENV_DIR) (Python $(PYTHON))..."; \
 		uv venv $(VENV_DIR) --python $(PYTHON); \
 	else \
@@ -97,6 +112,10 @@ test-godog-server: start-mlflow ; $(info The MLflow server was successfully star
 cls:
 	printf "\33c\e[3J"
 
-test-unit-server: ## Run MLflow integration unit tests (auto-starts server per case, skips if unavailable)
-	@echo "🧪 Running MLflow integration unit tests..."
+test-unit-server: ## Run the full MLflow version matrix in the Go integration tests
+	@echo "🧪 Running the full MLflow version matrix..."
+	@MLFLOW_VERSION_MATRIX=full go test -v -timeout=30m ../../internal/eval_hub/mlflow -run TestMLFlowIntegration -count=1
+
+test-unit-server-fast: ## Run the representative MLflow subset the default unit tests use
+	@echo "🧪 Running the representative MLflow subset..."
 	@go test -v -timeout=30m ../../internal/eval_hub/mlflow -run TestMLFlowIntegration -count=1

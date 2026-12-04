@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/shared"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	"github.com/google/uuid"
 	corev1 "k8s.io/api/core/v1"
@@ -21,7 +24,6 @@ const (
 	defaultMemoryRequest        = "512Mi"
 	defaultCPULimit             = "1"
 	defaultMemoryLimit          = "2Gi"
-	defaultSidecarImage         = "eval-runtime-sidecar:latest"
 	defaultSidecarCPURequest    = "100m"
 	defaultSidecarMemoryRequest = "128Mi"
 	defaultSidecarCPULimit      = "200m"
@@ -39,6 +41,7 @@ const (
 )
 
 type jobConfig struct {
+	generationGuardrails     *config.GenerationGuardrailsConfig
 	jobID                    string
 	resourceGUID             string
 	namespace                string
@@ -78,8 +81,10 @@ type jobConfig struct {
 	mlflowWorkspace            string
 	ociCredentialsSecret       string
 	modelAuthSecretRef         string // user's real credentials secret mounted only in sidecar
+	modelUseDefaultAPIKey      bool   // generation model requests use the mounted api-key by default
+	generationWorkload         bool   // generation runner receives no real model Secret projection
 	modelInternalRefSecretName string // ephemeral internalModelRef secret mounted in adapter; empty when credential injection is not active
-	modelTargetURL             string // real model URL forwarded by the sidecar model proxy; empty for pre-recorded-data jobs
+	modelTargetURL             string // explicit primary model URL forwarded by the sidecar
 	sidecarResources           corev1.ResourceRequirements
 	testDataS3                 s3TestDataConfig
 	testDataPVC                pvcTestDataConfig
@@ -90,6 +95,7 @@ type jobConfig struct {
 	testDataHF                 hfTestDataConfig
 	testDataInitTimeout        time.Duration
 	testDataInitImage          string
+	testDataSizeLimit          *resource.Quantity // nil keeps the default volume cap and scheduling behavior
 	sidecarConfig              *config.SidecarConfig
 	// queueKind and queueName come from a queue-backed HardwareProfile when set,
 	// otherwise from effective hardware_config.queue, else deprecated evaluation.queue
@@ -191,7 +197,10 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 	cpuLimit := defaultIfEmpty(runtime.K8s.CPULimit, defaultCPULimit)
 	memoryLimit := defaultIfEmpty(runtime.K8s.MemoryLimit, defaultMemoryLimit)
 
-	if runtime.K8s.Image == "" {
+	if strings.TrimSpace(runtime.K8s.Image) == "" {
+		if workloads.TypeForJob(&evaluation.EvaluationJobConfig) == workloads.PostProcessing {
+			return nil, fmt.Errorf("EVALHUB_POST_PROCESSING_IMAGE is required for Kubernetes post-processing jobs")
+		}
 		return nil, fmt.Errorf("runtime adapter image is required")
 	}
 	// evaluation.Model.URL is optional (for pre-recorded datasets) and will have
@@ -258,9 +267,14 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 	// pre-recorded-data jobs where no live model endpoint is needed.
 	modelTargetURL := strings.TrimSpace(evaluation.Model.URL)
 
-	// Model auth is only relevant when there is a model URL to authenticate with.
+	// Model auth authenticates the model URL or, for a pre-recorded-data job whose
+	// model URL is empty, the role endpoints the secret declares under <role>_url
+	// keys (any prefix: judge_url, grader_url, sdg_url, ...). Whether the secret
+	// actually declares one is only known once it can be read, in
+	// createBenchmarkResources: without a <role>_url the ref is reset there and
+	// the model auth pipeline stays off, exactly as before.
 	modelAuthSecretRef := ""
-	if modelTargetURL != "" && evaluation.Model.Auth != nil {
+	if evaluation.Model.Auth != nil {
 		modelAuthSecretRef = strings.TrimSpace(evaluation.Model.Auth.SecretRef)
 	}
 
@@ -282,6 +296,15 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 	var testDataInitTimeout time.Duration
 	if serviceConfig != nil && serviceConfig.Service != nil {
 		testDataInitTimeout = serviceConfig.Service.Init.TestDataTimeout
+	}
+
+	var testDataSizeLimit *resource.Quantity
+	if serviceConfig != nil && serviceConfig.Service != nil {
+		limit, err := serviceConfig.Service.Init.ParseTestDataSizeLimit()
+		if err != nil {
+			return nil, err
+		}
+		testDataSizeLimit = limit
 	}
 
 	var testDataPVCClaimName, testDataPVCSubPath string
@@ -338,7 +361,22 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 
 	resourceGUID := uuid.NewString()
 
+	var generationGuardrails *config.GenerationGuardrailsConfig
+	if generation.IsJob(&evaluation.EvaluationJobConfig) {
+		snapshot, err := generation.ConfigFromJob(&evaluation.EvaluationJobConfig)
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.Guardrails != nil && snapshot.Guardrails.Mode == guardrails.Required {
+			settings, ready := serviceConfig.Generation.EffectiveGuardrails()
+			if !ready || settings.Mode != guardrails.Required || settings.Policy.Version != snapshot.Guardrails.PolicyVersion {
+				return nil, fmt.Errorf("generation guardrail deployment settings no longer match the admitted policy")
+			}
+			generationGuardrails = &settings
+		}
+	}
 	out := &jobConfig{
+		generationGuardrails:       generationGuardrails,
 		jobID:                      evaluation.Resource.ID,
 		resourceGUID:               resourceGUID,
 		namespace:                  namespace,
@@ -368,6 +406,7 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 		mlflowWorkspace:            mlflowWorkspace,
 		ociCredentialsSecret:       ociCredentialsSecret,
 		modelAuthSecretRef:         modelAuthSecretRef,
+		generationWorkload:         workloads.TypeForJob(&evaluation.EvaluationJobConfig) == workloads.CollectionGeneration,
 		modelInternalRefSecretName: modelInternalRefSecretName,
 		modelTargetURL:             modelTargetURL,
 		sidecarResources:           sidecarResources,
@@ -398,6 +437,7 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 			secretRef: testDataHFSecretRef,
 		},
 		testDataInitTimeout: testDataInitTimeout,
+		testDataSizeLimit:   testDataSizeLimit,
 	}
 	applyHardwareProfileResources(out, hardwareProfile)
 	effectiveHW := api.EffectiveHardwareConfig(benchmarkConfig, &evaluation.EvaluationJobConfig)
@@ -509,21 +549,19 @@ func applyQueueIfUnset(cfg *jobConfig, queue *api.QueueConfig) {
 }
 
 // sidecarImageAndResources returns image and resources for the sidecar container from
-// config.Sidecar.SidecarContainer (YAML key "sidecar"), or defaults when nil/empty.
-func sidecarImageAndResources(serviceConfig *config.Config) (image string, resources corev1.ResourceRequirements, err error) {
-	image = defaultSidecarImage
-	resources = defaultSidecarResourceRequirements()
-	if serviceConfig != nil && serviceConfig.Sidecar != nil && serviceConfig.Sidecar.SidecarContainer != nil {
-		sc := serviceConfig.Sidecar.SidecarContainer
-		if trimmed := strings.TrimSpace(sc.Image); trimmed != "" {
-			image = trimmed
-		}
-		if sc.Resources != nil {
-			resources, err = resourceRequirementsFromConfig(sc.Resources)
-			if err != nil {
-				return "", corev1.ResourceRequirements{}, err
-			}
-		}
+// sidecar.sidecar_container. The image must be injected; only resources have defaults.
+func sidecarImageAndResources(serviceConfig *config.Config) (string, corev1.ResourceRequirements, error) {
+	if serviceConfig == nil || serviceConfig.Sidecar == nil || serviceConfig.Sidecar.SidecarContainer == nil {
+		return "", corev1.ResourceRequirements{}, fmt.Errorf("sidecar.sidecar_container.image is required for Kubernetes jobs")
+	}
+	sc := serviceConfig.Sidecar.SidecarContainer
+	image := strings.TrimSpace(sc.Image)
+	if image == "" {
+		return "", corev1.ResourceRequirements{}, fmt.Errorf("sidecar.sidecar_container.image is required for Kubernetes jobs")
+	}
+	resources, err := resourceRequirementsFromConfig(sc.Resources)
+	if err != nil {
+		return "", corev1.ResourceRequirements{}, err
 	}
 	return image, resources, nil
 }

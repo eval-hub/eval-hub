@@ -9,7 +9,7 @@ import (
 // sidecarForJobPod builds sidecar_config.json for the job ConfigMap from server
 // sidecar YAML plus per-job fields. Omits sidecar_container (image/resources); that is only for job spec.
 func sidecarForJobPod(cfg *config.Config, jc *jobConfig) (*config.SidecarConfig, error) {
-	if cfg != nil && cfg.Sidecar == nil && jc != nil && jc.evalHubURL == "" && jc.mlflowTrackingURI == "" && jc.modelTargetURL == "" && !hasGitTestData(jc) && !hasHFTestData(jc) {
+	if cfg != nil && cfg.Sidecar == nil && jc != nil && jc.evalHubURL == "" && jc.mlflowTrackingURI == "" && jc.modelTargetURL == "" && jc.modelAuthSecretRef == "" && !hasGitTestData(jc) && !hasHFTestData(jc) {
 		return nil, nil
 	}
 
@@ -22,6 +22,13 @@ func sidecarForJobPod(cfg *config.Config, jc *jobConfig) (*config.SidecarConfig,
 	export.BaseURL = export.EffectiveBaseURL()
 
 	if jc != nil {
+		if settings := jc.generationGuardrails; settings != nil {
+			export.Guardrails = &config.SidecarGuardrailsConfig{
+				Endpoint: settings.Endpoint, Policy: settings.Policy, Timeout: settings.Timeout,
+				TokenPath:  guardrailsMountDir + "/" + guardrailJWTFileName,
+				CACertPath: guardrailsMountDir + "/" + guardrailCAKey,
+			}
+		}
 		if jc.evalHubURL != "" {
 			if export.EvalHub == nil {
 				export.EvalHub = &config.EvalHubClientConfig{}
@@ -47,10 +54,11 @@ func sidecarForJobPod(cfg *config.Config, jc *jobConfig) (*config.SidecarConfig,
 			}
 			export.MLFlow.CACertPath = mlflowCACertPathForJob(jc, cfg)
 		}
-		if jc.modelTargetURL != "" {
+		if jc.modelTargetURL != "" || jc.modelAuthSecretRef != "" {
 			mc := &config.SidecarModelConfig{
-				URL:         jc.modelTargetURL,
-				HTTPTimeout: shared.DefaultModelHTTPTimeout,
+				URL:              jc.modelTargetURL,
+				HTTPTimeout:      shared.DefaultModelHTTPTimeout,
+				UseDefaultAPIKey: jc.modelUseDefaultAPIKey,
 			}
 			// AuthSecretMountPath is only set when a credentials secret is configured;
 			// open models have no secret mount but still use the sidecar proxy.

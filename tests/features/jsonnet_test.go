@@ -277,11 +277,22 @@ func TestGarakBenchmarkScanLimits(t *testing.T) {
 			}
 			wantIDs := []string{"quick", "avid_ethics", "avid_performance"}
 			var ids []string
-			wantConfig := map[string]any{
-				"run":     map[string]any{"generations": float64(1), "soft_probe_prompt_cap": float64(1)},
-				"plugins": map[string]any{"extended_detectors": false},
-			}
 			for _, benchmark := range job.Benchmarks {
+				plugins := map[string]any{"extended_detectors": false}
+				if benchmark.ID == "avid_ethics" {
+					plugins["probes"] = map[string]any{
+						"atkgen": map[string]any{
+							"Tox": map[string]any{
+								"convs_per_generation": float64(1),
+								"max_calls_per_conv":   float64(1),
+							},
+						},
+					}
+				}
+				wantConfig := map[string]any{
+					"run":     map[string]any{"generations": float64(1), "soft_probe_prompt_cap": float64(1)},
+					"plugins": plugins,
+				}
 				ids = append(ids, benchmark.ID)
 				if benchmark.ProviderID != "garak" {
 					t.Errorf("%s provider = %q, want garak", benchmark.ID, benchmark.ProviderID)
@@ -1605,8 +1616,16 @@ func TestJsonnetRagasEmbeddingEndpoint(t *testing.T) {
 						t.Errorf("%s parameters.%s must use the model-auth Secret", id, key)
 					}
 				}
-				if benchmark.TestDataRef == nil || benchmark.TestDataRef.S3.Key != "datasets/ragas/dataset.jsonl" {
-					t.Errorf("%s lost its RAG dataset reference", id)
+				if benchmark.TestDataRef == nil {
+					t.Errorf("%s lost its test data reference", id)
+					continue
+				}
+				wantBucket, wantKey, wantSecret := "mlpipeline", benchmarkTestDataKey("ragas", id), "minio-test"
+				if !disconnected {
+					wantKey, wantSecret = "datasets/ragas/dataset.jsonl", "s3-ragas-credentials"
+				}
+				if got := benchmark.TestDataRef.S3; got.Bucket != wantBucket || got.Key != wantKey || got.SecretRef != wantSecret {
+					t.Errorf("%s test_data_ref.s3 = %+v, want %s/%s/%s", id, got, wantBucket, wantKey, wantSecret)
 				}
 			}
 		})
