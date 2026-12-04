@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/internal/otel"
 	"github.com/eval-hub/eval-hub/pkg/api"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -521,6 +524,16 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 	}
 	jobConfig.testDataInitImage = r.serviceConfig.Service.EvalInitImage
 	jobConfig.mlflowCABundleConfigMap = r.resolveMLFlowCABundleConfigMap(ctx, jobConfig, logger)
+	jobConfig.evalHubServiceIP = resolveEvalHubServiceIP(jobConfig)
+	if host, ip := resolveModelServiceHostAlias(jobConfig.modelTargetURL); ip != "" {
+		jobConfig.modelServiceHost = host
+		jobConfig.modelServiceIP = ip
+		// Rewrite the sidecar's upstream model URL to the resolved IP so model
+		// proxy traffic does not depend on CoreDNS under attack fan-out.
+		if rewritten, err := rewriteURLHost(jobConfig.modelTargetURL, ip); err == nil {
+			jobConfig.modelTargetURL = rewritten
+		}
+	}
 	logger.Info(
 		"kubernetes job config",
 		"job_id", evaluation.Resource.ID,
@@ -529,6 +542,9 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 		"service_ca_configmap", jobConfig.serviceCAConfigMap,
 		"mlflow_ca_bundle_configmap", jobConfig.mlflowCABundleConfigMap,
 		"eval_hub_url", jobConfig.evalHubURL,
+		"eval_hub_service_ip", jobConfig.evalHubServiceIP,
+		"model_service_host", jobConfig.modelServiceHost,
+		"model_service_ip", jobConfig.modelServiceIP,
 	)
 	// A primary model URL gives the sidecar a default target for all model requests.
 	// With no primary URL, non-empty <role>_url keys such as judge_url and sdg_url
@@ -619,9 +635,21 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 		logger.Error("kubernetes job build error", "benchmark_id", benchmarkID, "error", err)
 		return fmt.Errorf("job %s benchmark %s: %w", evaluation.Resource.ID, benchmarkID, err)
 	}
-	networkPolicy, err := buildJobNetworkPolicy(jobConfig)
-	if err != nil {
-		return fmt.Errorf("job %s benchmark %s: network policy: %w", evaluation.Resource.ID, benchmarkID, err)
+	disableJobNetworkPolicy := jobNetworkPolicyDisabled()
+	var networkPolicy *networkingv1.NetworkPolicy
+	if !disableJobNetworkPolicy {
+		policy, err := buildJobNetworkPolicy(jobConfig)
+		if err != nil {
+			return fmt.Errorf("job %s benchmark %s: network policy: %w", evaluation.Resource.ID, benchmarkID, err)
+		}
+		networkPolicy = policy
+	} else {
+		logger.Info(
+			"skipping job NetworkPolicy",
+			"job_id", evaluation.Resource.ID,
+			"benchmark_id", benchmarkID,
+			"env", envDisableJobNetworkPolicy,
+		)
 	}
 	hasServiceCAVolume := false
 	for _, volume := range job.Spec.Template.Spec.Volumes {
@@ -650,7 +678,9 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 
 	// The ConfigMap payload includes submitted job inputs and sidecar configuration.
 	logger.Info("kubernetes resource", "kind", "ConfigMap", "name", configMap.Name, "namespace", configMap.Namespace)
-	logger.Info("kubernetes resource", "kind", "NetworkPolicy", "object", networkPolicy)
+	if networkPolicy != nil {
+		logger.Info("kubernetes resource", "kind", "NetworkPolicy", "object", networkPolicy)
+	}
 	logger.Info("kubernetes resource", "kind", "Job", "object", job)
 
 	// Create the ephemeral internalModelRef secret before the Job so the Pod can mount it.
@@ -704,12 +734,14 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 	// The ConfigMap is created before the policy and temporarily owns it. If Job creation
 	// fails, deleting the ConfigMap lets Kubernetes garbage-collect this policy without
 	// granting the EvalHub ServiceAccount NetworkPolicy delete permission.
-	networkPolicy.OwnerReferences = []metav1.OwnerReference{configMapOwnerRef}
-	if _, err := r.helper.CreateNetworkPolicy(ctx, networkPolicy); err != nil {
-		logger.Error("kubernetes network policy create error", "namespace", networkPolicy.Namespace, "name", networkPolicy.Name, "error", err)
-		cleanupModelRefSecret()
-		cleanupConfigMap()
-		return fmt.Errorf("job %s benchmark %s: create network policy: %w", evaluation.Resource.ID, benchmarkID, err)
+	if networkPolicy != nil {
+		networkPolicy.OwnerReferences = []metav1.OwnerReference{configMapOwnerRef}
+		if _, err := r.helper.CreateNetworkPolicy(ctx, networkPolicy); err != nil {
+			logger.Error("kubernetes network policy create error", "namespace", networkPolicy.Namespace, "name", networkPolicy.Name, "error", err)
+			cleanupModelRefSecret()
+			cleanupConfigMap()
+			return fmt.Errorf("job %s benchmark %s: create network policy: %w", evaluation.Resource.ID, benchmarkID, err)
+		}
 	}
 
 	if r.beforeCreateJob != nil {
@@ -767,28 +799,30 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 		UID:        createdJob.UID,
 		Controller: boolPtr(true),
 	}
-	if err := r.helper.SetNetworkPolicyOwner(ctx, networkPolicy.Namespace, networkPolicy.Name, ownerRef); err != nil {
-		ownerErr := fmt.Errorf("job %s benchmark %s: set network policy owner: %w", evaluation.Resource.ID, benchmarkID, err)
-		logger.Error("failed to set network policy owner reference; cleaning up job", "namespace", networkPolicy.Namespace, "name", networkPolicy.Name, "error", err)
-		cleanupCtx, cancelCleanup := orphanCleanupContext()
-		defer cancelCleanup()
-		if delErr := r.helper.DeleteJob(cleanupCtx, createdJob.Namespace, createdJob.Name, jobForegroundDeleteOptions()); delErr != nil && !apierrors.IsNotFound(delErr) {
-			return errors.Join(ownerErr, fmt.Errorf("delete job after network policy owner failure: %w", delErr))
-		}
-		// Foreground deletion is asynchronous. Retain the ConfigMap-owned policy until
-		// Job deletion completes, so cleanup cannot remove protection from running Pods.
-		if waitErr := wait.PollUntilContextTimeout(cleanupCtx, 100*time.Millisecond, orphanCleanupTimeout, true, func(pollCtx context.Context) (bool, error) {
-			_, getErr := r.helper.GetJob(pollCtx, createdJob.Namespace, createdJob.Name)
-			if apierrors.IsNotFound(getErr) {
-				return true, nil
+	if networkPolicy != nil {
+		if err := r.helper.SetNetworkPolicyOwner(ctx, networkPolicy.Namespace, networkPolicy.Name, ownerRef); err != nil {
+			ownerErr := fmt.Errorf("job %s benchmark %s: set network policy owner: %w", evaluation.Resource.ID, benchmarkID, err)
+			logger.Error("failed to set network policy owner reference; cleaning up job", "namespace", networkPolicy.Namespace, "name", networkPolicy.Name, "error", err)
+			cleanupCtx, cancelCleanup := orphanCleanupContext()
+			defer cancelCleanup()
+			if delErr := r.helper.DeleteJob(cleanupCtx, createdJob.Namespace, createdJob.Name, jobForegroundDeleteOptions()); delErr != nil && !apierrors.IsNotFound(delErr) {
+				return errors.Join(ownerErr, fmt.Errorf("delete job after network policy owner failure: %w", delErr))
 			}
-			return false, getErr
-		}); waitErr != nil {
-			return errors.Join(ownerErr, fmt.Errorf("wait for job deletion after network policy owner failure: %w", waitErr))
+			// Foreground deletion is asynchronous. Retain the ConfigMap-owned policy until
+			// Job deletion completes, so cleanup cannot remove protection from running Pods.
+			if waitErr := wait.PollUntilContextTimeout(cleanupCtx, 100*time.Millisecond, orphanCleanupTimeout, true, func(pollCtx context.Context) (bool, error) {
+				_, getErr := r.helper.GetJob(pollCtx, createdJob.Namespace, createdJob.Name)
+				if apierrors.IsNotFound(getErr) {
+					return true, nil
+				}
+				return false, getErr
+			}); waitErr != nil {
+				return errors.Join(ownerErr, fmt.Errorf("wait for job deletion after network policy owner failure: %w", waitErr))
+			}
+			cleanupModelRefSecret()
+			cleanupConfigMap()
+			return ownerErr
 		}
-		cleanupModelRefSecret()
-		cleanupConfigMap()
-		return ownerErr
 	}
 	if err := r.helper.SetConfigMapOwner(ctx, configMap.Namespace, configMap.Name, ownerRef); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -1049,4 +1083,139 @@ func (r *K8sRuntime) resolveMLFlowCABundleConfigMap(ctx context.Context, cfg *jo
 		return ""
 	}
 	return cmName
+}
+
+// resolveEvalHubServiceIP picks the address job HostAliases use for sidecar
+// callbacks. Prefer this API pod's IP so traffic bypasses kube-proxy: on
+// Kind/Podman, ClusterIP dials from evaluation jobs time out under pyrit load
+// even when quiet probes succeed. Fall back to <SERVICE>_SERVICE_HOST, then
+// DNS of evalHubURL (the EvalHub SA is not granted services get).
+func resolveEvalHubServiceIP(cfg *jobConfig) string {
+	if cfg == nil || cfg.evalHubInstanceName == "" {
+		return ""
+	}
+	if ip := thisPodIPv4(); ip != "" {
+		return ip
+	}
+	envKey := strings.ToUpper(strings.ReplaceAll(cfg.evalHubInstanceName, "-", "_")) + "_SERVICE_HOST"
+	if ip := strings.TrimSpace(os.Getenv(envKey)); ip != "" && net.ParseIP(ip) != nil {
+		return ip
+	}
+	if cfg.evalHubURL == "" {
+		return ""
+	}
+	u, err := url.Parse(cfg.evalHubURL)
+	if err != nil {
+		return ""
+	}
+	return lookupIPv4(u.Hostname())
+}
+
+// thisPodIPv4 returns the IPv4 of the current pod. POD_IP (downward API) wins;
+// otherwise parse the kubelet-managed /etc/hosts entry for this hostname.
+func thisPodIPv4() string {
+	if ip := ipv4String(os.Getenv("POD_IP")); ip != "" {
+		return ip
+	}
+	hostname, err := os.Hostname()
+	if err != nil || hostname == "" {
+		return ""
+	}
+	data, err := os.ReadFile("/etc/hosts")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		ip := ipv4String(fields[0])
+		if ip == "" {
+			continue
+		}
+		for _, name := range fields[1:] {
+			if name == hostname {
+				return ip
+			}
+		}
+	}
+	return ""
+}
+
+func ipv4String(raw string) string {
+	parsed := net.ParseIP(strings.TrimSpace(raw))
+	if parsed == nil {
+		return ""
+	}
+	v4 := parsed.To4()
+	if v4 == nil {
+		return ""
+	}
+	return v4.String()
+}
+
+func resolveModelServiceHostAlias(modelURL string) (host, ip string) {
+	u, err := url.Parse(strings.TrimSpace(modelURL))
+	if err != nil || u.Hostname() == "" {
+		return "", ""
+	}
+	host = u.Hostname()
+	// Only pin in-cluster DNS names; external model endpoints keep normal DNS.
+	if !strings.Contains(host, ".svc.") && !strings.HasSuffix(host, ".svc") {
+		return "", ""
+	}
+	ip = lookupIPv4(host)
+	if ip == "" {
+		return "", ""
+	}
+	return host, ip
+}
+
+func rewriteURLHost(rawURL, hostOrIP string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return "", err
+	}
+	port := u.Port()
+	if port != "" {
+		u.Host = net.JoinHostPort(hostOrIP, port)
+	} else {
+		u.Host = hostOrIP
+	}
+	return u.String(), nil
+}
+
+func lookupIPv4(host string) string {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	if parsed := net.ParseIP(host); parsed != nil {
+		if v4 := parsed.To4(); v4 != nil {
+			return v4.String()
+		}
+		return ""
+	}
+	// Prefer an absolute FQDN so search domains cannot expand the query.
+	candidates := []string{host}
+	if !strings.HasSuffix(host, ".") {
+		candidates = append([]string{host + "."}, candidates...)
+	}
+	for _, name := range candidates {
+		ips, err := net.LookupIP(name)
+		if err != nil {
+			continue
+		}
+		for _, ip := range ips {
+			if v4 := ip.To4(); v4 != nil {
+				return v4.String()
+			}
+		}
+	}
+	return ""
 }

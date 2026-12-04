@@ -22,6 +22,17 @@ import (
 	ktesting "k8s.io/client-go/testing"
 )
 
+func TestJobNetworkPolicyDisabledEnv(t *testing.T) {
+	t.Setenv(envDisableJobNetworkPolicy, "true")
+	if !jobNetworkPolicyDisabled() {
+		t.Fatal("expected jobNetworkPolicyDisabled() with EVALHUB_DISABLE_JOB_NETWORK_POLICY=true")
+	}
+	t.Setenv(envDisableJobNetworkPolicy, "")
+	if jobNetworkPolicyDisabled() {
+		t.Fatal("expected jobNetworkPolicyDisabled() false when unset")
+	}
+}
+
 func TestBuildJobNetworkPolicyDeniesIngressForOneExecution(t *testing.T) {
 	cfg := &jobConfig{
 		jobID:          "evaluation-1",

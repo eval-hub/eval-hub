@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -13,7 +14,24 @@ import (
 const (
 	annotationJobNetworkPolicyEgressKey   = "eval-hub.github.io/network-policy-egress"
 	annotationJobNetworkPolicyEgressValue = "unmanaged-by-this-policy"
+	// envDisableJobNetworkPolicy skips creating the per-execution ingress NetworkPolicy.
+	// Kind/kindnet incorrectly isolates egress for pods selected by an Ingress-only
+	// policy, which blackholes sidecar callbacks and model proxy traffic. Explicit
+	// allow-all egress cannot be used here: NetworkPolicy egress allows are a union,
+	// so it would punch through airgap egress policies. Kind e2e sets this env on the
+	// EvalHub Deployment instead.
+	envDisableJobNetworkPolicy = "EVALHUB_DISABLE_JOB_NETWORK_POLICY"
 )
+
+// jobNetworkPolicyDisabled reports whether per-execution job NetworkPolicies are off.
+func jobNetworkPolicyDisabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(envDisableJobNetworkPolicy))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
 
 // buildJobNetworkPolicy denies peer-Pod ingress for one EvalHub execution.
 // Egress is intentionally not selected by this policy until an egress contract is approved;

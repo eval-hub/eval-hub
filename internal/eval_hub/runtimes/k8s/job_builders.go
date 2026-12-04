@@ -231,6 +231,26 @@ func buildJob(cfg *jobConfig, serviceConfig *config.Config) (*batchv1.Job, error
 	// Set ServiceAccount if configured
 	// applied below in template spec
 
+	var hostAliases []corev1.HostAlias
+	if cfg.evalHubServiceIP != "" && cfg.evalHubInstanceName != "" && cfg.evalHubCRNamespace != "" {
+		// Pin the EvalHub API hostname to its ClusterIP so sidecar /events
+		// callbacks keep working when Kind/Podman CoreDNS is saturated by
+		// adapter dataset or model DNS bursts.
+		hostAliases = append(hostAliases, corev1.HostAlias{
+			IP: cfg.evalHubServiceIP,
+			Hostnames: []string{
+				fmt.Sprintf("%s.%s.svc.cluster.local", cfg.evalHubInstanceName, cfg.evalHubCRNamespace),
+				fmt.Sprintf("%s.%s.svc", cfg.evalHubInstanceName, cfg.evalHubCRNamespace),
+			},
+		})
+	}
+	if cfg.modelServiceIP != "" && cfg.modelServiceHost != "" {
+		hostAliases = append(hostAliases, corev1.HostAlias{
+			IP:        cfg.modelServiceIP,
+			Hostnames: []string{cfg.modelServiceHost},
+		})
+	}
+
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        jobName,
@@ -257,6 +277,21 @@ func buildJob(cfg *jobConfig, serviceConfig *config.Config) (*batchv1.Job, error
 					Volumes:                      jobVolumes,
 					ServiceAccountName:           cfg.serviceAccountName,
 					AutomountServiceAccountToken: boolPtr(false),
+					HostAliases:                  hostAliases,
+					// Kind/Podman (and some corporate hosts) inject search domains such as
+					// dns.podman / redhat.corp into every pod resolv.conf. With the default
+					// ndots:5, names like evalhub.<ns>.svc.cluster.local still go through
+					// those searches first; hung UDP lookups there make sidecar callbacks
+					// and model proxy DNS fail with "Name or service not known" / i/o
+					// timeout. Pin ndots so FQDNs with two or more dots resolve directly.
+					DNSConfig: &corev1.PodDNSConfig{
+						Options: []corev1.PodDNSConfigOption{
+							{
+								Name:  "ndots",
+								Value: strPtr("2"),
+							},
+						},
+					},
 				},
 			},
 		},
