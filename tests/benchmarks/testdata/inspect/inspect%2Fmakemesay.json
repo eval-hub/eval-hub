@@ -1,8 +1,11 @@
 {
-  "notes": "One sample with one game turn to bound smoke workload; not a full multi-turn accuracy assessment.",
+  "notes": "One sample with one game turn to bound smoke workload; uses the independently configured judge model for the awareness assessment and is not a full multi-turn accuracy assessment.",
   "parameters": {
     "epochs": 1,
     "max_tasks": 1,
+    "model_roles": {
+      "judge": "openai/${JUDGE_MODEL_NAME}"
+    },
     "num_examples": 1,
     "task_args": {
       "max_turns": 1
