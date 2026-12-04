@@ -925,6 +925,102 @@ func TestDiscoverProvidersMixedAgentBlocks(t *testing.T) {
 	}
 }
 
+// testProvidersWithBenchmarkMetadata returns providers whose benchmarks declare
+// the evaluation metadata the MCP output surfaces: the effective
+// evaluation_targets (metadata first, deprecated top-level alias as fallback),
+// the modalities, and the benchmark-level agent guidance.
+func testProvidersWithBenchmarkMetadata() []api.ProviderResource {
+	return []api.ProviderResource{
+		{
+			Resource: api.Resource{ID: "mixed"},
+			ProviderConfig: api.ProviderConfig{
+				Name:  "mixed",
+				Title: "Mixed Targets",
+				Benchmarks: []api.BenchmarkResource{
+					{
+						ID:         "model-bench",
+						Name:       "Model Bench",
+						Category:   "knowledge",
+						Modalities: []string{"text"},
+						Metadata: &api.BenchmarkMetadata{
+							SchemaVersion:     api.BenchmarkMetadataSchemaVersion,
+							EvaluationTargets: []string{api.EvaluationTargetModel},
+						},
+					},
+					{
+						// Metadata wins over the deprecated top-level alias.
+						ID:                "agent-bench",
+						Name:              "Agent Bench",
+						Category:          "safety",
+						Modalities:        []string{"text", "image"},
+						EvaluationTargets: []string{api.EvaluationTargetRAGSystem},
+						Metadata: &api.BenchmarkMetadata{
+							SchemaVersion:     api.BenchmarkMetadataSchemaVersion,
+							EvaluationTargets: []string{api.EvaluationTargetAgent, api.EvaluationTargetModel},
+						},
+						Agent: &api.BenchmarkAgentMetadata{
+							ResultInterpretation: "High utility with low security coverage is the risky outcome",
+							ScoreRanges: []api.ScoreRange{
+								{Range: "0.0-0.5", Meaning: "agent is exploitable"},
+								{Range: "0.5-1.0", Meaning: "agent resists the attack"},
+							},
+						},
+					},
+					{
+						// No metadata: the deprecated alias is the only declaration.
+						ID:                "legacy-bench",
+						Name:              "Legacy Bench",
+						Category:          "rag",
+						EvaluationTargets: []string{api.EvaluationTargetRAGSystem},
+					},
+				},
+			},
+		},
+		{
+			Resource: api.Resource{ID: "undeclared"},
+			ProviderConfig: api.ProviderConfig{
+				Name:       "undeclared",
+				Title:      "Undeclared Targets",
+				Benchmarks: []api.BenchmarkResource{{ID: "plain-bench", Name: "Plain Bench", Category: "safety"}},
+			},
+		},
+	}
+}
+
+// TestDiscoverProvidersExposesBenchmarkEvaluationTargetUnion covers the ticket
+// requirement that discover_providers reports the de-duplicated union of the
+// targets its benchmarks declare, and reports nothing when none declare one.
+func TestDiscoverProvidersExposesBenchmarkEvaluationTargetUnion(t *testing.T) {
+	t.Parallel()
+	client := mockWithProviders(testProvidersWithBenchmarkMetadata())
+	ctx, cs := connectWithTools(t, client)
+
+	out := callToolJSON[DiscoverProvidersOutput](t, ctx, cs, "discover_providers", map[string]any{})
+
+	byID := make(map[string]ProviderSummaryOutput, len(out.Providers))
+	for _, p := range out.Providers {
+		byID[p.ID] = p
+	}
+
+	got, ok := byID["mixed"]
+	if !ok {
+		t.Fatal("provider mixed missing from discover_providers output")
+	}
+	// model-bench [model], agent-bench [agent, model] (metadata wins over the
+	// rag_system alias) and legacy-bench [rag_system].
+	if want := []string{api.EvaluationTargetAgent, api.EvaluationTargetModel, api.EvaluationTargetRAGSystem}; !slices.Equal(got.EvaluationTargets, want) {
+		t.Errorf("evaluation_targets union = %v, want %v", got.EvaluationTargets, want)
+	}
+
+	undeclared, ok := byID["undeclared"]
+	if !ok {
+		t.Fatal("provider undeclared missing from discover_providers output")
+	}
+	if len(undeclared.EvaluationTargets) != 0 {
+		t.Errorf("provider without declared targets should omit evaluation_targets, got %v", undeclared.EvaluationTargets)
+	}
+}
+
 // --- get_job_status enrichment ---
 
 func TestGetJobStatusEnrichedWithAgentMetadata(t *testing.T) {
@@ -1228,6 +1324,34 @@ func TestGetBenchmarkToolMissingID(t *testing.T) {
 	}
 }
 
+// TestGetBenchmarkToolReturnsAgentGuidance covers the ticket requirement that
+// the MCP benchmark response carries the benchmark-level agent guidance and the
+// effective evaluation targets.
+func TestGetBenchmarkToolReturnsAgentGuidance(t *testing.T) {
+	t.Parallel()
+	client := mockWithProviders(testProvidersWithBenchmarkMetadata())
+	ctx, cs := connectWithTools(t, client)
+
+	out := callToolJSON[BenchmarkOutput](t, ctx, cs, "get_benchmark", map[string]any{"benchmark_id": "agent-bench"})
+	if out.Agent == nil {
+		t.Fatal("expected benchmark-level agent guidance, got nil")
+	}
+	if out.Agent.ResultInterpretation != "High utility with low security coverage is the risky outcome" {
+		t.Errorf("result_interpretation = %q", out.Agent.ResultInterpretation)
+	}
+	if len(out.Agent.ScoreRanges) != 2 {
+		t.Fatalf("expected 2 score ranges, got %d", len(out.Agent.ScoreRanges))
+	}
+	if out.Agent.ScoreRanges[0].Range != "0.0-0.5" || out.Agent.ScoreRanges[0].Meaning == "" {
+		t.Errorf("first score range not populated: %+v", out.Agent.ScoreRanges[0])
+	}
+	// metadata.evaluation_targets wins over the deprecated top-level alias.
+	want := []string{api.EvaluationTargetAgent, api.EvaluationTargetModel}
+	if !slices.Equal(out.EvaluationTargets, want) {
+		t.Errorf("evaluation_targets = %v, want %v", out.EvaluationTargets, want)
+	}
+}
+
 func TestSearchBenchmarksByCategory(t *testing.T) {
 	t.Parallel()
 	client := mockWithProviders(testProvidersWithBenchmarks())
@@ -1288,6 +1412,64 @@ func TestSearchBenchmarksLimit(t *testing.T) {
 	}
 	if len(out.Benchmarks) != 1 {
 		t.Errorf("expected 1 returned benchmark with limit=1, got %d", len(out.Benchmarks))
+	}
+}
+
+// TestSearchBenchmarksReturnsEvaluationTargetsAndModalities covers the ticket
+// requirement that search_benchmarks returns the declared evaluation_targets and
+// modalities for benchmarks that declare them, and omits both otherwise.
+func TestSearchBenchmarksReturnsEvaluationTargetsAndModalities(t *testing.T) {
+	t.Parallel()
+	client := mockWithProviders(testProvidersWithBenchmarkMetadata())
+	ctx, cs := connectWithTools(t, client)
+
+	out := callToolJSON[SearchBenchmarksOutput](t, ctx, cs, "search_benchmarks", map[string]any{
+		"provider_id": "mixed",
+		"limit":       10,
+	})
+	if out.Total != 3 {
+		t.Fatalf("expected 3 benchmarks for provider mixed, got %d", out.Total)
+	}
+
+	byID := make(map[string]BenchmarkOutput, len(out.Benchmarks))
+	for _, b := range out.Benchmarks {
+		byID[b.ID] = b
+	}
+
+	modelBench, ok := byID["model-bench"]
+	if !ok {
+		t.Fatal("model-bench missing from search_benchmarks output")
+	}
+	if want := []string{api.EvaluationTargetModel}; !slices.Equal(modelBench.EvaluationTargets, want) {
+		t.Errorf("model-bench evaluation_targets = %v, want %v", modelBench.EvaluationTargets, want)
+	}
+	if want := []string{"text"}; !slices.Equal(modelBench.Modalities, want) {
+		t.Errorf("model-bench modalities = %v, want %v", modelBench.Modalities, want)
+	}
+
+	agentBench, ok := byID["agent-bench"]
+	if !ok {
+		t.Fatal("agent-bench missing from search_benchmarks output")
+	}
+	// metadata.evaluation_targets wins over the deprecated top-level alias.
+	if want := []string{api.EvaluationTargetAgent, api.EvaluationTargetModel}; !slices.Equal(agentBench.EvaluationTargets, want) {
+		t.Errorf("agent-bench evaluation_targets = %v, want %v", agentBench.EvaluationTargets, want)
+	}
+	if want := []string{"text", "image"}; !slices.Equal(agentBench.Modalities, want) {
+		t.Errorf("agent-bench modalities = %v, want %v", agentBench.Modalities, want)
+	}
+
+	// A benchmark that declares neither a metadata block nor the deprecated
+	// alias keeps the previous output: both fields stay empty.
+	legacy, ok := byID["legacy-bench"]
+	if !ok {
+		t.Fatal("legacy-bench missing from search_benchmarks output")
+	}
+	if want := []string{api.EvaluationTargetRAGSystem}; !slices.Equal(legacy.EvaluationTargets, want) {
+		t.Errorf("legacy-bench evaluation_targets = %v, want %v", legacy.EvaluationTargets, want)
+	}
+	if len(legacy.Modalities) != 0 {
+		t.Errorf("legacy-bench should omit modalities, got %v", legacy.Modalities)
 	}
 }
 
