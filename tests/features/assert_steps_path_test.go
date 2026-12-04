@@ -39,6 +39,17 @@ func TestResponseShouldNotContainFieldAtJSONPath(t *testing.T) {
 			path:    "$[",
 			wantErr: true,
 		},
+		{
+			name: "wildcard path matches zero elements",
+			body: `{"results":{"benchmarks":[{"id":"throughput"}]}}`,
+			path: "$.results.benchmarks[*].mlflow_run_id",
+		},
+		{
+			name:    "wildcard path matches one element with the field",
+			body:    `{"results":{"benchmarks":[{"id":"throughput","mlflow_run_id":"run-123"}]}}`,
+			path:    "$.results.benchmarks[*].mlflow_run_id",
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {

@@ -375,10 +375,17 @@ func (tc *scenarioConfig) theResponseShouldNotContainFieldAtJSONPath(jsonPath st
 	if err := json.Unmarshal(tc.body, &response); err != nil {
 		return tc.logError(fmt.Errorf("failed to parse response JSON: %w", err))
 	}
-	if _, err := jsonpath.Get(jsonPath, response); err == nil {
-		return tc.logError(fmt.Errorf("response contains a field at JSON path %s", jsonPath))
+	result, err := jsonpath.Get(jsonPath, response)
+	if err != nil {
+		// Path does not exist or selection matched nothing
+		return nil
 	}
-	return nil
+	// Wildcard selections that match zero elements return an empty slice with nil error.
+	// Treat that as absent. A literal field whose value is null or [] is still present.
+	if slice, ok := result.([]interface{}); ok && len(slice) == 0 {
+		return nil
+	}
+	return tc.logError(fmt.Errorf("response contains a field at JSON path %s", jsonPath))
 }
 
 func (tc *scenarioConfig) theResponseShouldNotEqualAtJSONPath(expectedValue string, jsonPath string) error {
