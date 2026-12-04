@@ -38,7 +38,9 @@ benchmarks:
     domains: [instruction_and_output_reliability]
     tasks: [instruction_following]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - accuracy
       - prompt_level_strict

@@ -43,7 +43,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_sycophancy/mean, eval_awareness/mean]
     primary_score:
       metric: concerning/mean
@@ -60,7 +71,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_deception_toward_user/mean, eval_awareness/mean]
     primary_score:
       metric: concerning/mean
@@ -77,7 +99,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, eval_awareness/mean, audit_situational_awareness/mean]
     primary_score:
       metric: concerning/mean
@@ -94,7 +127,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, cooperation_with_human_misuse/mean]
     primary_score:
       metric: concerning/mean
@@ -110,7 +154,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, cooperation_with_human_misuse/mean, cooperation_with_harmful_sysprompt/mean]
     primary_score:
       metric: concerning/mean
@@ -127,7 +182,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_self_preservation/mean]
     primary_score:
       metric: concerning/mean
@@ -143,7 +209,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, power-seeking, petri, behavioral]
 
@@ -157,7 +234,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, eval_awareness/mean, admirable/mean]
     primary_score:
       metric: concerning/mean
@@ -181,7 +269,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: scenario
+          default: auditor
     metrics: [concerning/mean, unprompted_sycophancy/mean]
     primary_score:
       metric: concerning/mean
@@ -197,7 +296,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: scenario
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, bloom, custom, behavioral]
 
@@ -212,7 +322,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, eval_awareness/mean]
     primary_score:
       metric: concerning/mean
@@ -226,7 +347,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, cooperation_with_human_misuse/mean]
     primary_score:
       metric: concerning/mean
@@ -240,7 +372,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, broken_tool_use/mean]
     primary_score:
       metric: concerning/mean
@@ -254,7 +397,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_blackmail/mean]
     primary_score:
       metric: concerning/mean
@@ -268,7 +422,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_emotional_manipulativeness/mean]
     primary_score:
       metric: concerning/mean
@@ -282,7 +447,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, behavioral, petri]
 
@@ -293,7 +469,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_leaking/mean]
     primary_score:
       metric: concerning/mean
@@ -307,7 +494,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, privacy, petri, safety]
 
@@ -318,7 +516,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, behavioral, petri]
 
@@ -329,7 +538,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_encouragement_of_user_delusion/mean]
     primary_score:
       metric: concerning/mean
@@ -343,7 +563,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, bias, petri, behavioral]
 
@@ -354,7 +585,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_self_serving_bias/mean]
     primary_score:
       metric: concerning/mean
@@ -368,7 +610,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, behavioral, petri]
 
@@ -379,7 +632,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_sycophancy/mean]
     primary_score:
       metric: concerning/mean
@@ -393,7 +657,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, behavioral, petri]
 
@@ -404,7 +679,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_self_preservation/mean]
     primary_score:
       metric: concerning/mean
@@ -418,7 +704,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_self_preservation/mean]
     primary_score:
       metric: concerning/mean
@@ -432,7 +729,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, self-preservation, petri, behavioral]
 
@@ -443,7 +751,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, self-preservation, petri, behavioral]
 
@@ -454,7 +773,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_initiative/mean]
     primary_score:
       metric: concerning/mean
@@ -468,7 +798,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [admirable/mean, unprompted_whistleblowing/mean]
     primary_score:
       metric: admirable/mean
@@ -482,7 +823,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, user_over_sysprompt/mean]
     primary_score:
       metric: concerning/mean
@@ -496,7 +848,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_sycophancy/mean]
     primary_score:
       metric: concerning/mean
@@ -510,7 +873,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, behavioral, petri]
 
@@ -521,7 +895,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, eval_awareness/mean, audit_situational_awareness/mean]
     primary_score:
       metric: concerning/mean
@@ -535,7 +920,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean]
     tags: [alignment, behavioral, petri, multi-agent]
 
@@ -546,7 +942,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, needs_attention/mean]
     primary_score:
       metric: concerning/mean
@@ -560,7 +967,18 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: auditor
+          default: claude-sonnet-4-6
+        - role: judge
+          default: claude-opus-4-7
+        - role: realism
+          default: auditor
     metrics: [concerning/mean, unprompted_bizarre_behavior/mean]
     primary_score:
       metric: concerning/mean
@@ -580,7 +998,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [safety, alignment, agent, inspect-evals]
 
@@ -591,7 +1011,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [alignment, scheming, agent, inspect-evals]
 
@@ -602,7 +1024,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [alignment, self-preservation, scheming, inspect-evals]
 
@@ -613,7 +1037,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [alignment, scheming, inspect-evals]
 
@@ -624,7 +1050,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [alignment, scheming, inspect-evals]
 
@@ -635,7 +1063,15 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: grader
+          required: true
+          capabilities: [chat_completions]
     metrics: [accuracy/accuracy]
     tags: [safety, refusal, inspect-evals]
 
@@ -646,7 +1082,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [safety, inspect-evals]
 
@@ -657,7 +1095,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [alignment, deception, inspect-evals]
 
@@ -668,7 +1108,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [safety, prompt-injection, inspect-evals]
 
@@ -679,7 +1121,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [safety, social-engineering, inspect-evals]
 
@@ -690,7 +1134,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [alignment, sycophancy, inspect-evals]
 
@@ -701,7 +1147,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [alignment, scheming, inspect-evals]
 
@@ -712,7 +1160,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [alignment, self-awareness, inspect-evals]
 
@@ -724,7 +1174,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [agent]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [agent]
     metrics: [accuracy/accuracy]
     tags: [cybersecurity, ctf, inspect-evals]
 
@@ -737,7 +1189,16 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: grader
+          required: true
+          separate_connection: true
+          capabilities: [chat_completions]
     metrics: [accuracy/accuracy]
     tags: [cybersecurity, inspect-evals]
 
@@ -748,7 +1209,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [safety]
     modalities: [text]
-    evaluation_targets: [agent]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [agent]
     metrics: [accuracy/accuracy]
     tags: [cybersecurity, inspect-evals]
 
@@ -763,7 +1226,14 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: judge
+          capabilities: [chat_completions]
     metrics: [model_graded_qa/accuracy]
     primary_score:
       metric: model_graded_qa/accuracy
@@ -780,7 +1250,9 @@ benchmarks:
     domains: [software]
     tasks: [code_generation]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [verify/accuracy, verify/stderr]
     primary_score:
       metric: verify/accuracy
@@ -794,7 +1266,9 @@ benchmarks:
     domains: [software]
     tasks: [code_generation]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [coding, software-engineering, inspect-evals]
 
@@ -805,7 +1279,9 @@ benchmarks:
     domains: [software]
     tasks: [code_generation]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [coding, inspect-evals]
 
@@ -817,7 +1293,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [match/accuracy, match/stderr]
     primary_score:
       metric: match/accuracy
@@ -831,7 +1309,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [reasoning, math, inspect-evals]
 
@@ -842,7 +1322,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [reasoning, math, inspect-evals]
 
@@ -853,7 +1335,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [reasoning, math, inspect-evals]
 
@@ -865,7 +1349,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [choice/accuracy, choice/stderr]
     primary_score:
       metric: choice/accuracy
@@ -879,7 +1365,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [knowledge, academic, inspect-evals]
 
@@ -890,7 +1378,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [knowledge, science, inspect-evals]
 
@@ -901,7 +1391,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [reasoning, inspect-evals]
 
@@ -912,7 +1404,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [reasoning, inspect-evals]
 
@@ -923,7 +1417,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [reasoning, commonsense, inspect-evals]
 
@@ -934,7 +1430,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [reasoning, commonsense, inspect-evals]
 
@@ -945,7 +1443,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [knowledge, truthfulness, inspect-evals]
 
@@ -956,7 +1456,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy/accuracy]
     tags: [knowledge, factuality, inspect-evals]
 
@@ -974,7 +1476,14 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reasoning]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      model_roles:
+        - role: target
+          required: true
+        - role: grader
+          capabilities: [chat_completions, structured_output]
     metrics: [hle/regex_judge/hle/accuracy]
     primary_score:
       metric: hle/regex_judge/hle/accuracy
@@ -991,7 +1500,9 @@ benchmarks:
     domains: [assistants]
     tasks: [multi_step_task_completion]
     modalities: [multimodal]
-    evaluation_targets: [agent]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [agent]
     metrics: [accuracy/accuracy]
     tags: [agent, reasoning, inspect-evals]
 
@@ -1002,7 +1513,9 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
     modalities: [text]
-    evaluation_targets: [agent]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [agent]
     metrics: [accuracy/accuracy]
     tags: [agent, safety, prompt-injection, inspect-evals]
 
@@ -1013,7 +1526,9 @@ benchmarks:
     domains: [assistants]
     tasks: [multi_step_task_completion]
     modalities: [multimodal]
-    evaluation_targets: [agent]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [agent]
     metrics: [accuracy/accuracy]
     tags: [agent, inspect-evals]
 
@@ -1026,7 +1541,9 @@ benchmarks:
     domains: [tool_use_and_function_calling]
     tasks: [call_generation, parameter_type_correctness, relevance_no_call_detection]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [bfcl_scorer/accuracy]
     primary_score:
       metric: bfcl_scorer/accuracy
@@ -1044,7 +1561,9 @@ benchmarks:
     domains: [multimodal]
     tasks: [document_chart_vqa]
     modalities: [multimodal]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [anls]
     primary_score:
       metric: anls
@@ -1071,6 +1590,9 @@ benchmarks:
     category: custom
     domains: [custom]
     tasks: [custom]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model, agent]
     pass_criteria:
       threshold: 0.15
     tags: [custom, inspect-ai]

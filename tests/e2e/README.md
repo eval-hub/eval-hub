@@ -6,6 +6,11 @@ kubeconfig context:
     kubectl config current-context
     make test-e2e
 
+For the real-model collection generation workflow, run
+`make test-e2e-generation` after deploying the generation profile. See
+[the Kind generation guide](../../examples/generation/README.md) for Ollama,
+guardrails, and interactive demo setup.
+
 The target automatically discovers the current Kubernetes context (or
 `KUBECONFIG`) and deployed adapter selection. `E2E_TEST_TIMEOUT` can override
 the overall Go test timeout; no adapter-selection argument is needed. Tests
