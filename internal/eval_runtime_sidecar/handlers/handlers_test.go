@@ -38,6 +38,44 @@ func TestNewModelProxy_UsesServiceAccountAuthFileDefault(t *testing.T) {
 	}
 }
 
+func TestNewModelProxy_StartsWithoutDefaultURLWhenSecretIsMounted(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer judge-key" || r.URL.Path != "/v1/chat/completions" {
+			http.Error(w, "unexpected judge request", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+
+	secretDir := t.TempDir()
+	for key, value := range map[string]string{
+		"judge_url":     upstream.URL + "/v1",
+		"judge_api-key": "judge-key",
+	} {
+		if err := os.WriteFile(filepath.Join(secretDir, key), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.Config{Sidecar: &config.SidecarConfig{
+		Model: &config.SidecarModelConfig{AuthSecretMountPath: secretDir},
+	}}
+	rp, err := newModelProxy(cfg, slog.Default())
+	if err != nil {
+		t.Fatalf("newModelProxy: %v", err)
+	}
+	if rp == nil {
+		t.Fatal("expected model proxy with a Secret mount and no default URL")
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req.Header.Set("Authorization", "Bearer judge_api-key:ref")
+	rec := httptest.NewRecorder()
+	rp.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected judge response 204, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestNew(t *testing.T) {
 	logger := slog.Default()
 
