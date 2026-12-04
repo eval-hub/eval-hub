@@ -150,6 +150,56 @@ func callToolJSON[T any](t *testing.T, ctx context.Context, cs *mcp.ClientSessio
 	return v
 }
 
+// callToolRawJSON calls a tool and returns its structured content as decoded
+// JSON rather than a typed struct, so a test can assert on the wire format —
+// for example that an omitempty field is absent instead of null or empty.
+func callToolRawJSON(t *testing.T, ctx context.Context, cs *mcp.ClientSession, name string, args any) map[string]any {
+	t.Helper()
+	argsBytes, err := json.Marshal(args)
+	if err != nil {
+		t.Fatalf("marshal args: %v", err)
+	}
+	result, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      name,
+		Arguments: json.RawMessage(argsBytes),
+	})
+	if err != nil {
+		t.Fatalf("CallTool(%s) failed: %v", name, err)
+	}
+	if result.StructuredContent == nil {
+		t.Fatalf("CallTool(%s): no structured content returned", name)
+	}
+	data, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatalf("CallTool(%s): marshal structured content: %v", name, err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatalf("CallTool(%s): unmarshal structured content: %v\nbody: %s", name, err, data)
+	}
+	return v
+}
+
+// jsonObjectsByID indexes the objects in body[field] by their "id" member so a
+// test can assert on individual entries of a raw (undecoded) tool response.
+func jsonObjectsByID(t *testing.T, label, field string, body map[string]any) map[string]map[string]any {
+	t.Helper()
+	entries, ok := body[field].([]any)
+	if !ok {
+		t.Fatalf("%s: %s = %T, want array", label, field, body[field])
+	}
+	byID := make(map[string]map[string]any, len(entries))
+	for _, v := range entries {
+		entry, ok := v.(map[string]any)
+		if !ok {
+			t.Fatalf("%s: %s entry = %T, want object", label, field, v)
+		}
+		id, _ := entry["id"].(string)
+		byID[id] = entry
+	}
+	return byID
+}
+
 func callToolExpectError(t *testing.T, ctx context.Context, cs *mcp.ClientSession, name string, args any) string {
 	t.Helper()
 	argsBytes, err := json.Marshal(args)
@@ -1459,8 +1509,9 @@ func TestSearchBenchmarksReturnsEvaluationTargetsAndModalities(t *testing.T) {
 		t.Errorf("agent-bench modalities = %v, want %v", agentBench.Modalities, want)
 	}
 
-	// A benchmark that declares neither a metadata block nor the deprecated
-	// alias keeps the previous output: both fields stay empty.
+	// No metadata block: the deprecated top-level alias is the only
+	// declaration, so it is the effective target list. Modalities were never
+	// declared, so that field stays empty.
 	legacy, ok := byID["legacy-bench"]
 	if !ok {
 		t.Fatal("legacy-bench missing from search_benchmarks output")
@@ -1470,6 +1521,84 @@ func TestSearchBenchmarksReturnsEvaluationTargetsAndModalities(t *testing.T) {
 	}
 	if len(legacy.Modalities) != 0 {
 		t.Errorf("legacy-bench should omit modalities, got %v", legacy.Modalities)
+	}
+}
+
+// TestBenchmarkMetadataFieldsOmittedWhenUndeclared asserts the wire format of
+// the new fields rather than the decoded structs: a benchmark or provider that
+// declares no evaluation targets, modalities or agent guidance leaves those keys
+// out entirely, so the new fields stay additive for existing MCP clients.
+func TestBenchmarkMetadataFieldsOmittedWhenUndeclared(t *testing.T) {
+	t.Parallel()
+	client := mockWithProviders(testProvidersWithBenchmarkMetadata())
+	ctx, cs := connectWithTools(t, client)
+
+	newFields := []string{"evaluation_targets", "modalities", "agent"}
+
+	searchBody := callToolRawJSON(t, ctx, cs, "search_benchmarks", map[string]any{"limit": 10})
+	searched := jsonObjectsByID(t, "search_benchmarks", "benchmarks", searchBody)
+
+	plain, ok := searched["plain-bench"]
+	if !ok {
+		t.Fatal("plain-bench missing from search_benchmarks output")
+	}
+	// plain-bench declares no metadata block, no deprecated alias, no
+	// modalities and no agent guidance.
+	for _, key := range newFields {
+		if value, present := plain[key]; present {
+			t.Errorf("search_benchmarks plain-bench: %q must be omitted when undeclared, got %v", key, value)
+		}
+	}
+
+	agentBench, ok := searched["agent-bench"]
+	if !ok {
+		t.Fatal("agent-bench missing from search_benchmarks output")
+	}
+	for _, key := range newFields {
+		if _, present := agentBench[key]; !present {
+			t.Errorf("search_benchmarks agent-bench: %q must be present when declared", key)
+		}
+	}
+
+	// get_benchmark shares BenchmarkOutput, so it omits the same keys.
+	getBody := callToolRawJSON(t, ctx, cs, "get_benchmark", map[string]any{"benchmark_id": "plain-bench"})
+	for _, key := range newFields {
+		if value, present := getBody[key]; present {
+			t.Errorf("get_benchmark plain-bench: %q must be omitted when undeclared, got %v", key, value)
+		}
+	}
+
+	// discover_providers reports the union of its benchmarks' targets, so a
+	// provider whose benchmarks declare none omits the key as well.
+	discoverBody := callToolRawJSON(t, ctx, cs, "discover_providers", map[string]any{})
+	providers := jsonObjectsByID(t, "discover_providers", "providers", discoverBody)
+
+	undeclared, ok := providers["undeclared"]
+	if !ok {
+		t.Fatal("provider undeclared missing from discover_providers output")
+	}
+	if value, present := undeclared["evaluation_targets"]; present {
+		t.Errorf("discover_providers undeclared: evaluation_targets must be omitted, got %v", value)
+	}
+
+	mixed, ok := providers["mixed"]
+	if !ok {
+		t.Fatal("provider mixed missing from discover_providers output")
+	}
+	targets, ok := mixed["evaluation_targets"].([]any)
+	if !ok {
+		t.Fatalf("discover_providers mixed: evaluation_targets = %T, want array", mixed["evaluation_targets"])
+	}
+	got := make([]string, 0, len(targets))
+	for _, v := range targets {
+		target, ok := v.(string)
+		if !ok {
+			t.Fatalf("discover_providers mixed: evaluation target = %T, want string", v)
+		}
+		got = append(got, target)
+	}
+	if want := []string{api.EvaluationTargetAgent, api.EvaluationTargetModel, api.EvaluationTargetRAGSystem}; !slices.Equal(got, want) {
+		t.Errorf("discover_providers mixed evaluation_targets = %v, want %v", got, want)
 	}
 }
 
