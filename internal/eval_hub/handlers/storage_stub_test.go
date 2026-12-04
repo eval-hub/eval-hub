@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -37,8 +38,15 @@ func (noopStorage) DeleteEvaluationJob(_ string) error { return nil }
 func (noopStorage) UpdateEvaluationJob(_ string, _ *api.StatusEvent) error {
 	return nil
 }
+func (noopStorage) UpdateEvaluationJobWithOutcome(_ string, _ *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected benchmark update")
+}
+
 func (noopStorage) UpdateEvaluationJobStatus(_ string, _ api.OverallState, _ *api.MessageInfo) error {
 	return nil
+}
+func (noopStorage) UpdateEvaluationJobStatusWithOutcome(_ string, _ api.OverallState, _ *api.MessageInfo) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected job status update")
 }
 func (noopStorage) UpdateEvaluationJobResolvedSHA(_ string, _ int, _ string) error { return nil }
 func (noopStorage) CreateCollection(_ *api.CollectionResource) error               { return nil }
@@ -77,6 +85,6 @@ func (noopStorage) LoadSystemResources(_ map[string]api.CollectionResource, _ ma
 }
 func (noopStorage) Close() error { return nil }
 
-func (noopStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _ *api.OCIArtifactReference) error {
+func (noopStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _, _ *api.OCIArtifactReference) error {
 	return nil
 }

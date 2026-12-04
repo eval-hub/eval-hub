@@ -87,6 +87,7 @@ func TestParseCollectionGenerationRequest(t *testing.T) {
 		{name: "proxy authorization header in model parameters", body: `{"evaluation_goal":"goal","model":{"name":"generator","url":"https://generator.example/v1","parameters":{"headers":{"Proxy-Authorization":"Bearer plaintext"}}}}`},
 		{name: "null provider filter", body: `{"evaluation_goal":"goal",` + generationTestModel + `,"provider_filter":null}`},
 		{name: "empty provider filter", body: `{"evaluation_goal":"goal",` + generationTestModel + `,"provider_filter":""}`},
+		{name: "whitespace provider filter", body: `{"evaluation_goal":"goal",` + generationTestModel + `,"provider_filter":"   "}`},
 		{name: "max benchmark below minimum", body: `{"evaluation_goal":"goal",` + generationTestModel + `,"max_benchmarks":0}`},
 		{name: "max benchmark above maximum", body: `{"evaluation_goal":"goal",` + generationTestModel + `,"max_benchmarks":101}`},
 		{name: "fractional max benchmark", body: `{"evaluation_goal":"goal",` + generationTestModel + `,"max_benchmarks":1.5}`},
@@ -127,16 +128,6 @@ func TestParseCollectionGenerationRequest(t *testing.T) {
 		}
 		if len([]rune(request.CollectionDescription)) != 1024 {
 			t.Fatalf("collection description length changed: %d", len([]rune(request.CollectionDescription)))
-		}
-	})
-
-	t.Run("normalizes whitespace-only provider filter to omitted", func(t *testing.T) {
-		request, err := parseCollectionGenerationRequest([]byte(`{"evaluation_goal":"goal",` + generationTestModel + `,"provider_filter":"   "}`))
-		if err != nil {
-			t.Fatalf("whitespace provider_filter is schema-valid: %v", err)
-		}
-		if request.ProviderFilter != "" {
-			t.Fatalf("provider_filter = %q, want empty normalized filter", request.ProviderFilter)
 		}
 	})
 

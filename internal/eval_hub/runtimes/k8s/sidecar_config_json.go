@@ -22,6 +22,13 @@ func sidecarForJobPod(cfg *config.Config, jc *jobConfig) (*config.SidecarConfig,
 	export.BaseURL = export.EffectiveBaseURL()
 
 	if jc != nil {
+		if settings := jc.generationGuardrails; settings != nil {
+			export.Guardrails = &config.SidecarGuardrailsConfig{
+				Endpoint: settings.Endpoint, Policy: settings.Policy, Timeout: settings.Timeout,
+				TokenPath:  guardrailsMountDir + "/" + guardrailJWTFileName,
+				CACertPath: guardrailsMountDir + "/" + guardrailCAKey,
+			}
+		}
 		if jc.evalHubURL != "" {
 			if export.EvalHub == nil {
 				export.EvalHub = &config.EvalHubClientConfig{}
@@ -49,8 +56,9 @@ func sidecarForJobPod(cfg *config.Config, jc *jobConfig) (*config.SidecarConfig,
 		}
 		if jc.modelTargetURL != "" {
 			mc := &config.SidecarModelConfig{
-				URL:         jc.modelTargetURL,
-				HTTPTimeout: shared.DefaultModelHTTPTimeout,
+				URL:              jc.modelTargetURL,
+				HTTPTimeout:      shared.DefaultModelHTTPTimeout,
+				UseDefaultAPIKey: jc.modelUseDefaultAPIKey,
 			}
 			// AuthSecretMountPath is only set when a credentials secret is configured;
 			// open models have no secret mount but still use the sidecar proxy.

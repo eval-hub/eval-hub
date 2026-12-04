@@ -30,7 +30,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [semantic_similarity]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - main_score
       - cosine_spearman
@@ -52,7 +54,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [information_retrieval]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - main_score
       - ndcg_at_10
@@ -74,7 +78,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [classification]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - main_score
       - accuracy
@@ -94,7 +100,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [clustering]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - main_score
       - v_measure
@@ -114,7 +122,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reranking]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - main_score
       - map
@@ -128,16 +138,33 @@ benchmarks:
       lower_is_better: false
 
 parameters:
+  - name: save_sample_results
+    type: boolean
+    default: false
+    description: Opt in to native predictions and per-record accuracy contributions for one classification task/subset/split. Configured persistence failures fail the job.
+  - name: data_dir
+    type: string
+    default: null
+    description: Optional staged classification evaluation data directory (automatically uses /test_data when mounted, independently of sample export). Requires exactly one <evaluation-split>.jsonl beneath the directory, with unique sample_id, text and native-encoded label; native training data remains unchanged.
   # Common parameters for all benchmarks
   - name: batch_size
     type: integer
     default: 32
-    description: Batch size for encoding
+    description: Positive integer batch size for encoding
+
+  - name: num_examples
+    type: integer
+    default: null
+    description: >-
+      Maximum examples per evaluation split and subset for each task; null evaluates the full dataset.
+      Retrieval limits queries and qrels but still processes the full corpus.
 
   - name: device
     type: string
     default: null
-    description: Device override (cuda, cpu, mps, cuda:0)
+    description: >-
+      Optional device override: cpu, mps, cuda, or cuda:<index>. Omit to let
+      MTEB choose the device.
 
   - name: languages
     type: array

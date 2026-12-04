@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -65,6 +66,14 @@ func (f *fakeStorage) UpdateEvaluationJob(id string, runStatus *api.StatusEvent)
 		}
 	}
 	return f.updateErr
+}
+
+func (f *fakeStorage) UpdateEvaluationJobWithOutcome(_ string, _ *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected benchmark update with outcome")
+}
+
+func (f *fakeStorage) UpdateEvaluationJobStatusWithOutcome(_ string, _ api.OverallState, _ *api.MessageInfo) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected job status update with outcome")
 }
 
 func (f *fakeStorage) Ping(_ time.Duration) error                             { return nil }
@@ -490,6 +499,10 @@ func TestRunEvaluationJobMLFlowTrackingURIEnvironment(t *testing.T) {
 func TestRunEvaluationJobWritesJobSpec(t *testing.T) {
 	providerID := "provider-1"
 	evaluation := sampleEvaluation(providerID)
+	evaluation.Exports = &api.EvaluationExports{OCI: &api.EvaluationExportsOCI{Coordinates: api.OCICoordinates{
+		OCIHost: "http://localhost:5001", OCIRepository: "team/results", OCITag: "release",
+		Annotations: map[string]string{"purpose": "test"},
+	}}}
 	dirName := localJobDir("job-1", 0, providerID, "bench-1")
 	sentinelPath := filepath.Join(dirName, "done")
 	providers := sampleLocalProviders(providerID, fmt.Sprintf("touch %s", sentinelPath))
@@ -544,6 +557,14 @@ func TestRunEvaluationJobWritesJobSpec(t *testing.T) {
 	}
 	if spec.Model.Name != "model-1" {
 		t.Fatalf("expected Model.Name %q, got %q", "model-1", spec.Model.Name)
+	}
+
+	if strings.Contains(string(data), "oci_tag") || evaluation.Exports.OCI.Coordinates.OCITag != "release" {
+		t.Fatalf("adapter tag override or mutated stored prefix: %s", data)
+	}
+	coords := spec.Exports.OCI.Coordinates
+	if coords.OCIHost != "http://localhost:5001" || coords.OCIRepository != "team/results" || coords.Annotations["purpose"] != "test" {
+		t.Fatalf("adapter coordinates changed: %+v", coords)
 	}
 }
 
@@ -1871,6 +1892,6 @@ func TestRunEvaluationJobOTELEnvironment(t *testing.T) {
 	}
 }
 
-func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _ *api.OCIArtifactReference) error {
+func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _, _ *api.OCIArtifactReference) error {
 	return nil
 }

@@ -103,6 +103,49 @@ jobs:
         make documentation
         git diff --exit-code || (echo "API documentation is not generated. Run 'make documentation' locally." && exit 1)
 
+  mlflow-version-matrix:
+    # Every supported MLflow release is started as a real tracking server (~6s per
+    # case), so the full matrix runs on pushes to main/develop and on release tags
+    # instead of on every pull request. Pull requests and `make test` cover the
+    # representative subset; run `make test-mlflow-matrix` to reproduce this job.
+    # The per-release virtualenvs are not cached: one venv per release costs ~500 MB,
+    # and uv's wheel cache (astral-sh/setup-uv) already avoids re-downloading.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Harden the runner (Audit all outbound calls)
+      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      with:
+        egress-policy: audit
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: "go.mod"
+        cache: true
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        enable-cache: true
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.12'
+
+    - name: Install dependencies
+      run: make install-deps
+
+    - name: Run the full MLflow release matrix
+      run: make test-mlflow-matrix
+
   security-scan:
     name: Gosec Security Scanner
     runs-on: ubuntu-latest
@@ -156,8 +199,8 @@ jobs:
       # does not protect or generate security-sensitive values.
       env:
         # make sure that we use the golang version required by the project
-        GOSECGOVERSION: go1.27.3
-        GOTOOLCHAIN: go1.27.3
+        GOSECGOVERSION: go1.27.4
+        GOTOOLCHAIN: go1.27.4
       # Pinned past the v2.30.0 tag on purpose: the tag commit's action.yml still
       # resolved the gosec 2.29.0 image (sha256:a6cd2f30…), which bundles
       # golang.org/x/tools v0.49.0 and cannot read Go 1.27 export data
@@ -166,7 +209,7 @@ jobs:
       # the first commit whose action.yml references the gosec 2.30.0 image
       # (x/tools v0.52.0, export data version 5).  Move to v2.30.1 or later once
       # a tag publishes that image, and keep this pin in step with go.mod.
-      uses: securego/gosec@244f1f6f4d1d0d14f89e79a73dab1219eabb5228 # v2.30.0 image
+      uses: securego/gosec@f9d10b5c8edb2590a10683c8d1e72520491621aa # v2.30.0 image
       with:
         args: >-
           -fmt sarif -out gosec-results.sarif -stdout -verbose=text
@@ -175,7 +218,7 @@ jobs:
           ./...
 
     - name: Upload SARIF file to GitHub Security tab
-      uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       if: always()
       with:
         sarif_file: gosec-results.sarif
@@ -191,7 +234,9 @@ jobs:
   docker-build-check:
     runs-on: ubuntu-latest
     needs: [quality-checks]
-    if: github.event_name == 'pull_request'
+    # Only run on the canonical repo, not forks: the Containerfile is only
+    # maintained in the upstream and midstream repositories.
+    if: github.repository == 'eval-hub/eval-hub' && github.event_name == 'pull_request'
 
     steps:
     - name: Harden the runner (Audit all outbound calls)
@@ -221,7 +266,11 @@ jobs:
   docker-build-push:
     runs-on: ubuntu-latest
     needs: [quality-checks]
-    if: github.event_name == 'push'
+    # Only run on the canonical repo, not forks: the Containerfile is only
+    # maintained in the upstream and midstream repositories, and forks have no
+    # QUAY_USERNAME / QUAY_PASSWORD secrets, so the registry login fails on
+    # every push to main/develop.
+    if: github.repository == 'eval-hub/eval-hub' && github.event_name == 'push'
 
     env:
       IMAGE_REGISTRY: quay.io

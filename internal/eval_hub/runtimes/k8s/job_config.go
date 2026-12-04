@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/shared"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	"github.com/google/uuid"
 	corev1 "k8s.io/api/core/v1"
@@ -39,6 +41,7 @@ const (
 )
 
 type jobConfig struct {
+	generationGuardrails     *config.GenerationGuardrailsConfig
 	jobID                    string
 	resourceGUID             string
 	namespace                string
@@ -78,6 +81,7 @@ type jobConfig struct {
 	mlflowWorkspace            string
 	ociCredentialsSecret       string
 	modelAuthSecretRef         string // user's real credentials secret mounted only in sidecar
+	modelUseDefaultAPIKey      bool   // generation model requests use the mounted api-key by default
 	generationWorkload         bool   // generation runner receives no real model Secret projection
 	modelInternalRefSecretName string // ephemeral internalModelRef secret mounted in adapter; empty when credential injection is not active
 	modelTargetURL             string // real model URL forwarded by the sidecar model proxy; empty for pre-recorded-data jobs
@@ -91,6 +95,7 @@ type jobConfig struct {
 	testDataHF                 hfTestDataConfig
 	testDataInitTimeout        time.Duration
 	testDataInitImage          string
+	testDataSizeLimit          *resource.Quantity // nil keeps the default volume cap and scheduling behavior
 	sidecarConfig              *config.SidecarConfig
 	// queueKind and queueName come from a queue-backed HardwareProfile when set,
 	// otherwise from effective hardware_config.queue, else deprecated evaluation.queue
@@ -288,6 +293,15 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 		testDataInitTimeout = serviceConfig.Service.Init.TestDataTimeout
 	}
 
+	var testDataSizeLimit *resource.Quantity
+	if serviceConfig != nil && serviceConfig.Service != nil {
+		limit, err := serviceConfig.Service.Init.ParseTestDataSizeLimit()
+		if err != nil {
+			return nil, err
+		}
+		testDataSizeLimit = limit
+	}
+
 	var testDataPVCClaimName, testDataPVCSubPath string
 	if benchmarkConfig.TestDataRef != nil && benchmarkConfig.TestDataRef.PVC != nil {
 		testDataPVCClaimName = strings.TrimSpace(benchmarkConfig.TestDataRef.PVC.ClaimName)
@@ -342,7 +356,22 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 
 	resourceGUID := uuid.NewString()
 
+	var generationGuardrails *config.GenerationGuardrailsConfig
+	if generation.IsJob(&evaluation.EvaluationJobConfig) {
+		snapshot, err := generation.ConfigFromJob(&evaluation.EvaluationJobConfig)
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.Guardrails != nil && snapshot.Guardrails.Mode == guardrails.Required {
+			settings, ready := serviceConfig.Generation.EffectiveGuardrails()
+			if !ready || settings.Mode != guardrails.Required || settings.Policy.Version != snapshot.Guardrails.PolicyVersion {
+				return nil, fmt.Errorf("generation guardrail deployment settings no longer match the admitted policy")
+			}
+			generationGuardrails = &settings
+		}
+	}
 	out := &jobConfig{
+		generationGuardrails:       generationGuardrails,
 		jobID:                      evaluation.Resource.ID,
 		resourceGUID:               resourceGUID,
 		namespace:                  namespace,
@@ -403,6 +432,7 @@ func buildJobConfig(evaluation *api.EvaluationJobResource, provider *api.Provide
 			secretRef: testDataHFSecretRef,
 		},
 		testDataInitTimeout: testDataInitTimeout,
+		testDataSizeLimit:   testDataSizeLimit,
 	}
 	applyHardwareProfileResources(out, hardwareProfile)
 	effectiveHW := api.EffectiveHardwareConfig(benchmarkConfig, &evaluation.EvaluationJobConfig)

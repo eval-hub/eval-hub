@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,8 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/shared"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
+	"github.com/eval-hub/eval-hub/internal/testhelpers/guardrailstest"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -67,6 +70,14 @@ func (f *fakeStorage) UpdateEvaluationJob(id string, runStatus *api.StatusEvent)
 		}
 	}
 	return f.updateErr
+}
+
+func (f *fakeStorage) UpdateEvaluationJobWithOutcome(_ string, _ *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected benchmark update with outcome")
+}
+
+func (f *fakeStorage) UpdateEvaluationJobStatusWithOutcome(_ string, _ api.OverallState, _ *api.MessageInfo) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected job status update with outcome")
 }
 
 func (f *fakeStorage) Ping(_ time.Duration) error { return nil }
@@ -1448,27 +1459,40 @@ func TestValidateGenerationModelSecretClassifiesLookupErrors(t *testing.T) {
 }
 
 func TestCreateGenerationJobUsesOnlyOriginalModelSecret(t *testing.T) {
+	for _, key := range []string{"api-key", "ca_cert"} {
+		t.Run(key, func(t *testing.T) {
+			testGenerationJobModelSecret(t, key)
+		})
+	}
+}
+
+func testGenerationJobModelSecret(t *testing.T, secretKey string) {
+	t.Helper()
 	const tenant = "tenant-a"
 	const secretName = "generator-auth"
+	const goal = "Assess safe tool use"
 	budget := loop.DefaultPresets()[loop.EffortStandard]
+	settings := guardrailstest.Settings()
 	evaluation, err := generation.NewJob("generation-job", tenant, "user-a", api.CollectionGenerationRequest{
-		EvaluationGoal: "Assess safe tool use",
+		EvaluationGoal: goal,
 		Model: api.ModelRef{
 			URL: "http://model.example/v1", Name: "generator",
 			Auth: &api.ModelAuth{SecretRef: secretName},
 		},
-	}, "runner:v1", budget, "", 24*time.Hour, time.Now().UTC())
+	}, "runner:v1", budget, "", 24*time.Hour, time.Now().UTC(), &generation.GuardrailSnapshot{Mode: guardrails.Required, PolicyVersion: settings.Policy.Version})
 	if err != nil {
 		t.Fatal(err)
 	}
 	client := fake.NewSimpleClientset(&corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: tenant},
-		Data:       map[string][]byte{"generator_api-key": []byte("fixture-key")},
+		Data:       map[string][]byte{secretKey: []byte("fixture-key")},
 	})
+	var logs strings.Builder
 	runtime := &K8sRuntime{
-		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		helper:        &KubernetesHelper{clientset: client},
-		serviceConfig: &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		logger: slog.New(slog.NewTextHandler(&logs, nil)),
+		helper: &KubernetesHelper{clientset: client},
+		serviceConfig: &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
+			Generation: &config.GenerationConfig{Guardrails: settings}},
 	}
 	ctx := context.Background()
 	storage := &fakeStorage{evaluationJob: evaluation}
@@ -1494,9 +1518,55 @@ func TestCreateGenerationJobUsesOnlyOriginalModelSecret(t *testing.T) {
 	if sidecar == nil || findVolumeMount(sidecar.VolumeMounts, modelAuthVolumeName) == nil {
 		t.Fatal("generation sidecar must retain the model Secret mount")
 	}
+	guardrailMount := findVolumeMount(sidecar.VolumeMounts, guardrailCredentialsVolumeName)
+	if guardrailMount == nil || !guardrailMount.ReadOnly || guardrailMount.MountPath != guardrailsMountDir {
+		t.Fatal("guardrail credential projection missing from generation sidecar")
+	}
+	var projection *corev1.ProjectedVolumeSource
+	for _, volume := range spec.Volumes {
+		if volume.Name == guardrailCredentialsVolumeName {
+			projection = volume.Projected
+		}
+	}
+	if projection == nil || len(projection.Sources) != 2 {
+		t.Fatal("guardrail projected sources missing")
+	}
+	token, ca := projection.Sources[0].ServiceAccountToken, projection.Sources[1].ConfigMap
+	if token == nil || token.Audience != settings.Endpoint || token.Path != guardrailJWTFileName || token.ExpirationSeconds == nil || *token.ExpirationSeconds != 600 ||
+		ca == nil || ca.Name != settings.CAConfigMap || ca.Optional == nil || !*ca.Optional {
+		t.Fatal("guardrail trust projection does not use the dedicated audience and CA")
+	}
 	worker := spec.Containers[0]
+	if findVolumeMount(worker.VolumeMounts, guardrailCredentialsVolumeName) != nil {
+		t.Fatal("generation worker has access to the guardrail credential")
+	}
 	if findVolumeMount(worker.VolumeMounts, modelAuthVolumeName) != nil || findVolumeMount(worker.VolumeMounts, modelInternalAuthVolumeName) != nil {
 		t.Fatal("generation worker must not mount any model Secret")
+	}
+	configMaps, err := client.CoreV1().ConfigMaps(tenant).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(configMaps.Items) != 1 {
+		t.Fatalf("expected one job ConfigMap, got %d", len(configMaps.Items))
+	}
+	if !strings.Contains(logs.String(), "kind=ConfigMap name="+configMaps.Items[0].Name+" namespace="+tenant) ||
+		strings.Contains(logs.String(), goal) {
+		t.Fatal("ConfigMap log must identify the resource without logging the generation goal")
+	}
+	data := configMaps.Items[0].Data[sidecarConfigFileName]
+	var sidecarConfig config.SidecarConfig
+	if err := json.Unmarshal([]byte(data), &sidecarConfig); err != nil {
+		t.Fatal(err)
+	}
+	if sidecarConfig.Guardrails == nil || sidecarConfig.Guardrails.Endpoint != settings.Endpoint || sidecarConfig.Guardrails.Policy != settings.Policy ||
+		sidecarConfig.Guardrails.TokenPath != guardrailsMountDir+"/"+guardrailJWTFileName ||
+		strings.Contains(configMaps.Items[0].Data[jobSpecFileName], settings.Endpoint) {
+		t.Fatal("guardrail endpoint and policy should be scoped to sidecar settings")
+	}
+	if sidecarConfig.Model == nil || sidecarConfig.Model.UseDefaultAPIKey != (secretKey == "api-key") ||
+		sidecarConfig.Model.AuthSecretMountPath != modelAuthMountPath || strings.Contains(data, "fixture-key") {
+		t.Fatal("generation sidecar config must select the mounted api-key without embedding its value")
 	}
 }
 
@@ -1508,7 +1578,7 @@ func TestRunGenerationJobReportsStructuredFailureOnCreateError(t *testing.T) {
 	job, err := generation.NewJob("generation-job", "tenant-a", "user-a", api.CollectionGenerationRequest{
 		EvaluationGoal: "Assess safe tool use",
 		Model:          api.ModelRef{URL: "http://model.example/v1", Name: "generator"},
-	}, "runner:v1", budget, "", 24*time.Hour, time.Now().UTC())
+	}, "runner:v1", budget, "", 24*time.Hour, time.Now().UTC(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2989,6 +3059,9 @@ func TestModelAuthCombinations(t *testing.T) {
 			}
 
 			sidecarCfg := cm.Data["sidecar_config.json"]
+			if strings.Contains(sidecarCfg, "use_default_api_key") {
+				t.Error("evaluation adapters must keep explicit credential-reference selection")
+			}
 			if strings.TrimSpace(evaluation.Model.URL) != "" {
 				// adapter URL routes through the sidecar when a model URL is present
 				if strings.Contains(cm.Data["job.json"], "model.example.com") {
@@ -3187,6 +3260,32 @@ func TestModelAuthCombinations(t *testing.T) {
 	}
 }
 
-func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _ *api.OCIArtifactReference) error {
+func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _, _ *api.OCIArtifactReference) error {
 	return nil
+}
+
+func TestBuildGenerationJobRejectsMissingOrChangedGuardrailPolicy(t *testing.T) {
+	settings := guardrailstest.Settings()
+	job, err := generation.NewJob("generation-job", "tenant-a", "user-a", api.CollectionGenerationRequest{
+		EvaluationGoal: "Assess safe tool use",
+		Model:          api.ModelRef{URL: "http://model.example/v1", Name: "generator"},
+	}, "runner:v1", loop.DefaultPresets()[loop.EffortStandard], "", 24*time.Hour, time.Now().UTC(),
+		&generation.GuardrailSnapshot{Mode: guardrails.Required, PolicyVersion: settings.Policy.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := generation.RuntimeProviderForJob(&job.EvaluationJobConfig)
+	cfg := testJobServiceConfig()
+	if _, err := buildJobConfig(job, provider, &job.Benchmarks[0], 0, cfg, nil); err == nil || !strings.Contains(err.Error(), "no longer match the admitted policy") {
+		t.Fatalf("missing policy returned %v", err)
+	}
+	settings.Policy.Version = "fixture-v2"
+	cfg.Generation = &config.GenerationConfig{Guardrails: settings}
+	if _, err := buildJobConfig(job, provider, &job.Benchmarks[0], 0, cfg, nil); err == nil || !strings.Contains(err.Error(), "no longer match the admitted policy") {
+		t.Fatalf("changed policy returned %v", err)
+	}
+	job.Benchmarks[0].Parameters[generation.ConfigParameter] = "malformed snapshot"
+	if _, err := buildJobConfig(job, provider, &job.Benchmarks[0], 0, cfg, nil); err == nil || !strings.Contains(err.Error(), "snapshot is malformed") {
+		t.Fatalf("malformed snapshot returned %v", err)
+	}
 }

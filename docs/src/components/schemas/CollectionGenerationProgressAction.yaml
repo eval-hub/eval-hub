@@ -8,11 +8,14 @@ properties:
   name:
     type: string
     enum:
+      - model_call
       - guardrails_check
+      - guardrails_output_check
       - search_benchmarks
       - get_provider_details
       - list_collections
       - validate_proposal
+      - resolve_runtime_requirements
       - calibrate_proposal
       - finalize_proposal
     description: Allowlisted action name. No arguments or action output are included.

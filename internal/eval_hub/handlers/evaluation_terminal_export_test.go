@@ -43,11 +43,13 @@ func (s *terminalExportStorage) WithContext(_ context.Context) abstractions.Stor
 func (s *terminalExportStorage) WithTenant(_ api.Tenant) abstractions.Storage { return s }
 func (s *terminalExportStorage) WithOwner(_ api.User) abstractions.Storage    { return s }
 
-func (s *terminalExportStorage) UpdateEvaluationJob(_ string, status *api.StatusEvent) error {
+func (s *terminalExportStorage) UpdateEvaluationJobWithOutcome(id string, status *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
+	outcome, err := s.fakeStorage.UpdateEvaluationJobWithOutcome(id, status)
 	if s.job != nil && s.job.Status != nil && status != nil && status.BenchmarkStatusEvent != nil {
 		s.job.Status.State = api.OverallState(status.BenchmarkStatusEvent.Status)
+		outcome.NewState = s.job.Status.State
 	}
-	return nil
+	return outcome, err
 }
 
 func TestHandleUpdateEvaluationSkipsCardExportWhenNotTerminal(t *testing.T) {
@@ -63,7 +65,7 @@ func TestHandleUpdateEvaluationSkipsCardExportWhenNotTerminal(t *testing.T) {
 			},
 		},
 	}
-	h := handlers.New(storage, testhelpers.NewValidator(t), nil, nil, nil, nil, exporter)
+	h := handlers.New(storage, testhelpers.NewValidator(t), nil, nil, nil, nil, exporter, nil)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := executioncontext.NewExecutionContext(context.Background(), "req-running", logger, "test-user", "test-tenant")
 
@@ -101,7 +103,7 @@ func TestHandleUpdateEvaluationExportsCardOnTerminalTransition(t *testing.T) {
 			},
 		},
 	}
-	h := handlers.New(storage, testhelpers.NewValidator(t), nil, nil, nil, nil, exporter)
+	h := handlers.New(storage, testhelpers.NewValidator(t), nil, nil, nil, nil, exporter, nil)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := executioncontext.NewExecutionContext(context.Background(), "req-completed", logger, "test-user", "test-tenant")
 
@@ -144,7 +146,7 @@ func TestHandleUpdateEvaluationSkipsCardExportOnFailedTransition(t *testing.T) {
 			},
 		},
 	}
-	h := handlers.New(storage, testhelpers.NewValidator(t), nil, nil, nil, nil, exporter)
+	h := handlers.New(storage, testhelpers.NewValidator(t), nil, nil, nil, nil, exporter, nil)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := executioncontext.NewExecutionContext(context.Background(), "req-failed", logger, "test-user", "test-tenant")
 
@@ -182,7 +184,7 @@ func TestHandleUpdateEvaluationSkipsCardExportWhenTerminalStateUnchanged(t *test
 			},
 		},
 	}
-	h := handlers.New(storage, testhelpers.NewValidator(t), nil, nil, nil, nil, exporter)
+	h := handlers.New(storage, testhelpers.NewValidator(t), nil, nil, nil, nil, exporter, nil)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := executioncontext.NewExecutionContext(context.Background(), "req-completed-again", logger, "test-user", "test-tenant")
 
