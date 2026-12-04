@@ -165,15 +165,6 @@ func (tc *scenarioConfig) theMLflowRunShouldNotContainArtifact(artifactPath stri
 	return nil
 }
 
-func (tc *scenarioConfig) theMLflowRunShouldContainArtifactWithSuffix(suffix string) error {
-	for artifactPath := range tc.mlflowArtifactFiles {
-		if strings.HasSuffix(artifactPath, suffix) {
-			return nil
-		}
-	}
-	return tc.logError(fmt.Errorf("MLflow run has no artifact with suffix %q; artifacts: %v", suffix, tc.sortedMLflowArtifactPaths()))
-}
-
 func (tc *scenarioConfig) theMLflowRunShouldContainJSONArtifactWithPathFragment(pathFragment string) error {
 	if strings.TrimSpace(pathFragment) == "" {
 		return tc.logError(fmt.Errorf("MLflow artifact path fragment is required"))
@@ -223,16 +214,6 @@ func (tc *scenarioConfig) sortedMLflowArtifactPaths() []string {
 	}
 	sort.Strings(paths)
 	return paths
-}
-
-func (tc *scenarioConfig) iFetchMLflowArtifactWithSuffix(suffix, runIDPattern string) error {
-	paths := tc.sortedMLflowArtifactPaths()
-	for _, artifactPath := range paths {
-		if strings.HasSuffix(artifactPath, suffix) {
-			return tc.iFetchMLflowArtifact(artifactPath, runIDPattern)
-		}
-	}
-	return tc.logError(fmt.Errorf("MLflow run has no artifact with suffix %q; artifacts: %v", suffix, paths))
 }
 
 func (tc *scenarioConfig) fetchMLflowArtifactWithExperimentID(artifactPath, experimentID, runID string) error {

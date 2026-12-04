@@ -1,13 +1,20 @@
 local test = import 'test.libsonnet';
 local collectionId = test.value('collection_id');
 local baseModel = test.model();
+local inspectModelUrlOverride = test.env('INSPECT_MODEL_URL', '');
+local inspectModelUrl = if inspectModelUrlOverride != '' then inspectModelUrlOverride else baseModel.url;
 local inspectSecretRef = test.env('INSPECT_MODEL_AUTH_SECRET_REF', '');
-local inspectModel = baseModel + {
-  url: test.env('INSPECT_MODEL_URL', baseModel.url),
+// Reuse the default model credential only when using its endpoint; custom URLs need their own auth ref.
+local inspectModelAuth =
+  if inspectSecretRef != '' then {
+    auth: { secret_ref: inspectSecretRef },
+  } else if inspectModelUrlOverride == '' && std.objectHas(baseModel, 'auth') then {
+    auth: baseModel.auth,
+  } else {};
+local inspectModel = {
+  url: inspectModelUrl,
   name: test.env('INSPECT_MODEL_NAME', baseModel.name),
-} + if inspectSecretRef != '' then {
-  auth: { secret_ref: inspectSecretRef },
-} else {};
+} + inspectModelAuth;
 
 test.mergeOptional(
   test.mergeOptional(

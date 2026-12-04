@@ -362,6 +362,25 @@ func (tc *scenarioConfig) theResponseShouldNotContainAtJSONPath(expectedValue st
 	return nil
 }
 
+func (tc *scenarioConfig) theResponseShouldNotContainFieldAtJSONPath(jsonPath string) error {
+	jsonPath = tc.unquoteJsonPath(jsonPath)
+	if !strings.HasPrefix(jsonPath, "$") {
+		jsonPath = "$." + jsonPath
+	}
+	if _, err := jsonpath.New(jsonPath); err != nil {
+		return tc.logError(fmt.Errorf("failed to validate JSON path %s: %w", jsonPath, err))
+	}
+
+	var response map[string]interface{}
+	if err := json.Unmarshal(tc.body, &response); err != nil {
+		return tc.logError(fmt.Errorf("failed to parse response JSON: %w", err))
+	}
+	if _, err := jsonpath.Get(jsonPath, response); err == nil {
+		return tc.logError(fmt.Errorf("response contains a field at JSON path %s", jsonPath))
+	}
+	return nil
+}
+
 func (tc *scenarioConfig) theResponseShouldNotEqualAtJSONPath(expectedValue string, jsonPath string) error {
 	_, found, _ := tc.theResponseShouldContainAtJSONPathImpl(expectedValue, jsonPath, "==")
 	expanded, err := tc.substituteValues(expectedValue)
