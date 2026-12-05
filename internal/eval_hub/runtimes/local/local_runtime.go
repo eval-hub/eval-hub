@@ -502,6 +502,11 @@ func (r *LocalRuntime) writeSidecarJobInfo(evaluation *api.EvaluationJobResource
 				modelConfig.HTTPTimeout = r.sidecarModelDefaults.HTTPTimeout
 			}
 			modelConfig.InsecureSkipVerify = r.sidecarModelDefaults.InsecureSkipVerify
+			// Retry settings are service configuration, not per-job:
+			// preserve them so an explicit retry_max_attempts: 0 (disable)
+			// or a custom backoff survives the per-job model config rebuild.
+			modelConfig.RetryMaxAttempts = r.sidecarModelDefaults.RetryMaxAttempts
+			modelConfig.RetryBackoffSeconds = r.sidecarModelDefaults.RetryBackoffSeconds
 		}
 		if evaluation.Model.Auth != nil && evaluation.Model.Auth.SecretRef != "" {
 			modelConfig.AuthSecretMountPath = evaluation.Model.Auth.SecretRef

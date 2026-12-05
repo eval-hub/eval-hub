@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestParseLocalModelPath(t *testing.T) {
@@ -319,6 +321,148 @@ func TestLocalModelProxy_UsesPerJobCACert(t *testing.T) {
 
 	if rw.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200; body = %s (custom CA cert should allow HTTPS)", rw.Code, rw.Body.String())
+	}
+}
+
+func TestLocalModelProxyRetriesTransientModelErrors(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&requestCount, 1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable) // transient
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	jobsDir := t.TempDir()
+	writeJobInfo(t, jobsDir, "job-retry", `{
+		"model": {
+			"url": "`+upstream.URL+`",
+			"retry_max_attempts": 2,
+			"retry_backoff_seconds": 1
+		}
+	}`)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cache := NewJobInfoCache(jobsDir, DefaultJobCacheTTL, logger)
+	p := NewLocalModelReverseProxy(cache, logger)
+
+	req := httptest.NewRequest(http.MethodPost, "/model/job-retry/v1/completions", nil)
+	rw := httptest.NewRecorder()
+	p.ServeHTTP(rw, req)
+
+	if rw.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body = %s", rw.Code, rw.Body.String())
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 3 {
+		t.Fatalf("upstream attempts = %d, want 3 (1 initial + 2 retries)", got)
+	}
+}
+
+func TestLocalModelProxyRetryDisabledByExplicitZero(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer upstream.Close()
+
+	jobsDir := t.TempDir()
+	writeJobInfo(t, jobsDir, "job-no-retry", `{
+		"model": {
+			"url": "`+upstream.URL+`",
+			"retry_max_attempts": 0
+		}
+	}`)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cache := NewJobInfoCache(jobsDir, DefaultJobCacheTTL, logger)
+	p := NewLocalModelReverseProxy(cache, logger)
+
+	req := httptest.NewRequest(http.MethodPost, "/model/job-no-retry/v1/completions", nil)
+	rw := httptest.NewRecorder()
+	p.ServeHTTP(rw, req)
+
+	if rw.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (retry disabled)", rw.Code)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("upstream attempts = %d, want 1 (retry disabled)", got)
+	}
+}
+
+func TestLocalModelProxyDefaultRetryWhenUnset(t *testing.T) {
+	// No retry fields in the job info: the defaults from the non-local
+	// sidecar path apply (3 attempts, 5s base backoff). Assert the cached
+	// client's transport configuration rather than running the full
+	// behavioral flow, which would wait out the 15s default backoff.
+	jobsDir := t.TempDir()
+	writeJobInfo(t, jobsDir, "job-default-retry", `{
+		"model": {"url": "http://model.example"}
+	}`)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cache := NewJobInfoCache(jobsDir, DefaultJobCacheTTL, logger)
+
+	_, client, err := cache.Get("job-default-retry")
+	if err != nil {
+		t.Fatalf("cache.Get: %v", err)
+	}
+	rt, ok := client.Transport.(*retryRoundTripper)
+	if !ok {
+		t.Fatalf("transport = %T, want *retryRoundTripper (default retry on)", client.Transport)
+	}
+	if rt.maxAttempts != 3 {
+		t.Fatalf("maxAttempts = %d, want 3 (default)", rt.maxAttempts)
+	}
+	if rt.baseBackoff != 5*time.Second {
+		t.Fatalf("baseBackoff = %v, want 5s (default)", rt.baseBackoff)
+	}
+}
+
+func TestLocalModelProxyExplicitZeroBackoffRetriesImmediately(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&requestCount, 1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable) // transient
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	// An explicit retry_backoff_seconds of 0 means immediate retries — the
+	// same rule the Kubernetes sidecar path (handlers newModelProxy) applies.
+	jobsDir := t.TempDir()
+	writeJobInfo(t, jobsDir, "job-zero-backoff", `{
+		"model": {
+			"url": "`+upstream.URL+`",
+			"retry_max_attempts": 2,
+			"retry_backoff_seconds": 0
+		}
+	}`)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cache := NewJobInfoCache(jobsDir, DefaultJobCacheTTL, logger)
+	p := NewLocalModelReverseProxy(cache, logger)
+
+	req := httptest.NewRequest(http.MethodPost, "/model/job-zero-backoff/v1/completions", nil)
+	rw := httptest.NewRecorder()
+	start := time.Now()
+	p.ServeHTTP(rw, req)
+	elapsed := time.Since(start)
+
+	if rw.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body = %s", rw.Code, rw.Body.String())
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 3 {
+		t.Fatalf("upstream attempts = %d, want 3 (1 initial + 2 retries)", got)
+	}
+	// With a zero backoff the retries are immediate — the 5s default must
+	// not apply.
+	if elapsed > time.Second {
+		t.Fatalf("explicit zero backoff must retry immediately, took %v", elapsed)
 	}
 }
 

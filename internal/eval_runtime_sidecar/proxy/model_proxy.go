@@ -313,17 +313,26 @@ const maxRetryAfterWait = 60 * time.Second
 // Both the integer-seconds form ("30") and the HTTP-date form
 // ("Wed, 21 Oct 2025 07:28:00 GMT") are handled; an HTTP date in the past
 // or an unparseable value returns 0 and the caller falls back to
-// exponential backoff.
+// exponential backoff. Integer seconds at or above the proxy's honor cap
+// saturate just above it: the caller returns the response for any value
+// above maxRetryAfterWait, and saturating before the multiplication keeps
+// absurdly large values (e.g. "9223372036854775807") from overflowing
+// time.Duration to a negative duration, which the caller would misread
+// as "no Retry-After".
 func parseRetryAfter(value string) time.Duration {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return 0
 	}
 	if seconds, err := strconv.Atoi(value); err == nil {
-		if seconds > 0 {
-			return time.Duration(seconds) * time.Second
+		if seconds <= 0 {
+			return 0
 		}
-		return 0
+		// Compare against the cap in seconds BEFORE multiplying.
+		if int64(seconds) > int64(maxRetryAfterWait/time.Second) {
+			return maxRetryAfterWait + time.Second
+		}
+		return time.Duration(seconds) * time.Second
 	}
 	if t, err := http.ParseTime(value); err == nil {
 		if d := time.Until(t); d > 0 {
@@ -402,7 +411,7 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		var err error
 		body, err = io.ReadAll(limited)
 		if err != nil {
-			req.Body.Close() //nolint:errcheck // best-effort close of partially-read body
+			_ = req.Body.Close() // best-effort close of partially-read body
 			return nil, fmt.Errorf("retry: read request body: %w", err)
 		}
 		if len(body) > int(t.maxBodyBits) {
@@ -418,7 +427,7 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 				"request_id", getOrCreateRequestID(req))
 			return t.inner.RoundTrip(req)
 		}
-		req.Body.Close() //nolint:errcheck // best-effort close of fully-read body
+		_ = req.Body.Close() // best-effort close of fully-read body
 	}
 
 	var resp *http.Response

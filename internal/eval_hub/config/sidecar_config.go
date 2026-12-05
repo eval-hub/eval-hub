@@ -122,7 +122,8 @@ type SidecarModelConfig struct {
 	RetryMaxAttempts *int `mapstructure:"retry_max_attempts,omitempty" json:"retry_max_attempts,omitempty"`
 	// RetryBackoffSeconds is the base delay in seconds for exponential backoff
 	// between retries (e.g. 5 produces waits of 5s, 10s, 20s). Nil applies the
-	// default (5); each field defaults independently.
+	// default (5); an explicit 0 retries immediately; each field defaults
+	// independently.
 	RetryBackoffSeconds *int `mapstructure:"retry_backoff_seconds,omitempty" json:"retry_backoff_seconds,omitempty"`
 }
 

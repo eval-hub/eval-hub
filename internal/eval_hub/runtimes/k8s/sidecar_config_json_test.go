@@ -286,6 +286,60 @@ func TestSidecarForJobPodSetsModelHTTPTimeout(t *testing.T) {
 	})
 }
 
+func TestSidecarForJobPodPreservesModelRetrySettings(t *testing.T) {
+	t.Run("nil when operator does not override (handler applies defaults)", func(t *testing.T) {
+		cfg := &config.Config{Sidecar: &config.SidecarConfig{BaseURL: config.DefaultSidecarBaseURL}}
+		jc := &jobConfig{
+			evalHubURL:     "http://eval-hub:8080",
+			modelTargetURL: "http://model.example/v1",
+		}
+		export, err := sidecarForJobPod(cfg, jc)
+		if err != nil {
+			t.Fatalf("sidecarForJobPod: %v", err)
+		}
+		if export.Model == nil {
+			t.Fatal("expected model in sidecar export")
+		}
+		if export.Model.RetryMaxAttempts != nil {
+			t.Fatalf("RetryMaxAttempts = %v, want nil (handler default)", *export.Model.RetryMaxAttempts)
+		}
+		if export.Model.RetryBackoffSeconds != nil {
+			t.Fatalf("RetryBackoffSeconds = %v, want nil (handler default)", *export.Model.RetryBackoffSeconds)
+		}
+	})
+
+	t.Run("preserves operator override including explicit zero (disable)", func(t *testing.T) {
+		disabled := 0
+		backoff := 10
+		cfg := &config.Config{
+			Sidecar: &config.SidecarConfig{
+				BaseURL: config.DefaultSidecarBaseURL,
+				Model: &config.SidecarModelConfig{
+					RetryMaxAttempts:    &disabled,
+					RetryBackoffSeconds: &backoff,
+				},
+			},
+		}
+		jc := &jobConfig{
+			evalHubURL:     "http://eval-hub:8080",
+			modelTargetURL: "http://model.example/v1",
+		}
+		export, err := sidecarForJobPod(cfg, jc)
+		if err != nil {
+			t.Fatalf("sidecarForJobPod: %v", err)
+		}
+		if export.Model == nil {
+			t.Fatal("expected model in sidecar export")
+		}
+		if export.Model.RetryMaxAttempts == nil || *export.Model.RetryMaxAttempts != 0 {
+			t.Fatalf("RetryMaxAttempts = %v, want explicit 0 (retry disabled)", export.Model.RetryMaxAttempts)
+		}
+		if export.Model.RetryBackoffSeconds == nil || *export.Model.RetryBackoffSeconds != 10 {
+			t.Fatalf("RetryBackoffSeconds = %v, want 10", export.Model.RetryBackoffSeconds)
+		}
+	})
+}
+
 func TestSidecarForJobPod_UsesEffectiveBaseURL(t *testing.T) {
 	t.Run("preserves explicit BaseURL from sidecar config", func(t *testing.T) {
 		cfg := &config.Config{

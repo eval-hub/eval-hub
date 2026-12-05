@@ -159,6 +159,34 @@ func (c *JobInfoCache) loadEntry(jobID string) (*jobCacheEntry, error) {
 	}
 	httpClient := newHTTPClient(timeout, tlsCfg, false, c.logger, label)
 
+	// Apply the job's retry settings to the model endpoint, mirroring the
+	// non-local sidecar path (handlers newModelProxy): unset fields default
+	// to 3 attempts with a 5s base backoff, an explicit retry_max_attempts
+	// of 0 disables retry, and an explicit retry_backoff_seconds of 0 means
+	// immediate retries. Every /model/<job-id> request targets the job's
+	// primary model URL (the local proxy marks them primary-route), and
+	// retryRoundTripper itself only replays idempotent inference requests.
+	// The budget is the job HTTP client's timeout, the same value the
+	// non-local path derives from the client.
+	retryAttempts := 3
+	if info.Model.RetryMaxAttempts != nil {
+		retryAttempts = *info.Model.RetryMaxAttempts
+	}
+	retryBackoff := 5 * time.Second
+	if info.Model.RetryBackoffSeconds != nil {
+		retryBackoff = time.Duration(*info.Model.RetryBackoffSeconds) * time.Second
+	}
+	if retryAttempts > 0 {
+		httpClient.Transport = &retryRoundTripper{
+			inner:       httpClient.Transport,
+			maxAttempts: retryAttempts,
+			baseBackoff: retryBackoff,
+			maxBodyBits: defaultMaxRetryBodyBytes,
+			totalBudget: timeout,
+			logger:      c.logger,
+		}
+	}
+
 	return &jobCacheEntry{
 		target:     target,
 		httpClient: httpClient,

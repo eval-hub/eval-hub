@@ -1225,6 +1225,56 @@ func TestRunEvaluationJobWithSidecarWritesSidecarJobInfo(t *testing.T) {
 	}
 }
 
+func TestWriteSidecarJobInfoPreservesModelRetrySettings(t *testing.T) {
+	disabled := 0
+	backoff := 10
+	cfg := &config.Config{
+		Service: &config.ServiceConfig{Port: 8080},
+		Sidecar: &config.SidecarConfig{
+			LocalMode: true,
+			BaseURL:   "http://localhost:8082",
+			Model: &config.SidecarModelConfig{
+				RetryMaxAttempts:    &disabled,
+				RetryBackoffSeconds: &backoff,
+			},
+		},
+	}
+	rt, err := NewLocalRuntime(discardLogger(), cfg)
+	if err != nil {
+		t.Fatalf("NewLocalRuntime: %v", err)
+	}
+	lr, ok := rt.(*LocalRuntime)
+	if !ok {
+		t.Fatalf("expected *LocalRuntime, got %T", rt)
+	}
+
+	evaluation := sampleEvaluation("provider-1")
+	evaluation.Resource.ID = "job-retry-settings"
+	cleanupDir(t, evaluation.Resource.ID)
+
+	if err := lr.writeSidecarJobInfo(evaluation); err != nil {
+		t.Fatalf("writeSidecarJobInfo: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(localJobsBaseDir, evaluation.Resource.ID, shared.SidecarJobInfoFileName))
+	if err != nil {
+		t.Fatalf("expected sidecar-job-info.json to exist, got %v", err)
+	}
+	var info shared.SidecarJobInfo
+	if err := json.Unmarshal(data, &info); err != nil {
+		t.Fatalf("expected valid JSON, got %v", err)
+	}
+	if info.Model == nil {
+		t.Fatal("expected model config, got nil")
+	}
+	if info.Model.RetryMaxAttempts == nil || *info.Model.RetryMaxAttempts != 0 {
+		t.Fatalf("RetryMaxAttempts = %v, want explicit 0 (retry disabled)", info.Model.RetryMaxAttempts)
+	}
+	if info.Model.RetryBackoffSeconds == nil || *info.Model.RetryBackoffSeconds != 10 {
+		t.Fatalf("RetryBackoffSeconds = %v, want 10", info.Model.RetryBackoffSeconds)
+	}
+}
+
 func TestRunEvaluationJobWithSidecarRewritesJobSpec(t *testing.T) {
 	dirName := runSidecarEvalJob(t)
 

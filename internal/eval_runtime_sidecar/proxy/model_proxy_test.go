@@ -1092,6 +1092,10 @@ func TestParseRetryAfter(t *testing.T) {
 		{"zero seconds", "0", 0},
 		{"negative seconds", "-5", 0},
 		{"whitespace seconds", "  10  ", 10 * time.Second},
+		{"cap boundary", "60", 60 * time.Second},
+		{"just above cap saturates", "61", maxRetryAfterWait + time.Second},
+		{"large value saturates", "3600", maxRetryAfterWait + time.Second},
+		{"int64 max saturates without overflow", "9223372036854775807", maxRetryAfterWait + time.Second},
 		{"http date future", time.Now().Add(45 * time.Second).UTC().Format(http.TimeFormat), 45 * time.Second},
 		{"http date past", time.Now().Add(-10 * time.Second).UTC().Format(http.TimeFormat), 0},
 		{"garbage", "not-a-duration", 0},
@@ -1110,6 +1114,53 @@ func TestParseRetryAfter(t *testing.T) {
 				t.Fatalf("parseRetryAfter(%q) = %v, want ~%v (±%v)", tc.value, got, tc.want, tolerance)
 			}
 		})
+	}
+}
+
+func TestRetryRoundTripperReturnsResponseWhenRetryAfterOverflowsInt64(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		// Absurdly large value: time.Duration(seconds) * time.Second would
+		// overflow to a negative duration without the pre-multiplication
+		// cap comparison, and the proxy would retry after the normal
+		// backoff instead of returning the response.
+		w.Header().Set("Retry-After", "9223372036854775807")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 5 * time.Minute, // large budget: only the cap can stop the retry
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	start := time.Now()
+	resp, err := transport.RoundTrip(req)
+	elapsed := time.Since(start)
+
+	if err != nil {
+		t.Fatalf("RoundTrip must return the upstream 429, got error: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("expected exactly 1 attempt (overflowed Retry-After must exceed the cap), got %d", got)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("response must be returned immediately, took %v", elapsed)
 	}
 }
 

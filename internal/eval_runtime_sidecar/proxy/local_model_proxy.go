@@ -48,6 +48,12 @@ func localProxyStateFromContext(ctx context.Context) *localProxyState {
 // with the /model/<job-id> prefix stripped from the path.
 // Each job gets its own HTTP client with TLS configured from the job's secret cache.
 //
+// The per-job client also applies the job's retry settings (retry_max_attempts /
+// retry_backoff_seconds from sidecar-job-info.json, defaulting to 3 attempts with
+// a 5s base backoff): every /model/<job-id> request targets the job's primary
+// model URL and is marked primary-route, and the retry transport only replays
+// idempotent inference requests.
+//
 // Path and job-ID validation happen in the outer handler, which has access to the
 // ResponseWriter and can return errors directly. Only valid requests reach the
 // reverse proxy.
@@ -114,6 +120,12 @@ func NewLocalModelReverseProxy(cache *JobInfoCache, logger *slog.Logger) http.Ha
 			jobID:     jobID,
 			client:    jobClient,
 		})
+		// Every /model/<job-id> request targets the job's primary model URL,
+		// so mark it primary-route. The per-job retry transport (built from
+		// the job's retry settings) reads this unexported key to decide
+		// eligibility, and its idempotent-inference check still excludes
+		// non-replayable requests.
+		ctx = context.WithValue(ctx, primaryRouteCtxKey{}, true)
 		rp.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

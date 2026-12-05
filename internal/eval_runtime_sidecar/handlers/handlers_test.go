@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_runtime_sidecar/proxy"
@@ -121,6 +122,56 @@ func TestNewModelProxy_ExplicitRetryConfigIsWired(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&requestCount); got != 3 {
 		t.Fatalf("expected 3 attempts (1 initial + 2 retries), got %d", got)
+	}
+}
+
+func TestNewModelProxy_ExplicitZeroBackoffRetriesImmediately(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&requestCount, 1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable) // transient
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	// An explicit retry_backoff_seconds of 0 means immediate retries — the
+	// same rule the local sidecar path (job_cache loadEntry) applies.
+	retries := 2
+	backoff := 0
+	cfg := &config.Config{
+		Sidecar: &config.SidecarConfig{
+			Model: &config.SidecarModelConfig{
+				URL:                 upstream.URL,
+				InsecureSkipVerify:  true,
+				AuthSecretMountPath: t.TempDir(),
+				RetryMaxAttempts:    &retries,
+				RetryBackoffSeconds: &backoff,
+			},
+		},
+	}
+	rp, err := newModelProxy(cfg, slog.Default())
+	if err != nil {
+		t.Fatalf("newModelProxy: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	rp.ServeHTTP(rec, req)
+	elapsed := time.Since(start)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 after retries, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 3 {
+		t.Fatalf("expected 3 attempts (1 initial + 2 retries), got %d", got)
+	}
+	// With a zero backoff the retries are immediate — the 5s default must
+	// not apply.
+	if elapsed > time.Second {
+		t.Fatalf("explicit zero backoff must retry immediately, took %v", elapsed)
 	}
 }
 
