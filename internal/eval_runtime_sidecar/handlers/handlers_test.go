@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
@@ -73,6 +74,53 @@ func TestNewModelProxy_StartsWithoutDefaultURLWhenSecretIsMounted(t *testing.T) 
 	rp.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected judge response 204, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNewModelProxy_ExplicitRetryConfigIsWired(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&requestCount, 1)
+		if n <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable) // transient
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	retries := 2
+	backoff := 1 // second; explicit value wins over the default 5
+	cfg := &config.Config{
+		Sidecar: &config.SidecarConfig{
+			Model: &config.SidecarModelConfig{
+				URL:                 upstream.URL,
+				InsecureSkipVerify:  true,
+				AuthSecretMountPath: t.TempDir(),
+				RetryMaxAttempts:    &retries,
+				RetryBackoffSeconds: &backoff,
+			},
+		},
+	}
+	rp, err := newModelProxy(cfg, slog.Default())
+	if err != nil {
+		t.Fatalf("newModelProxy: %v", err)
+	}
+	if rp == nil {
+		t.Fatal("expected non-nil model proxy")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
+	rec := httptest.NewRecorder()
+	rp.ServeHTTP(rec, req)
+
+	// 1 initial attempt + 2 retries (explicit retry_max_attempts: 2),
+	// each separated by the explicit 1s backoff.
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 after retries, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 3 {
+		t.Fatalf("expected 3 attempts (1 initial + 2 retries), got %d", got)
 	}
 }
 

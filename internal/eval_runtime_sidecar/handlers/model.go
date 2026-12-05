@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_runtime_sidecar/proxy"
@@ -39,8 +40,23 @@ func newModelProxy(config *config.Config, logger *slog.Logger) (http.Handler, er
 		}
 	}
 
-	rp := proxy.NewModelReverseProxy(target, modelHTTPClient, logger, secretMountPath, ServiceAccountAuthFileDefault)
-	logger.Info("Model proxy enabled", "url", targetURL)
+	// Retry configuration: each field defaults independently when nil.
+	// An explicit retry_max_attempts: 0 disables retry.
+	retryMaxAttempts := 3
+	if mc.RetryMaxAttempts != nil {
+		retryMaxAttempts = *mc.RetryMaxAttempts
+	}
+	retryBackoffSeconds := 5
+	if mc.RetryBackoffSeconds != nil {
+		retryBackoffSeconds = *mc.RetryBackoffSeconds
+	}
+
+	rp := proxy.NewModelReverseProxy(target, modelHTTPClient, logger, secretMountPath, ServiceAccountAuthFileDefault,
+		retryMaxAttempts, time.Duration(retryBackoffSeconds)*time.Second)
+	logger.Info("Model proxy enabled",
+		"url", targetURL,
+		"retry_max_attempts", retryMaxAttempts,
+		"retry_backoff_seconds", retryBackoffSeconds)
 	if !mc.UseDefaultAPIKey {
 		return rp, nil
 	}

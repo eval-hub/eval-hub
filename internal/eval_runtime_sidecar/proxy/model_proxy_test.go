@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,7 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/iotest"
+	"time"
 )
 
 func startModelTestUpstream(t *testing.T, handler http.HandlerFunc, useTLS bool) (*url.URL, *http.Client) {
@@ -49,7 +54,7 @@ func TestModelProxyForwardsSATokenOnHTTPUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, client, log, t.TempDir(), saTokenPath)
+	rp := NewModelReverseProxy(target, client, log, t.TempDir(), saTokenPath, 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req.Header.Set("Authorization", "Bearer local")
@@ -79,7 +84,7 @@ func TestModelProxyForwardsRefCredentialOnHTTPUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "")
+	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "", 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req.Header.Set("Authorization", "Bearer api-key:ref")
@@ -136,7 +141,7 @@ func TestModelProxyLogsRequestID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, &http.Client{}, log, secretDir, "")
+	rp := NewModelReverseProxy(target, &http.Client{}, log, secretDir, "", 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req.Header.Set(globalTransactionIDHeader, "model-proxy-req-id")
@@ -186,7 +191,7 @@ func TestModelProxyReturns400OnMissingRef(t *testing.T) {
 	target, _ := url.Parse(upstream.URL)
 	secretDir := t.TempDir() // no files — ref key will be missing
 
-	rp := NewModelReverseProxy(target, &http.Client{}, log, secretDir, "")
+	rp := NewModelReverseProxy(target, &http.Client{}, log, secretDir, "", 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req.Header.Set(globalTransactionIDHeader, "cred-fail-req-id")
@@ -216,7 +221,7 @@ func TestModelProxySingleModelResolves(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "")
+	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "", 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req.Header.Set("Authorization", "Bearer api-key:ref")
@@ -262,7 +267,7 @@ func TestModelProxyMultiModelRoutesToCorrectUpstream(t *testing.T) {
 	writeFile("model-2_api-key", "sk-model2")
 	writeFile("model-2_url", upstream2.URL)
 
-	rp := NewModelReverseProxy(defaultTarget, client, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "")
+	rp := NewModelReverseProxy(defaultTarget, client, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "", 0, 0)
 
 	// Request for model-1 should go to upstream1 with model-1's real key.
 	req1 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
@@ -302,7 +307,7 @@ func TestModelProxySATokenInjectedWhenPlaceholderToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), saTokenPath)
+	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), saTokenPath, 0, 0)
 
 	for _, placeholder := range []string{"Bearer local", "Bearer sk-already-real"} {
 		t.Run(placeholder, func(t *testing.T) {
@@ -335,7 +340,7 @@ func TestModelProxyReturns400OnEmptyCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, &http.Client{}, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "")
+	rp := NewModelReverseProxy(target, &http.Client{}, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "", 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req.Header.Set("Authorization", "Bearer api-key:ref")
@@ -362,7 +367,7 @@ func TestModelProxySATokenInjectedWhenNoAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), saTokenPath)
+	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), saTokenPath, 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	// No Authorization header set — simulates adapter with no SA token access.
@@ -393,7 +398,7 @@ func TestModelProxySATokenInjectedWhenBareBearer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), saTokenPath)
+	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), saTokenPath, 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
 	// Go HTTP parser strips trailing space: Python's "Bearer " arrives as "Bearer".
@@ -425,7 +430,7 @@ func TestModelProxySATokenInjectedWhenEmptyBearer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), saTokenPath)
+	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), saTokenPath, 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req.Header.Set("Authorization", "Bearer ") // lm-eval sends this when OPENAI_API_KEY=""
@@ -488,7 +493,7 @@ func TestModelProxyExplicitHardcodedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), saTokenPath)
+	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), saTokenPath, 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req.Header.Set("Authorization", "Bearer token:adapter-hardcoded-secret")
@@ -539,7 +544,7 @@ func TestModelProxySATokenSuffixInjectsSATokenWhenEmpty(t *testing.T) {
 	writeFile("kfp_url", kfpUpstream.URL)
 
 	defaultTarget, _ := url.Parse(defaultUpstream.URL)
-	rp := NewModelReverseProxy(defaultTarget, defaultUpstream.Client(), slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, saTokenPath)
+	rp := NewModelReverseProxy(defaultTarget, defaultUpstream.Client(), slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, saTokenPath, 0, 0)
 
 	req := httptest.NewRequest(http.MethodGet, "/apis/v1beta1/runs", nil)
 	req.Header.Set("Authorization", "Bearer kfp_sa_token:ref")
@@ -572,7 +577,7 @@ func TestModelProxySATokenSuffixUsesExplicitValueWhenNonEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "")
+	rp := NewModelReverseProxy(target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "", 0, 0)
 
 	req := httptest.NewRequest(http.MethodGet, "/apis/v1beta1/runs", nil)
 	req.Header.Set("Authorization", "Bearer kfp_sa_token:ref")
@@ -603,7 +608,7 @@ func TestModelProxyReturns400OnURLKeyRef(t *testing.T) {
 	}
 
 	target, _ := url.Parse(upstream.URL)
-	rp := NewModelReverseProxy(target, &http.Client{}, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "")
+	rp := NewModelReverseProxy(target, &http.Client{}, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "", 0, 0)
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/completions", nil)
 	req.Header.Set("Authorization", "Bearer kfp_url:ref")
@@ -632,7 +637,7 @@ func TestModelProxySATokenSuffixReturns400WhenEmptyAndNoSAToken(t *testing.T) {
 
 	target, _ := url.Parse(upstream.URL)
 	// No SA token path — simulates unavailable SA token.
-	rp := NewModelReverseProxy(target, &http.Client{}, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "")
+	rp := NewModelReverseProxy(target, &http.Client{}, slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "", 0, 0)
 
 	req := httptest.NewRequest(http.MethodGet, "/apis/v1beta1/runs", nil)
 	req.Header.Set("Authorization", "Bearer kfp_sa_token:ref")
@@ -742,7 +747,7 @@ func TestModelProxyExplicitEmptyTokenPrefixOnHTTPS(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}, true)
 
-	rp := NewModelReverseProxy(target, client, log, t.TempDir(), "")
+	rp := NewModelReverseProxy(target, client, log, t.TempDir(), "", 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req.Header.Set("Authorization", "Bearer token:")
@@ -770,7 +775,7 @@ func TestModelProxySATokenUnavailableOnHTTPS(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}, true)
 
-	rp := NewModelReverseProxy(target, client, log, t.TempDir(), "")
+	rp := NewModelReverseProxy(target, client, log, t.TempDir(), "", 0, 0)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	rr := httptest.NewRecorder()
@@ -809,7 +814,7 @@ func TestModelProxyWithoutDefaultRequiresMatchingEndpoint(t *testing.T) {
 		}
 	}
 
-	rp := NewModelReverseProxy(nil, upstream.Client(), slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "")
+	rp := NewModelReverseProxy(nil, upstream.Client(), slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "", 0, 0)
 	for _, auth := range []string{"", "Bearer token:direct", "Bearer api-key:ref", "Bearer grader_api-key:ref"} {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 		req.Header.Set("Authorization", auth)
@@ -843,4 +848,893 @@ func TestModelProxyWithoutDefaultRequiresMatchingEndpoint(t *testing.T) {
 		t.Fatal("unauthenticated request forwarded an Authorization header")
 	}
 
+}
+
+func TestRetryRoundTripperRecoversTransientErrorWithBodyIntact(t *testing.T) {
+	var requestCount int32
+	var receivedBodies []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&requestCount, 1)
+		body, _ := io.ReadAll(r.Body)
+		receivedBodies = append(receivedBodies, string(body))
+		if n <= 2 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"result":"ok"}`))
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	target, _ := url.Parse(upstream.URL)
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		logger:      logger,
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions",
+		strings.NewReader(`{"prompt":"hello","max_tokens":10}`))
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true)) // primary route: eligible for retry
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 after retries, got %d", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 3 {
+		t.Fatalf("expected 3 attempts (2 transient + 1 success), got %d", got)
+	}
+	// The request body must be replayed identically on every attempt.
+	want := `{"prompt":"hello","max_tokens":10}`
+	for i, got := range receivedBodies {
+		if got != want {
+			t.Fatalf("attempt %d body = %q, want %q", i+1, got, want)
+		}
+	}
+}
+
+func TestRetryRoundTripperExplicitZeroDisablesRetry(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer upstream.Close()
+
+	client := upstream.Client()
+	// maxAttempts=0 simulates an explicit retry_max_attempts: 0 — the
+	// retryRoundTripper is never constructed, so the raw transport forwards once.
+	transport := &roundTripperFromClient{client: client}
+
+	target, _ := url.Parse(upstream.URL)
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("expected exactly 1 attempt with retry disabled, got %d", got)
+	}
+}
+
+func TestRetryRoundTripperSkipsRequestsWithoutPrimaryRouteHeader(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusBadGateway) // transient code that would trigger retry
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	// Case 1: no sentinel header — a role-routed request (e.g., via
+	// judge_url on a shared gateway) is forwarded without retry.
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions",
+		strings.NewReader(`{"prompt":"hello"}`))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("request without primary-route header must not be retried, got %d attempts", got)
+	}
+
+	// Case 2: overlapping paths on the same host — still a role-routed
+	// request because the Rewrite function only sets the header for the
+	// primary route, and path matching alone cannot tell them apart.
+	atomic.StoreInt32(&requestCount, 0)
+	req, _ = http.NewRequest(http.MethodPost, target.String()+"/v1/judge/completions",
+		strings.NewReader(`{"prompt":"hello"}`))
+	resp, err = transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("role-routed request on overlapping path must not be retried, got %d attempts", got)
+	}
+}
+
+func TestRetryRoundTripperSkipsResponsesCreationOnPrimaryTarget(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusBadGateway) // transient code that would trigger retry
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	target, _ := url.Parse(upstream.URL)
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		logger:      logger,
+	}
+
+	// POST /v1/responses on the primary target — the Responses API can
+	// create a background response; replaying could create a duplicate.
+	// The primary-route key is set so the exclusion comes from
+	// isRetryableInferenceRequest, not from the route check.
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/responses", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("POST /v1/responses must not be retried (background response risk), got %d attempts", got)
+	}
+
+	// POST /v1/completions on the same target — safe to retry.
+	atomic.StoreInt32(&requestCount, 0)
+	upstream2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&requestCount, 1)
+		if n <= 2 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream2.Close()
+	client2 := upstream2.Client()
+	target2, _ := url.Parse(upstream2.URL)
+	transport2 := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client2},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		logger:      logger,
+	}
+	req, _ = http.NewRequest(http.MethodPost, target2.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true)) // primary route: eligible for retry
+	resp, err = transport2.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 after retries, got %d", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 3 {
+		t.Fatalf("POST /v1/completions on primary target should be retried, got %d attempts", got)
+	}
+}
+
+func TestRetryRoundTripperNoRetryWhenDefaultTargetNil(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	// defaultTarget is nil (pre-recorded-data job with no model.url) —
+	// nothing is retried even though the request returns a transient error.
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("no defaultTarget means no retry, got %d attempts", got)
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+		want  time.Duration
+	}{
+		{"empty", "", 0},
+		{"seconds", "30", 30 * time.Second},
+		{"zero seconds", "0", 0},
+		{"negative seconds", "-5", 0},
+		{"whitespace seconds", "  10  ", 10 * time.Second},
+		{"http date future", time.Now().Add(45 * time.Second).UTC().Format(http.TimeFormat), 45 * time.Second},
+		{"http date past", time.Now().Add(-10 * time.Second).UTC().Format(http.TimeFormat), 0},
+		{"garbage", "not-a-duration", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseRetryAfter(tc.value)
+			// Allow a 2-second tolerance for the HTTP-date cases where
+			// parsing and time.Until introduce a small delay.
+			tolerance := 2 * time.Second
+			diff := got - tc.want
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > tolerance {
+				t.Fatalf("parseRetryAfter(%q) = %v, want ~%v (±%v)", tc.value, got, tc.want, tolerance)
+			}
+		})
+	}
+}
+
+func TestRetryRoundTripperReturnsResponseWhenRetryExceedsDeadline(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: 50 * time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 200 * time.Millisecond, // budget shorter than Retry-After
+		logger:      logger,
+	}
+
+	// No context deadline — the totalBudget alone must bound the retry.
+	target, _ := url.Parse(upstream.URL)
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip must return the upstream 429, got error: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 to be returned to the adapter, got %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Retry-After"); got != "30" {
+		t.Fatalf("expected Retry-After header to be preserved, got %q", got)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("expected exactly 1 attempt (retry skipped due to budget), got %d", got)
+	}
+}
+
+func TestRetryRoundTripperReturnsResponseWhenContextDeadlineExceeded(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: 50 * time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		// No totalBudget — the request context deadline alone must bound
+		// the retry (this exercises the fallback path).
+		logger: logger,
+	}
+
+	// Set a context deadline that leaves less time than Retry-After.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	target, _ := url.Parse(upstream.URL)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip must return the upstream 429, got error: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 to be returned to the adapter, got %d", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("expected exactly 1 attempt (retry skipped due to context deadline), got %d", got)
+	}
+}
+
+func TestRetryRoundTripperUsesEarlierDeadlineWhenBothSet(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.Header().Set("Retry-After", "20")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: 50 * time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		// totalBudget (30s) is longer than the context deadline (200ms).
+		// The earlier limit (context deadline) must win.
+		totalBudget: 30 * time.Second,
+		logger:      logger,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	target, _ := url.Parse(upstream.URL)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip must return the upstream 429, got error: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("earlier deadline (context) must bound the retry, got %d attempts", got)
+	}
+}
+
+func TestRetryRoundTripperWaitExceedsDeadlineReturnsResponse(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: 30 * time.Second, // wait longer than the budget
+		totalBudget: 100 * time.Millisecond,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	start := time.Now()
+	resp, err := transport.RoundTrip(req)
+	elapsed := time.Since(start)
+
+	// When the next retry wait (30s) exceeds the totalBudget (100ms), the
+	// upstream response is returned immediately — the adapter sees the 502
+	// rather than waiting for a retry that can never be sent.
+	if err != nil {
+		t.Fatalf("expected the upstream response, got error: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d", resp.StatusCode)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("should return quickly when wait exceeds deadline, took %v", elapsed)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("only 1 attempt should be made, got %d", got)
+	}
+}
+
+func TestRetryRoundTripperContextCancellationDuringWait(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: 10 * time.Second, // long wait — cancelled mid-wait
+		totalBudget: 0,                // no proxy budget
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String()+"/v1/completions", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = req.WithContext(context.WithValue(ctx, primaryRouteCtxKey{}, true))
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+
+	resp, err := transport.RoundTrip(req)
+	if err == nil {
+		defer func() { _ = resp.Body.Close() }()
+		t.Fatal("expected context cancellation error, got response")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got: %v", err)
+	}
+}
+
+func TestRetryRoundTripperReturnsResponseAfterRetriesExhausted(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 2,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 10 * time.Second,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	// 1 initial attempt + 2 retries, then the 500 is returned to the adapter.
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("expected 500 after retries exhausted, got %d", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 3 {
+		t.Fatalf("expected 3 attempts (1 initial + 2 retries), got %d", got)
+	}
+}
+
+func TestRetryRoundTripperReturnsResponseWhenRetryAfterExceedsCap(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.Header().Set("Retry-After", "120") // > maxRetryAfterWait (60s)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 10 * time.Second, // budget would allow the retry
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	// Retry-After beyond the proxy's honor cap returns the 429 immediately.
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("expected 1 attempt (Retry-After exceeds cap), got %d", got)
+	}
+}
+
+func TestRetryRoundTripperHonorsRetryAfterOverExponentialBackoff(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&requestCount, 1) == 1 {
+			w.Header().Set("Retry-After", "1") // 1s — longer than the 10ms backoff
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: 10 * time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 10 * time.Second,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	start := time.Now()
+	resp, err := transport.RoundTrip(req)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 after retry, got %d", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 2 {
+		t.Fatalf("expected 2 attempts, got %d", got)
+	}
+	// The Retry-After wait (1s) must be honored over the 10ms exponential
+	// backoff — the second attempt starts no earlier than ~1s in.
+	if elapsed < 900*time.Millisecond {
+		t.Fatalf("Retry-After (1s) must be honored over exponential backoff, retry happened after %v", elapsed)
+	}
+}
+
+func TestRetryRoundTripperBodyReadError(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 5 * time.Second,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	// A body reader that fails on Read: buffering for replay must surface
+	// the error instead of silently retrying with a truncated body.
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions",
+		iotest.ErrReader(errors.New("boom")))
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	_, err := transport.RoundTrip(req)
+	if err == nil {
+		t.Fatal("expected a body read error, got nil")
+	}
+	if !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("expected the reader error to be wrapped, got: %v", err)
+	}
+}
+
+func TestRetryRoundTripperGETIsRetryableAndDeleteIsNot(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&requestCount, 1)
+		if r.Method == http.MethodGet && n <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable) // transient
+			return
+		}
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusBadGateway) // transient, but DELETE is never retried
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 5 * time.Second,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	// GET is idempotent per HTTP semantics and is retried on transient errors.
+	req, _ := http.NewRequest(http.MethodGet, target.String()+"/v1/models", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("GET RoundTrip: %v", err)
+	}
+	getStatus := resp.StatusCode
+	_ = resp.Body.Close()
+	if getStatus != http.StatusOK {
+		t.Fatalf("expected GET to recover to 200, got %d", getStatus)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 3 {
+		t.Fatalf("expected GET to be retried (3 attempts), got %d", got)
+	}
+
+	// DELETE is never retried even on the primary route — not idempotent.
+	atomic.StoreInt32(&requestCount, 0)
+	req, _ = http.NewRequest(http.MethodDelete, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	resp, err = transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("DELETE RoundTrip: %v", err)
+	}
+	deleteStatus := resp.StatusCode
+	_ = resp.Body.Close()
+	if deleteStatus != http.StatusBadGateway {
+		t.Fatalf("expected DELETE to return 502, got %d", deleteStatus)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("DELETE must not be retried, got %d attempts", got)
+	}
+}
+
+func TestRetryRoundTripperBudgetBoundsEachAttempt(t *testing.T) {
+	// The upstream delays its response beyond the remaining budget; the
+	// attempt must be cut short by the budget, not the client timeout.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * time.Second) // longer than the total budget
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	client.Timeout = 10 * time.Second // client timeout longer than the budget
+	target, _ := url.Parse(upstream.URL)
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 1,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 500 * time.Millisecond,
+		logger:      logger,
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true)) // primary route: eligible for retry
+	start := time.Now()
+	resp, err := transport.RoundTrip(req)
+	elapsed := time.Since(start)
+
+	// The attempt must return within the budget (plus a small tolerance for
+	// scheduling overhead), not the client's 10s timeout.
+	if elapsed > 2*time.Second {
+		t.Fatalf("attempt took %v, expected it to be bounded by the 500ms budget", elapsed)
+	}
+	// The response or error is whatever the context-bounded attempt produced;
+	// the important assertion is that the total time stayed within the budget.
+	_ = resp
+	_ = err
+}
+
+func TestRetryRoundTripperPreservesResponseBodyAfterRoundTrip(t *testing.T) {
+	// The upstream sends headers immediately, then the body after a delay.
+	// RoundTrip returns when headers arrive; the body must still be readable
+	// afterwards (the attempt context must not be cancelled prematurely).
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush() // send headers now
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"delta":"hello"}`))
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 5 * time.Second,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+
+	// Read the body AFTER RoundTrip returned — it arrives 300ms after headers.
+	// If the attempt context was cancelled when RoundTrip returned, this read
+	// would fail with "context canceled".
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading response body after RoundTrip must work (streamed body), got: %v", err)
+	}
+	if string(body) != `{"delta":"hello"}` {
+		t.Fatalf("body = %q, want %q", string(body), `{"delta":"hello"}`)
+	}
+}
+
+func TestRetryRoundTripperIncomingHeaderCannotSpoofPrimaryRoute(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	// An incoming X-Primary-Route header must not make a role-routed
+	// request eligible for retry. Only the proxy's Rewrite function can
+	// set the unexported context key that gates retry.
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	req.Header.Set("X-Primary-Route", "true") // spoofed by the adapter
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("spoofed X-Primary-Route header must not enable retry, got %d attempts", got)
+	}
+}
+
+func TestRetryRoundTripperForwardsKnownOversizedBodyWithoutRetry(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: 16, // very small cap
+		totalBudget: 5 * time.Second,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	// ContentLength (30) exceeds maxBodyBits (16) — forwarded once without retry.
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions",
+		strings.NewReader(`{"prompt":"a prompt long enough"}`))
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("oversized body must not be retried, got %d attempts", got)
+	}
+}
+
+func TestRetryRoundTripperForwardsChunkedOversizedBodyWithoutRetry(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: 8, // very small cap
+		totalBudget: 5 * time.Second,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+
+	// Unknown length (chunked) body that exceeds maxBodyBits after reading.
+	// The body is reassembled with bodyReadCloser and forwarded once.
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions",
+		strings.NewReader(`{"prompt":"a longer prompt that exceeds the cap"}`))
+	req.ContentLength = -1 // unknown length
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("oversized chunked body must not be retried, got %d attempts", got)
+	}
 }

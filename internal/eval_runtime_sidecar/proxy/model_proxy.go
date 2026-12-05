@@ -1,7 +1,10 @@
 package proxy
 
 import (
+	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -9,7 +12,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -59,7 +64,8 @@ func loggerForRequest(logger *slog.Logger, req *http.Request) *slog.Logger {
 	return logger.With("request_id", getOrCreateRequestID(req))
 }
 
-// NewModelReverseProxy returns an httputil.ReverseProxy that performs model credential injection.
+// NewModelReverseProxy returns an httputil.ReverseProxy that performs model credential injection
+// and retries transient upstream failures with exponential backoff.
 //
 // All credential files under secretMountPath are read once at construction time into an
 // in-memory cache. The mount is a static Kubernetes secret volume — files do not change
@@ -80,15 +86,36 @@ func loggerForRequest(logger *slog.Logger, req *http.Request) *slog.Logger {
 // selects the endpoint and removes Authorization before forwarding. An empty
 // API key with a default target is rejected.
 //
+// Transient upstream errors (HTTP 500, 502, 503, 504, 429) are retried up to
+// retryMaxAttempts times with exponential backoff starting at retryBaseBackoff.
+// Permanent errors are returned to the adapter immediately. Set
+// retryMaxAttempts to 0 to disable retry.
+//
 // Resolved credentials are forwarded to HTTP and HTTPS upstreams, including
 // in-cluster HTTP endpoints that require authentication. Failed resolution
 // returns HTTP 400 without forwarding.
-func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *slog.Logger, secretMountPath, saTokenPath string) *httputil.ReverseProxy {
+func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *slog.Logger, secretMountPath, saTokenPath string, retryMaxAttempts int, retryBaseBackoff time.Duration) *httputil.ReverseProxy {
 	secretCache := loadSecretCache(secretMountPath, logger)
+
+	var transport http.RoundTripper = &roundTripperFromClient{client: client}
+	if retryMaxAttempts > 0 && defaultTarget != nil {
+		// Use the model HTTP client's timeout as the retry budget. The
+		// sidecar server sets no request deadline, so this is the only
+		// bound on how long the retry loop can wait before returning
+		// the upstream response to the adapter.
+		transport = &retryRoundTripper{
+			inner:       transport,
+			maxAttempts: retryMaxAttempts,
+			baseBackoff: retryBaseBackoff,
+			maxBodyBits: defaultMaxRetryBodyBytes,
+			totalBudget: client.Timeout,
+			logger:      logger,
+		}
+	}
 
 	rp := &httputil.ReverseProxy{
 		Transport: &modelRoundTripper{
-			inner:  &roundTripperFromClient{client: client},
+			inner:  transport,
 			logger: logger,
 		},
 	}
@@ -161,6 +188,14 @@ func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *s
 		pr.Out.URL.Host = target.Host
 		pr.Out.Host = target.Host
 		pr.Out.RequestURI = ""
+		// Store the primary-route decision in the request context. The
+		// unexported key type ensures only this proxy can set it — incoming
+		// requests cannot spoof eligibility for retry. The retryRoundTripper
+		// reads it from the context, not from a forwardable header.
+		if target == defaultTarget {
+			ctx := context.WithValue(pr.Out.Context(), primaryRouteCtxKey{}, true)
+			pr.Out = pr.Out.WithContext(ctx)
+		}
 		// Do not log request headers: CodeQL treats http.Header as sensitive even when
 		// Authorization is masked (go/clear-text-logging).
 		reqLog.Info("Proxying model request", "method", pr.Out.Method, "url", pr.Out.URL.String())
@@ -188,6 +223,332 @@ func (t *modelRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		return newSyntheticResponse(req, http.StatusBadRequest, strings.NewReader(errMsg+"\n")), nil
 	}
 	return t.inner.RoundTrip(req)
+}
+
+// retryRoundTripper retries transient upstream failures with exponential backoff.
+// It sits between the credential-injection layer (modelRoundTripper) and the
+// actual HTTP transport, so each retry reuses the already-injected credentials.
+//
+// Only inference requests are retried. POSTs to endpoints such as KFP pipeline
+// creation are not idempotent — replaying them can create duplicate resources —
+// so non-inference paths are forwarded without retry. GET and HEAD are always
+// safe to retry per HTTP semantics.
+//
+// The request body is buffered in memory for replay, bounded by maxBodyBytes.
+// Larger requests (e.g. multimodal payloads) are forwarded once without retry
+// to avoid unbounded memory growth under concurrency.
+//
+// Transient status codes (500, 502, 503, 504, 429) are retried up to
+// maxAttempts times after the initial request, waiting baseBackoff * 2^attempt
+// between tries. Permanent errors and successes are returned immediately.
+//
+// The retry loop has its own time budget derived from the model HTTP client's
+// timeout. The sidecar's HTTP server sets no request deadline (WriteTimeout
+// is 0 for reverse proxying), so the adapter's per-request timeout does not
+// propagate as a context deadline on the sidecar's upstream context until the
+// adapter actually disconnects. The totalBudget bounds the retry loop
+// independently: when the next retry delay would exhaust it, the upstream
+// response is returned so the adapter sees the 429 or 5xx rather than a
+// context-cancellation error after the adapter has already timed out.
+type retryRoundTripper struct {
+	inner       http.RoundTripper
+	maxAttempts int
+	baseBackoff time.Duration
+	maxBodyBits int64         // maximum buffered body size in bytes for replay
+	totalBudget time.Duration // maximum total time for all attempts including waits; 0 = no budget
+	logger      *slog.Logger
+}
+
+// defaultMaxRetryBodyBytes caps the in-memory replay buffer. Typical inference
+// requests (JSON prompts) are well under this; multimodal payloads above the
+// cap are forwarded without retry.
+const defaultMaxRetryBodyBytes = 10 << 20 // 10 MiB
+
+// isTransientUpstreamStatus reports whether a status code is worth retrying.
+func isTransientUpstreamStatus(code int) bool {
+	return code == http.StatusInternalServerError ||
+		code == http.StatusBadGateway ||
+		code == http.StatusServiceUnavailable ||
+		code == http.StatusGatewayTimeout ||
+		code == http.StatusTooManyRequests
+}
+
+// primaryRouteCtxKey is an unexported context key that only the proxy's
+// Rewrite function can set. It carries the primary-versus-role routing
+// decision from credential resolution into the retry check. Because the key
+// type is unexported, incoming requests cannot spoof it — an adapter sending
+// X-Primary-Route: true has no effect on retry eligibility.
+type primaryRouteCtxKey struct{}
+
+// isRetryableInferenceRequest reports whether a request to the primary model
+// endpoint can be safely replayed. GET and HEAD are always idempotent. POST
+// is retried only on inference endpoint paths where a replay cannot create
+// duplicate work. POST /v1/responses is excluded because the Responses API
+// can create a background response; replaying after a 502/504 could create
+// a duplicate. This is a safety net on top of the primary-route check, not
+// the sole gate.
+func isRetryableInferenceRequest(method, path string) bool {
+	if method == http.MethodGet || method == http.MethodHead {
+		return true
+	}
+	if method != http.MethodPost {
+		return false
+	}
+	last := path
+	if idx := strings.LastIndex(path, "/"); idx >= 0 {
+		last = path[idx+1:]
+	}
+	switch last {
+	case "completions", "embeddings", "generate":
+		return true
+	}
+	return false
+}
+
+// maxRetryAfterWait caps how long the proxy honors an upstream Retry-After
+// header before giving up and returning the response to the adapter.
+const maxRetryAfterWait = 60 * time.Second
+
+// parseRetryAfter extracts a wait duration from a Retry-After header value.
+// Both the integer-seconds form ("30") and the HTTP-date form
+// ("Wed, 21 Oct 2025 07:28:00 GMT") are handled; an HTTP date in the past
+// or an unparseable value returns 0 and the caller falls back to
+// exponential backoff.
+func parseRetryAfter(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(value); err == nil {
+		if seconds > 0 {
+			return time.Duration(seconds) * time.Second
+		}
+		return 0
+	}
+	if t, err := http.ParseTime(value); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+// bodyReadCloser combines a buffered prefix with the remaining original body
+// stream and closes the original body on Close so connections are not leaked.
+type bodyReadCloser struct {
+	reader   io.Reader
+	original io.Closer
+}
+
+func (b *bodyReadCloser) Read(p []byte) (int, error) { return b.reader.Read(p) }
+func (b *bodyReadCloser) Close() error               { return b.original.Close() }
+
+// contextBodyCloser cancels the attempt context when the response body is
+// closed, keeping the context alive for streamed response reading. RoundTrip
+// returns when response headers arrive; the reverse proxy still needs the
+// context to read the body, so cancelling immediately would truncate
+// successful responses, especially streamed completions.
+type contextBodyCloser struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *contextBodyCloser) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
+}
+
+func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Only retry requests the Rewrite function marked as primary-route (routed
+	// to the model.url endpoint) AND that are idempotent inference operations.
+	// The context key carries the routing decision from credential resolution —
+	// scheme/host/path matching cannot distinguish a role URL that shares the
+	// primary's upstream, and the unexported key type means incoming headers
+	// cannot spoof eligibility. The inference-request check eliminates
+	// non-idempotent endpoints (Responses API creation, management operations)
+	// even on the primary host.
+	isPrimary, _ := req.Context().Value(primaryRouteCtxKey{}).(bool)
+	if !isPrimary || !isRetryableInferenceRequest(req.Method, req.URL.Path) {
+		return t.inner.RoundTrip(req)
+	}
+
+	// The effective deadline is the earlier of the retryRoundTripper's own
+	// totalBudget (derived from the model HTTP client's timeout, since the
+	// sidecar server sets no request deadline) and the request context's
+	// deadline when the caller set one. Using the earlier limit ensures a
+	// short adapter deadline is never overridden by a longer proxy budget.
+	var deadline time.Time
+	if t.totalBudget > 0 {
+		deadline = time.Now().Add(t.totalBudget)
+	}
+	if ctxDeadline, ok := req.Context().Deadline(); ok {
+		if deadline.IsZero() || ctxDeadline.Before(deadline) {
+			deadline = ctxDeadline
+		}
+	}
+
+	// Buffer the body for replay, bounded by maxBodyBytes. Requests above
+	// the cap are forwarded once without retry to avoid unbounded memory.
+	var body []byte
+	if req.Body != nil && req.Body != http.NoBody {
+		if req.ContentLength > t.maxBodyBits {
+			// Known to exceed the cap — stream through without buffering.
+			return t.inner.RoundTrip(req)
+		}
+		// Read up to the cap plus one byte to detect overflow without
+		// loading the entire payload.
+		limited := io.LimitReader(req.Body, t.maxBodyBits+1)
+		var err error
+		body, err = io.ReadAll(limited)
+		if err != nil {
+			req.Body.Close() //nolint:errcheck // best-effort close of partially-read body
+			return nil, fmt.Errorf("retry: read request body: %w", err)
+		}
+		if len(body) > int(t.maxBodyBits) {
+			// Exceeds the cap — reassemble what was read with the remaining
+			// stream and forward once without retry. The bodyReadCloser
+			// ensures the original body is closed after the single forward.
+			req.Body = &bodyReadCloser{
+				reader:   io.MultiReader(bytes.NewReader(body), req.Body),
+				original: req.Body,
+			}
+			t.logger.Warn("request body exceeds retry buffer, forwarding without retry",
+				"size_bytes", len(body), "limit_bytes", t.maxBodyBits,
+				"request_id", getOrCreateRequestID(req))
+			return t.inner.RoundTrip(req)
+		}
+		req.Body.Close() //nolint:errcheck // best-effort close of fully-read body
+	}
+
+	var resp *http.Response
+	var err error
+	var lastRetryAfter time.Duration
+	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			wait := t.baseBackoff << uint(attempt-1)
+			// Honor Retry-After from the previous 429 response when it
+			// asks for a longer wait than the exponential schedule.
+			if lastRetryAfter > wait {
+				wait = lastRetryAfter
+			}
+			// If the remaining deadline budget cannot accommodate the wait,
+			// return the same error as the post-wait deadline check.
+			// Without this, the proxy would enter the select and wait
+			// the full duration before discovering the budget expired,
+			// wasting time on a retry that can never be sent.
+			if !deadline.IsZero() && time.Until(deadline) <= wait {
+				t.logger.Warn("retry wait exceeds deadline, returning",
+					"request_id", getOrCreateRequestID(req),
+					"wait", wait.String(),
+					"remaining", time.Until(deadline).String())
+				return nil, context.DeadlineExceeded
+			}
+			select {
+			case <-time.After(wait):
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+			t.logger.Warn("retrying transient upstream error",
+				"request_id", getOrCreateRequestID(req),
+				"attempt", attempt,
+				"of", t.maxAttempts,
+				"wait", wait.String())
+		}
+		// Replay the buffered body for every attempt.
+		if body != nil {
+			req.Body = io.NopCloser(bytes.NewReader(body))
+		}
+
+		// Apply the remaining budget to this attempt so the total time
+		// (all attempts plus waits) stays within the documented limit.
+		// Without this, a retry that starts late in the budget could
+		// still spend the full client timeout on a single upstream call.
+		attemptReq := req
+		var cancelAttempt context.CancelFunc
+		if !deadline.IsZero() {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				// The budget expired during the wait or the previous
+				// attempt's drain. The previous response body has
+				// already been consumed, so returning it would give the
+				// caller a closed body. Return an error instead; the
+				// reverse proxy synthesizes a 502.
+				return nil, context.DeadlineExceeded
+			}
+			var attemptCtx context.Context
+			attemptCtx, cancelAttempt = context.WithTimeout(req.Context(), remaining)
+			attemptReq = req.WithContext(attemptCtx)
+		}
+
+		resp, err = t.inner.RoundTrip(attemptReq)
+		// Do NOT cancel the attempt context here: RoundTrip returns when
+		// response headers arrive, and the reverse proxy still needs the
+		// context alive to read the response body (especially streamed
+		// completions). Instead, wrap the body so the context is
+		// cancelled when the caller closes the body. When the retry loop
+		// drains a transient response, the drain closes the body which
+		// cancels the context — the next attempt creates a fresh one.
+		if cancelAttempt != nil {
+			if err == nil && resp != nil && resp.Body != nil {
+				resp.Body = &contextBodyCloser{
+					ReadCloser: resp.Body,
+					cancel:     cancelAttempt,
+				}
+			} else {
+				// No body to wrap (error or nil body): cancel immediately.
+				cancelAttempt()
+			}
+		}
+		if err != nil || !isTransientUpstreamStatus(resp.StatusCode) {
+			return resp, err
+		}
+		// Capture Retry-After before draining so the next wait can honor it.
+		lastRetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
+		if lastRetryAfter > maxRetryAfterWait {
+			// Upstream asks for a wait beyond what the proxy can honor —
+			// return the response so the adapter can handle it.
+			t.logger.Warn("upstream Retry-After exceeds proxy budget, returning response",
+				"request_id", getOrCreateRequestID(req),
+				"retry_after", lastRetryAfter.String(),
+				"budget", maxRetryAfterWait.String())
+			return resp, nil
+		}
+		if attempt >= t.maxAttempts {
+			t.logger.Warn("transient upstream error persisted after all retries",
+				"request_id", getOrCreateRequestID(req),
+				"attempts", attempt+1,
+				"status", resp.StatusCode)
+			return resp, nil
+		}
+		// Check whether the next retry delay fits within the effective
+		// deadline. The deadline is either the retryRoundTripper's own
+		// totalBudget (derived from the model HTTP client's timeout, since
+		// the sidecar server sets no request deadline) or the request
+		// context's deadline when the caller set one. If the effective wait
+		// (Retry-After or exponential backoff) would meet or exceed it,
+		// return the upstream response with its headers so the adapter
+		// sees the 429 instead of a context-cancellation error.
+		nextWait := t.baseBackoff << uint(attempt)
+		if lastRetryAfter > nextWait {
+			nextWait = lastRetryAfter
+		}
+		if !deadline.IsZero() {
+			if remaining := time.Until(deadline); nextWait >= remaining {
+				t.logger.Warn("retry delay exceeds time budget, returning response",
+					"request_id", getOrCreateRequestID(req),
+					"retry_delay", nextWait.String(),
+					"remaining", remaining.String())
+				return resp, nil
+			}
+		}
+		// Drain and close the response body before retrying so the
+		// underlying connection can be reused.
+		if resp.Body != nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+	}
 }
 
 // isModelRefToken reports whether authHeader is a Bearer ref token.

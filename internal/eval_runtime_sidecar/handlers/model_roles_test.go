@@ -56,7 +56,7 @@ func TestModelRoleRoutingPaths(t *testing.T) {
 				}
 				logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 				h := &Handlers{serviceConfig: &config.Config{}, logger: logger,
-					modelProxy: proxy.NewModelReverseProxy(target, upstream.Client(), logger, secret, "")}
+					modelProxy: proxy.NewModelReverseProxy(target, upstream.Client(), logger, secret, "", 0, 0)}
 				method := http.MethodPost
 				if path == "/v1/models" {
 					method = http.MethodGet
@@ -145,7 +145,7 @@ func TestModelRoleRoutingFallbacks(t *testing.T) {
 				}
 				logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 				h := &Handlers{serviceConfig: &config.Config{}, logger: logger,
-					modelProxy: proxy.NewModelReverseProxy(target, upstream.Client(), logger, secret, "")}
+					modelProxy: proxy.NewModelReverseProxy(target, upstream.Client(), logger, secret, "", 0, 0)}
 				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(requestBody))
 				key := role + "_api-key"
 				if tc.usePrimaryRef {

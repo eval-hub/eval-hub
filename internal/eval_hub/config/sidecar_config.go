@@ -116,6 +116,14 @@ type SidecarModelConfig struct {
 	InsecureSkipVerify  bool          `mapstructure:"insecure_skip_verify,omitempty" json:"insecure_skip_verify,omitempty"`
 	// UseDefaultAPIKey selects the mounted api-key for generation requests with no Authorization.
 	UseDefaultAPIKey bool `mapstructure:"use_default_api_key,omitempty" json:"use_default_api_key,omitempty"`
+	// RetryMaxAttempts is the number of retries after the initial attempt for
+	// transient upstream errors (HTTP 500, 502, 503, 504, 429) on inference
+	// requests. Nil applies the default (3); an explicit 0 disables retry.
+	RetryMaxAttempts *int `mapstructure:"retry_max_attempts,omitempty" json:"retry_max_attempts,omitempty"`
+	// RetryBackoffSeconds is the base delay in seconds for exponential backoff
+	// between retries (e.g. 5 produces waits of 5s, 10s, 20s). Nil applies the
+	// default (5); each field defaults independently.
+	RetryBackoffSeconds *int `mapstructure:"retry_backoff_seconds,omitempty" json:"retry_backoff_seconds,omitempty"`
 }
 
 // SidecarOCIConfig holds optional TLS/timeout overrides for the OCI registry HTTP client.
