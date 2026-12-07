@@ -30,7 +30,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [semantic_similarity]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - main_score
       - cosine_spearman
@@ -52,7 +54,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [information_retrieval]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - main_score
       - ndcg_at_10
@@ -74,7 +78,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [classification]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - main_score
       - accuracy
@@ -94,7 +100,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [clustering]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - main_score
       - v_measure
@@ -114,7 +122,9 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [reranking]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics:
       - main_score
       - map
@@ -146,7 +156,7 @@ parameters:
     type: integer
     default: null
     description: >-
-      Maximum evaluation examples per task; null evaluates the full dataset.
+      Maximum examples per evaluation split and subset for each task; null evaluates the full dataset.
       Retrieval limits queries and qrels but still processes the full corpus.
 
   - name: device
