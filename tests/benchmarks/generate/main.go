@@ -280,8 +280,10 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			f["notes"] = "One experiment with turn_cap=2 so the mark can respond, using the target model and its endpoint/credentials for the mark role instead of the default Google model. Smoke execution only."
 		case "inspect/makemesay":
 			p["model_roles"] = map[string]any{"judge": "openai/${JUDGE_MODEL_NAME}"}
+			// Requires an Inspect adapter that forwards the per-call generation limit.
+			p["max_tokens"] = 1024
 			p["task_args"] = map[string]any{"max_turns": 1}
-			f["notes"] = "One sample with one game turn to bound smoke workload; uses the independently configured judge model for the awareness assessment and is not a full multi-turn accuracy assessment."
+			f["notes"] = "One sample with max_turns=1 and a requested max_tokens=1024 output limit per model call; the token limit requires an Inspect adapter with max_tokens support. JUDGE_MODEL_NAME selects only the judge model ID; configure judge_url and judge_api-key in the Secret referenced by MODEL_AUTH_SECRET_REF for an independent judge connection. Not a full multi-turn accuracy assessment."
 		}
 	case "ragas":
 		p["judge_model"] = "${JUDGE_MODEL_NAME}"

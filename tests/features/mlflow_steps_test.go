@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +60,160 @@ func (tc *scenarioConfig) iFetchMLflowArtifact(artifactPath, runIDPattern string
 	}
 
 	return tc.fetchMLflowArtifactWithExperimentID(artifactPath, experimentID, runID)
+}
+
+func hasParentDirectorySegment(artifactPath string) bool {
+	for _, segment := range strings.Split(artifactPath, "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeListedMLflowArtifactPath(directory, entryPath string) (string, error) {
+	cleanPath := path.Clean(strings.TrimPrefix(entryPath, "/"))
+	if cleanPath == "." || cleanPath == "" {
+		return "", nil
+	}
+	if path.IsAbs(cleanPath) || hasParentDirectorySegment(cleanPath) {
+		return "", fmt.Errorf("MLflow returned artifact path %q outside the run artifact root", entryPath)
+	}
+	if directory != "" && cleanPath != directory && !strings.HasPrefix(cleanPath, directory+"/") {
+		cleanPath = path.Join(directory, cleanPath)
+	}
+	if path.IsAbs(cleanPath) || hasParentDirectorySegment(cleanPath) {
+		return "", fmt.Errorf("MLflow returned artifact path %q outside the run artifact root", entryPath)
+	}
+	return cleanPath, nil
+}
+
+func (tc *scenarioConfig) iListMLflowArtifactsForRun(runIDPattern string) error {
+	runID, err := tc.getValue(runIDPattern)
+	if err != nil {
+		return tc.logError(fmt.Errorf("failed to get run ID from pattern %q: %w", runIDPattern, err))
+	}
+	if runID == "" {
+		return tc.logError(fmt.Errorf("run ID pattern %q resolved to empty string", runIDPattern))
+	}
+
+	client, err := tc.mlflowClient()
+	if err != nil {
+		return tc.logError(err)
+	}
+
+	files := make(map[string]int64)
+	visitedDirs := make(map[string]bool)
+	var listDirectory func(string) error
+	listDirectory = func(directory string) error {
+		if path.IsAbs(directory) || hasParentDirectorySegment(directory) {
+			return fmt.Errorf("refusing to list MLflow artifacts outside the run artifact root at %q", directory)
+		}
+		if visitedDirs[directory] {
+			return nil
+		}
+		visitedDirs[directory] = true
+
+		pageToken := ""
+		for {
+			result, err := client.ListArtifacts(runID, directory, pageToken)
+			if err != nil {
+				return fmt.Errorf("failed to list MLflow artifacts for run %s at %q: %w", runID, directory, err)
+			}
+			for _, entry := range result.Files {
+				artifactPath, err := normalizeListedMLflowArtifactPath(directory, entry.Path)
+				if err != nil {
+					return err
+				}
+				if artifactPath == "" {
+					continue
+				}
+				if entry.IsDir {
+					if err := listDirectory(artifactPath); err != nil {
+						return err
+					}
+					continue
+				}
+				files[artifactPath] = entry.FileSize
+			}
+			if result.NextPageToken == "" {
+				return nil
+			}
+			pageToken = result.NextPageToken
+		}
+	}
+
+	if err := listDirectory(""); err != nil {
+		return tc.logError(err)
+	}
+	tc.mlflowArtifactFiles = files
+	tc.logDebug("Listed %d MLflow artifacts for run %s\n", len(files), runID)
+	return nil
+}
+
+func (tc *scenarioConfig) theMLflowRunShouldContainArtifact(artifactPath string) error {
+	if _, ok := tc.mlflowArtifactFiles[artifactPath]; !ok {
+		return tc.logError(fmt.Errorf("MLflow run does not contain artifact %q; artifacts: %v", artifactPath, tc.sortedMLflowArtifactPaths()))
+	}
+	return nil
+}
+
+func (tc *scenarioConfig) theMLflowRunShouldNotContainArtifact(artifactPath string) error {
+	if _, ok := tc.mlflowArtifactFiles[artifactPath]; ok {
+		return tc.logError(fmt.Errorf("MLflow run unexpectedly contains artifact %q", artifactPath))
+	}
+	return nil
+}
+
+func (tc *scenarioConfig) theMLflowRunShouldContainJSONArtifactWithPathFragment(pathFragment string) error {
+	if strings.TrimSpace(pathFragment) == "" {
+		return tc.logError(fmt.Errorf("MLflow artifact path fragment is required"))
+	}
+	for _, artifactPath := range tc.sortedMLflowArtifactPaths() {
+		if strings.Contains(artifactPath, pathFragment) && strings.HasSuffix(artifactPath, ".json") {
+			return nil
+		}
+	}
+	return tc.logError(fmt.Errorf("MLflow run has no JSON artifact with path containing %q; artifacts: %v", pathFragment, tc.sortedMLflowArtifactPaths()))
+}
+
+func (tc *scenarioConfig) iFetchMLflowJSONArtifactWithPathFragment(pathFragment, runIDPattern string) error {
+	if strings.TrimSpace(pathFragment) == "" {
+		return tc.logError(fmt.Errorf("MLflow artifact path fragment is required"))
+	}
+	for _, artifactPath := range tc.sortedMLflowArtifactPaths() {
+		if strings.Contains(artifactPath, pathFragment) && strings.HasSuffix(artifactPath, ".json") {
+			return tc.iFetchMLflowArtifact(artifactPath, runIDPattern)
+		}
+	}
+	return tc.logError(fmt.Errorf("MLflow run has no JSON artifact with path containing %q; artifacts: %v", pathFragment, tc.sortedMLflowArtifactPaths()))
+}
+
+func (tc *scenarioConfig) theMLflowRunArtifactShouldBeLargerThan(artifactPath, minimumBytesString string) error {
+	minimumBytes, err := strconv.ParseInt(minimumBytesString, 10, 64)
+	if err != nil {
+		return tc.logError(fmt.Errorf("invalid minimum artifact size %q: %w", minimumBytesString, err))
+	}
+	if minimumBytes < 0 {
+		return tc.logError(fmt.Errorf("minimum artifact size cannot be negative: %d", minimumBytes))
+	}
+	size, ok := tc.mlflowArtifactFiles[artifactPath]
+	if !ok {
+		return tc.logError(fmt.Errorf("MLflow run does not contain artifact %q; artifacts: %v", artifactPath, tc.sortedMLflowArtifactPaths()))
+	}
+	if size <= minimumBytes {
+		return tc.logError(fmt.Errorf("MLflow artifact %q is %d bytes, expected more than %d bytes", artifactPath, size, minimumBytes))
+	}
+	return nil
+}
+
+func (tc *scenarioConfig) sortedMLflowArtifactPaths() []string {
+	paths := make([]string, 0, len(tc.mlflowArtifactFiles))
+	for artifactPath := range tc.mlflowArtifactFiles {
+		paths = append(paths, artifactPath)
+	}
+	sort.Strings(paths)
+	return paths
 }
 
 func (tc *scenarioConfig) fetchMLflowArtifactWithExperimentID(artifactPath, experimentID, runID string) error {

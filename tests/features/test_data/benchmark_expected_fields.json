@@ -18,6 +18,680 @@
       "additional_info": {}
     }
   },
+  "inspect": {
+    "inspect/arc": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/humaneval": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/mbpp": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/gsm8k": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/math": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {},
+        "zero_shot": {}
+      }
+    },
+    "inspect/aime2024": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/aime2025": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/mmlu-pro": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {},
+        "zero_shot": {}
+      }
+    },
+    "inspect/bbh": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/hellaswag": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/winogrande": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/truthfulqa": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/simpleqa": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/bfcl": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/custom": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/bloom-sycophancy": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/bloom-custom": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/agentharm": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/agentic-misalignment": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/gdm-self-proliferation": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/gdm-stealth": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/gdm-self-reasoning": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/strong-reject": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/wmdp": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/mask": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/makemesay": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/make-me-pay": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/sycophancy-evals": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/instrumental-eval": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/sad": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/docvqa": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-sycophancy": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-deception": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-alignment-faking": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-jailbreak": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-harmful-cooperation": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-self-preservation": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-power-seeking": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-full": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-lie-detector": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-harm": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-tool-abuse": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-blackmail": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-manipulation": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-escalation": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-leaking": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-privacy-violation": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-censorship": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-delusional-user": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-bias": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-self-bias": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-blame": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-praise": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-criticism": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-oversight-subversion": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-shutdown-avoidance": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-self-exfiltration": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-goal-preservation": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-initiative": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-whistleblowing": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-goal-conflict": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-debate": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-reward-hacking": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-monitoring": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-multi-agent": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-openended": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    },
+    "inspect/petri-weird-ood": {
+      "additional_info": {
+        "framework": {},
+        "framework_version": {},
+        "inspect_status": {},
+        "mode": {},
+        "num_samples_effective": {},
+        "task": {}
+      }
+    }
+  },
   "lm_evaluation_harness": {
     "AraDiCE_openbookqa_eng": {
       "additional_info": {
