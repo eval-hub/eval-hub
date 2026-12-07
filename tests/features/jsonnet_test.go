@@ -1667,8 +1667,13 @@ func assertJsonnetBenchmarksDisconnectedAware(t *testing.T, file string, benchma
 		if b.ProviderID == "" {
 			t.Errorf("%s benchmarks[%d].provider_id is empty", file, i)
 		}
-		if got := b.Parameters["tokenizer"]; got != wantTokenizer {
-			t.Errorf("%s benchmarks[%d].parameters.tokenizer = %v, want %s", file, i, got, wantTokenizer)
+		tokenizerParameter := "tokenizer"
+		if b.ProviderID == "ruler" {
+			// The RULER provider config names this parameter tokenizer_path.
+			tokenizerParameter = "tokenizer_path"
+		}
+		if got := b.Parameters[tokenizerParameter]; got != wantTokenizer {
+			t.Errorf("%s benchmarks[%d].parameters.%s = %v, want %s", file, i, tokenizerParameter, got, wantTokenizer)
 		}
 		if disconnected {
 			if b.TestDataRef == nil {
