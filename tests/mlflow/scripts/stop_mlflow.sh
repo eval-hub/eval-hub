@@ -22,19 +22,32 @@ case "${PORT}" in
 esac
 PID_FILE="bin/mlflow_${PORT}.pid"
 
-# ERE matching an MLflow server invocation and nothing else: the `mlflow` console
+# An MLflow server invocation, without its leading anchor: the `mlflow` console
 # script (`mlflow server …`, or `<venv>/bin/python <venv>/bin/mlflow server …` from
-# its shebang) or `python -m mlflow server …`. It is anchored at the start of the
+# its shebang) or `python -m mlflow server …`.
+MLFLOW_SERVER_CMD='([^[:space:]]*/)?([Pp]ython[0-9.]*[[:space:]]+([^[:space:]]*/|-m[[:space:]]+))?mlflow[[:space:]]+server([[:space:]]|$)'
+
+# The ASGI app `mlflow server` forks to serve requests: uvicorn, or gunicorn with
+# more than one worker, running the MLflow FastAPI application —
+# `<venv>/bin/python -m uvicorn … mlflow.server.fastapi_app:app`,
+# `<venv>/bin/python <venv>/bin/gunicorn … mlflow.server.fastapi_app:app` or
+# `<venv>/bin/uvicorn … mlflow.server.fastapi_app:app`. A worker only names the port
+# in its own command line, and once its `mlflow server` parent has exited the
+# ancestor chain no longer identifies it, so the invocation is matched directly and
+# an orphaned worker can still be stopped.
+MLFLOW_WORKER_CMD='(([^[:space:]]*/)?[Pp]ython[0-9.]*[[:space:]]+(([^[:space:]]*/)?(uvicorn|gunicorn)|-m[[:space:]]+(uvicorn|gunicorn))|[^[:space:]]*/(uvicorn|gunicorn))([[:space:]].*)?mlflow\.server\.fastapi_app:app([[:space:]]|$)'
+
+# ERE matching either form and nothing else. It is anchored at the start of the
 # command line, so a command that merely mentions mlflow (a log path, a file name,
 # a grep pattern) never matches. Shared with pgrep/pkill -f, which take this ERE.
-MLFLOW_SERVER_RE='^([^[:space:]]*/)?([Pp]ython[0-9.]*[[:space:]]+([^[:space:]]*/|-m[[:space:]]+))?mlflow[[:space:]]+server([[:space:]]|$)'
+MLFLOW_PROCESS_RE="^(${MLFLOW_SERVER_CMD}|${MLFLOW_WORKER_CMD})"
 
-# ERE matching this port's flag on that server: `--port 5010`, `--port=5010`,
+# ERE matching this port's flag on that process: `--port 5010`, `--port=5010`,
 # `-b host:5010`, `--bind host:5010` or their `=` forms.
 MLFLOW_PORT_RE='(--port(=|[[:space:]])|(-b|--bind)(=|[[:space:]])[^[:space:]]*:)'"${PORT}"'([[:space:]]|$)'
 
 # Combined ERE for the full command line, as matched by pgrep -f and pkill -f.
-MLFLOW_SERVER_PID_RE="${MLFLOW_SERVER_RE}.*${MLFLOW_PORT_RE}"
+MLFLOW_PROCESS_PID_RE="${MLFLOW_PROCESS_RE}.*${MLFLOW_PORT_RE}"
 
 echo "🛑 Stopping MLflow server on port ${PORT}..."
 
@@ -59,19 +72,20 @@ parent_pid() {
 }
 
 # is_port_mlflow_command reports whether a command line is this port's MLflow
-# server. The command must be an MLflow server invocation (see MLFLOW_SERVER_RE),
-# with the port accepted as `--port 5010`, `--port=5010`, `-b host:5010`,
-# `--bind host:5010` or their `=` forms.
+# server or one of its ASGI workers. The command must be an MLflow process (see
+# MLFLOW_PROCESS_RE), with the port accepted as `--port 5010`, `--port=5010`,
+# `-b host:5010`, `--bind host:5010` or their `=` forms.
 is_port_mlflow_command() {
     local command="$1"
-    [[ "${command}" =~ ${MLFLOW_SERVER_RE} ]] || return 1
+    [[ "${command}" =~ ${MLFLOW_PROCESS_RE} ]] || return 1
     [[ "${command}" =~ ${MLFLOW_PORT_RE} ]]
 }
 
 # is_verified_mlflow_pid reports whether PID, or one of its ancestors, is this
 # port's MLflow server. uvicorn/gunicorn workers are forked after `mlflow server`
-# starts them, so their own command line no longer names the port; the ancestor
-# chain is what identifies them.
+# starts them, so their own command line no longer names the parent; the worker
+# invocation and the ancestor chain are both checked, so a worker is still
+# identified once its parent has exited and it has been reparented.
 is_verified_mlflow_pid() {
     local pid="$1" depth=0
     while [ "${depth}" -lt 8 ]; do
@@ -106,7 +120,7 @@ mlflow_server_running() {
     if ! command -v pgrep >/dev/null 2>&1; then
         return 1
     fi
-    pgrep -f "${MLFLOW_SERVER_PID_RE}" >/dev/null 2>&1
+    pgrep -f "${MLFLOW_PROCESS_PID_RE}" >/dev/null 2>&1
 }
 
 # FOREIGN_PIDS collects listeners that are not this port's MLflow server. They are
@@ -165,7 +179,7 @@ kill_listeners
 # Narrow fallback: only an MLflow server invocation for this port (never all
 # mlflow.server processes, and never a command that merely mentions mlflow).
 if command -v pkill >/dev/null 2>&1; then
-    pkill -f "${MLFLOW_SERVER_PID_RE}" 2>/dev/null || true
+    pkill -f "${MLFLOW_PROCESS_PID_RE}" 2>/dev/null || true
 fi
 
 refuse_foreign_listeners

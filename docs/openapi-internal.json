@@ -3253,9 +3253,64 @@
                         },
                         "actions": [
                           {
+                            "name": "guardrails_check",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:05.120Z",
+                            "duration_ms": 8
+                          },
+                          {
                             "name": "search_benchmarks",
                             "outcome": "success",
-                            "summary": "Visible benchmark catalog search completed."
+                            "started_at": "2026-10-29T12:00:05.130Z",
+                            "duration_ms": 12
+                          },
+                          {
+                            "name": "model_call",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:05.145Z",
+                            "duration_ms": 1840
+                          },
+                          {
+                            "name": "get_provider_details",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.010Z",
+                            "duration_ms": 4
+                          },
+                          {
+                            "name": "model_call",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.018Z",
+                            "duration_ms": 920
+                          },
+                          {
+                            "name": "validate_proposal",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.020Z",
+                            "duration_ms": 15
+                          },
+                          {
+                            "name": "resolve_runtime_requirements",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.040Z",
+                            "duration_ms": 2
+                          },
+                          {
+                            "name": "calibrate_proposal",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.045Z",
+                            "duration_ms": 7
+                          },
+                          {
+                            "name": "finalize_proposal",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.060Z",
+                            "duration_ms": 1
+                          },
+                          {
+                            "name": "guardrails_output_check",
+                            "outcome": "success",
+                            "started_at": "2026-10-29T12:00:07.062Z",
+                            "duration_ms": 31
                           }
                         ]
                       }
@@ -4823,7 +4878,7 @@
         "properties": {
           "secret_ref": {
             "type": "string",
-            "description": "The reference to the secret containing the model authentication credentials"
+            "description": "Name of the Secret containing model credentials and optional role endpoints. For example, judge_url defines a judge endpoint and judge_api-key or judge_sa_token provides the matching credential reference. When model.url is omitted, a Secret with role endpoints enables the model proxy. Each non-empty <role>_url must be an absolute HTTP or HTTPS URL with a host and must have a corresponding <role>_api-key or <role>_sa_token entry, and each role credential must have a non-blank endpoint. Job setup fails if a pair is incomplete or the referenced Secret is missing. Blank role URLs are omitted from the adapter's projected Secret. The adapter's credential reference selects the endpoint by role. In this mode, an empty <role>_api-key sends the request without an Authorization header. An empty <role>_sa_token uses the job's service account token."
           }
         }
       },
@@ -7803,11 +7858,14 @@
           "name": {
             "type": "string",
             "enum": [
+              "model_call",
               "guardrails_check",
+              "guardrails_output_check",
               "search_benchmarks",
               "get_provider_details",
               "list_collections",
               "validate_proposal",
+              "resolve_runtime_requirements",
               "calibrate_proposal",
               "finalize_proposal"
             ],
@@ -8145,18 +8203,19 @@
       "CollectionGenerationAction": {
         "type": "object",
         "title": "CollectionGenerationAction",
-        "description": "Bounded, redacted summary of a runner action; never a raw tool result or prompt.",
+        "description": "Bounded, redacted timing record for one model request, tool call, or fixed generation action. It contains no prompt, tool arguments, tool results, or model-generated prose.",
         "required": [
           "name",
           "outcome",
-          "summary"
+          "started_at",
+          "duration_ms"
         ],
         "properties": {
           "name": {
             "type": "string",
             "minLength": 1,
             "maxLength": 64,
-            "description": "Fixed action/tool name."
+            "description": "Fixed model, tool, or workflow action name. Every model request is a separate model_call record, including retries."
           },
           "outcome": {
             "type": "string",
@@ -8165,11 +8224,15 @@
               "error"
             ]
           },
-          "summary": {
+          "started_at": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 300,
-            "description": "Sanitized short summary without credentials or arbitrary model text."
+            "format": "date-time",
+            "description": "UTC start time recorded by the generation runner."
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Elapsed action time in milliseconds, measured by the generation runner."
           }
         },
         "additionalProperties": false
@@ -8239,14 +8302,14 @@
           "actions": {
             "type": "array",
             "maxItems": 50,
-            "description": "At most 50 redacted action summaries in execution order.",
+            "description": "At most 50 redacted model-call, tool-call, and workflow timing records in execution order. Each model request, including a retry, has its own record; later records are omitted when actions_truncated is true.",
             "items": {
               "$ref": "#/components/schemas/CollectionGenerationAction"
             }
           },
           "actions_truncated": {
             "type": "boolean",
-            "description": "True when more than 50 actions occurred and later summaries were omitted."
+            "description": "True when more than 50 actions occurred and later records were omitted."
           }
         },
         "additionalProperties": false

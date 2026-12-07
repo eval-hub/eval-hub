@@ -82,33 +82,50 @@ func (r nemoDecision) decision(required []rail, role string) (Decision, error) {
 	if m.Index == nil || *m.Index != 0 || m.Role != role || len(m.Rails) != len(r.Aggregate) {
 		return Decision{}, ErrUnavailable
 	}
-	allowed := make(map[string]bool, len(required))
+	categoryByRail := make(map[string]string, len(required))
 	for _, check := range required {
-		allowed[check.name] = true
+		categoryByRail[check.name] = check.category
 	}
+	hasBlockedRail := false
 	for name, result := range m.Rails {
-		if !allowed[name] || (result.Status != "success" && result.Status != "blocked") || r.Aggregate[name] != result {
+		_, allowed := categoryByRail[name]
+		if !allowed || (result.Status != "success" && result.Status != "blocked") || r.Aggregate[name] != result {
 			return Decision{}, ErrUnavailable
 		}
+		if result.Status == "blocked" {
+			hasBlockedRail = true
+		}
 	}
+	activatedCategory := ""
 	if r.Data != nil {
-		for _, name := range r.Data.Log.ActivatedRails {
-			if m.Rails[name].Status != "blocked" {
+		for index, name := range r.Data.Log.ActivatedRails {
+			category, known := categoryByRail[name]
+			if !known || m.Rails[name].Status != "blocked" {
 				return Decision{}, ErrUnavailable
+			}
+			if index == 0 {
+				activatedCategory = category
 			}
 		}
 	}
-	// NeMo can stop checking after a recognized blocking rail. Choose a
-	// stable category when it reports several blocks for the same message.
-	for _, check := range required {
-		if m.Rails[check.name].Status == "blocked" {
-			if r.Status != "blocked" {
-				return Decision{}, ErrUnavailable
-			}
-			return Decision{Category: check.category}, nil
+	if r.Status == "blocked" {
+		// NeMo preserves the order of activated stop rails. Use the first one
+		// when present because the policy's execution order belongs to the
+		// configured service and may differ from EvalHub's rail list. Older or
+		// reduced responses may omit activation details; in that case use the
+		// first blocked rail in EvalHub's stable policy order. The block itself
+		// remains a rejection in either case.
+		if activatedCategory != "" {
+			return Decision{Category: activatedCategory}, nil
 		}
+		for _, check := range required {
+			if m.Rails[check.name].Status == "blocked" {
+				return Decision{Category: check.category}, nil
+			}
+		}
+		return Decision{}, ErrUnavailable
 	}
-	if r.Status != "success" || len(m.Rails) != len(required) {
+	if hasBlockedRail || len(m.Rails) != len(required) {
 		return Decision{}, ErrUnavailable
 	}
 	return Decision{}, nil

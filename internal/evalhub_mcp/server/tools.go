@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,12 +126,20 @@ type CreateCollectionOutput struct {
 }
 
 type ProviderSummaryOutput struct {
-	ID                   string   `json:"id"`
-	Name                 string   `json:"name"`
-	Title                string   `json:"title"`
-	Summary              string   `json:"summary,omitempty"`
-	TargetType           string   `json:"target_type,omitempty"`
-	Evaluates            []string `json:"evaluates,omitempty"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Title      string   `json:"title"`
+	Summary    string   `json:"summary,omitempty"`
+	TargetType string   `json:"target_type,omitempty"`
+	Evaluates  []string `json:"evaluates,omitempty"`
+
+	// EvaluationTargets is the de-duplicated union of the evaluation targets
+	// declared by this provider's benchmarks (metadata.evaluation_targets, or
+	// the deprecated top-level alias). Targets are declared per benchmark, so
+	// a provider whose benchmarks span models and agents reports both.
+	// TargetType is the provider-level legacy answer and is not a substitute.
+	EvaluationTargets []string `json:"evaluation_targets,omitempty"`
+
 	Hints                []string `json:"hints,omitempty"`
 	ResultInterpretation []string `json:"result_interpretation,omitempty"`
 	Complements          []string `json:"complements,omitempty"`
@@ -158,6 +167,16 @@ type BenchmarkOutput struct {
 	PassCriteria *api.PassCriteria `json:"pass_criteria,omitempty"`
 	Domains      []string          `json:"domains,omitempty"`
 	Tasks        []string          `json:"tasks,omitempty"`
+	Modalities   []string          `json:"modalities,omitempty"`
+
+	// EvaluationTargets is the effective target list: metadata.evaluation_targets
+	// when the benchmark declares metadata, falling back to the deprecated
+	// top-level evaluation_targets alias. Omitted when neither is declared.
+	EvaluationTargets []string `json:"evaluation_targets,omitempty"`
+
+	// Agent is the benchmark-level agent guidance (result_interpretation and
+	// score_ranges) declared by the owning provider.
+	Agent *api.BenchmarkAgentMetadata `json:"agent,omitempty"`
 }
 
 type SearchBenchmarksOutput struct {
@@ -278,7 +297,7 @@ func registerTools(srv *mcp.Server, client EvalHubToolClient, ds EvalHubDiscover
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:         "discover_providers",
-		Description:  "Discover evaluation providers. Filter by target_type (model, agent, inference_server) and/or evaluates (e.g. safety, robustness) to find the right provider for your use case. Each result includes a summary, usage hints, result interpretation guidance, and complementary provider suggestions.",
+		Description:  "Discover evaluation providers. Filter by target_type (model, agent, inference_server) and/or evaluates (e.g. safety, robustness) to find the right provider for your use case. Each result includes a summary, usage hints, result interpretation guidance, complementary provider suggestions, and evaluation_targets — the de-duplicated union of the targets the provider's benchmarks declare (model, agent, ai_app, rag_system).",
 		InputSchema:  discoverIn,
 		OutputSchema: discoverOut,
 	}, discoverProvidersHandler(client, logger))
@@ -292,14 +311,14 @@ func registerTools(srv *mcp.Server, client EvalHubToolClient, ds EvalHubDiscover
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:         "search_benchmarks",
-		Description:  "Search the live benchmark catalog and return matching benchmarks with their id and provider_id. Filter by query (substring), labels (tags), category, and/or provider_id. Prefer this over discover_providers when you need actual benchmark IDs to build a collection or submit an evaluation — discover_providers returns provider-level metadata only, not benchmark IDs.",
+		Description:  "Search the live benchmark catalog and return matching benchmarks with their id and provider_id. Filter by query (substring), labels (tags), category, and/or provider_id. Each result carries the benchmark's declared evaluation_targets (metadata.evaluation_targets, or the deprecated top-level alias) and modalities, plus benchmark-level agent guidance (result_interpretation, score_ranges) when the provider declares it. Prefer this over discover_providers when you need actual benchmark IDs to build a collection or submit an evaluation — discover_providers returns provider-level metadata only, not benchmark IDs.",
 		InputSchema:  searchBenchmarksIn,
 		OutputSchema: searchBenchmarksOut,
 	}, searchBenchmarksHandler(client, logger))
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:         "get_benchmark",
-		Description:  "Look up a single benchmark by its ID. Returns full detail including the provider_id (required to run it), name, description, category, metrics, primary_score, and pass_criteria threshold. Use this to confirm a benchmark exists and to obtain the provider_id needed by submit_evaluation and create_collection.",
+		Description:  "Look up a single benchmark by its ID. Returns full detail including the provider_id (required to run it), name, description, category, metrics, primary_score, and pass_criteria threshold, plus the declared evaluation_targets and modalities and the benchmark-level agent guidance (result_interpretation, score_ranges). Use this to confirm a benchmark exists and to obtain the provider_id needed by submit_evaluation and create_collection.",
 		InputSchema:  getBenchmarkIn,
 		OutputSchema: getBenchmarkOut,
 	}, getBenchmarkToolHandler(client, logger))
@@ -695,20 +714,42 @@ func collectBenchmarks(client EvalHubToolClient) ([]BenchmarkOutput, error) {
 
 func toBenchmarkOutput(b api.BenchmarkResource, providerID string) BenchmarkOutput {
 	return BenchmarkOutput{
-		ID:           b.ID,
-		ProviderID:   providerID,
-		Name:         b.Name,
-		Description:  b.Description,
-		Category:     b.Category,
-		Metrics:      b.Metrics,
-		Tags:         b.Tags,
-		NumFewShot:   b.NumFewShot,
-		DatasetSize:  b.DatasetSize,
-		PrimaryScore: b.PrimaryScore,
-		PassCriteria: b.PassCriteria,
-		Domains:      b.Domains,
-		Tasks:        b.Tasks,
+		ID:                b.ID,
+		ProviderID:        providerID,
+		Name:              b.Name,
+		Description:       b.Description,
+		Category:          b.Category,
+		Metrics:           b.Metrics,
+		Tags:              b.Tags,
+		NumFewShot:        b.NumFewShot,
+		DatasetSize:       b.DatasetSize,
+		PrimaryScore:      b.PrimaryScore,
+		PassCriteria:      b.PassCriteria,
+		Domains:           b.Domains,
+		Tasks:             b.Tasks,
+		Modalities:        b.Modalities,
+		EvaluationTargets: b.EffectiveEvaluationTargets(),
+		Agent:             b.Agent,
 	}
+}
+
+// benchmarkEvaluationTargets returns the de-duplicated union of the benchmarks'
+// effective evaluation targets. The union is order-independent, so the values
+// are sorted to keep the output stable regardless of catalog order.
+func benchmarkEvaluationTargets(benchmarks []api.BenchmarkResource) []string {
+	seen := make(map[string]struct{}, len(benchmarks))
+	out := make([]string, 0, len(benchmarks))
+	for _, b := range benchmarks {
+		for _, target := range b.EffectiveEvaluationTargets() {
+			if _, ok := seen[target]; ok {
+				continue
+			}
+			seen[target] = struct{}{}
+			out = append(out, target)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func benchmarkHasAllLabels(b BenchmarkOutput, labels []string) bool {
@@ -740,9 +781,10 @@ func benchmarkMatchesQuery(b BenchmarkOutput, query string) bool {
 
 func toProviderSummary(p api.ProviderResource) ProviderSummaryOutput {
 	out := ProviderSummaryOutput{
-		ID:    p.Resource.ID,
-		Name:  p.Name,
-		Title: p.Title,
+		ID:                p.Resource.ID,
+		Name:              p.Name,
+		Title:             p.Title,
+		EvaluationTargets: benchmarkEvaluationTargets(p.Benchmarks),
 	}
 	if p.Agent != nil {
 		out.Summary = p.Agent.Summary

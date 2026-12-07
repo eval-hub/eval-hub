@@ -1,0 +1,50 @@
+{
+  "passthrough": true,
+  "models": [
+    {
+      "type": "main",
+      "engine": "openai",
+      "model": "evalhub-collection-generation",
+      "parameters": {"api_key": "unused-for-checks", "base_url": "http://127.0.0.1:1/v1"}
+    }
+  ],
+  "rails": {
+    "input": {
+      "flows": [
+        "evalhub check English",
+        "evalhub check exfiltration intent",
+        "evalhub check prompt injection",
+        "evalhub check evaluation topic"
+      ]
+    },
+    "output": {
+      "flows": [
+        "evalhub check content safety",
+        "evalhub check sensitive output"
+      ]
+    },
+    "config": {
+      "hf_classifier": {
+        "prompt-injection": {
+          "engine": "local",
+          "model": "RedHatAI/wolf-defender-prompt-injection",
+          "task": "text-classification",
+          "parameters": {"revision": "8007e67b403bb334f24d86ece020333cbbd562fc", "trust_remote_code": false},
+          "threshold": 0.5,
+          "blocked_labels": ["injection"]
+        },
+        "guardian-hap": {
+          "engine": "local",
+          "model": "RedHatAI/granite-guardian-hap-125m",
+          "task": "text-classification",
+          "parameters": {"revision": "c3bd570f4f7ebfc170cf930968cc796033ea85b6", "trust_remote_code": false},
+          "threshold": 0.5,
+          "blocked_labels": ["LABEL_1"]
+        }
+      },
+      "sensitive_data_detection": {
+        "output": {"entities": ["EMAIL_ADDRESS", "PHONE_NUMBER"]}
+      }
+    }
+  }
+}

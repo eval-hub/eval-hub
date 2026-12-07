@@ -71,9 +71,11 @@ local harness = std.parseJson(std.extVar('harness'));
     local base = {
       id: id,
       provider_id: providerId,
-      parameters: {
+      parameters: (if providerId == 'ruler' then {
+        tokenizer_path: $.defaultTokenizer(),
+      } else {
         tokenizer: $.defaultTokenizer(),
-      } + parameters,
+      }) + parameters,
     } + $.hardwareConfigQueue();
     if harness.disconnected then base + {
       test_data_ref: $.testDataRef($.benchmarkTestDataKey(providerId, id)),
