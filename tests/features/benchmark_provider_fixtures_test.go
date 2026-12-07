@@ -23,6 +23,9 @@ func TestBenchmarkProviderFixtureCounts(t *testing.T) {
 	}
 	jobStep := regexp.MustCompile(`(?m)^\s*When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/([^"]+)"$`)
 	countStep := regexp.MustCompile(`(?m)^\s*And the array at path "results.benchmarks" in the response should have length (\d+)$`)
+	failedWaitStep := regexp.MustCompile(`(?m)^\s*And I wait for the evaluation job status to be "failed"$`)
+	failedStateStep := regexp.MustCompile(`(?m)^\s*And the response should contain the value "failed" at path "\$\.status\.state"$`)
+	benchmarkErrorStep := regexp.MustCompile(`(?m)^\s*And the response should contain the value ".+" at path "\$\.status\.benchmarks\[0\]\.error_message\.message"$`)
 
 	for _, scenario := range scenarios[1:] {
 		name, _, _ := strings.Cut(scenario, "\n")
@@ -32,7 +35,16 @@ func TestBenchmarkProviderFixtureCounts(t *testing.T) {
 			if len(job) == 0 && len(count) == 0 {
 				t.Skip("scenario does not submit a job fixture")
 			}
-			if len(job) != 2 || len(count) != 2 {
+			if len(job) != 2 {
+				t.Fatal("scenario with a result-count assertion must submit a job fixture")
+			}
+			if len(count) != 2 {
+				// Expected-failure scenarios that verify both the failed job state and
+				// its benchmark error do not produce successful benchmark results.
+				if failedWaitStep.MatchString(scenario) && failedStateStep.MatchString(scenario) && benchmarkErrorStep.MatchString(scenario) {
+					t.Log("allowing expected-failure scenario without a benchmark result-count assertion")
+					return
+				}
 				t.Fatal("scenario must submit a job fixture and assert its benchmark result count")
 			}
 			want, err := strconv.Atoi(count[1])

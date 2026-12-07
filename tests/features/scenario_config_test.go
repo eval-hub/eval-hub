@@ -139,6 +139,7 @@ type scenarioConfig struct {
 	// MLflow artifact fetching
 	mlflowArtifactBody  []byte
 	mlflowArtifactError error
+	mlflowArtifactFiles map[string]int64
 
 	// OCI manifest fetching
 	ociManifestBody       []byte
@@ -162,11 +163,14 @@ func getLogger() *log.Logger {
 			path := filepath.Join("bin", "tests.log")
 			path, err := filepath.Abs(path)
 			if err != nil {
-				panic(logError(fmt.Errorf("Failed to get absolute path: %v", err)))
+				panic(fmt.Errorf("failed to get absolute path for test log: %w", err))
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				panic(fmt.Errorf("failed to create test log directory: %w", err))
 			}
 			logOutput, err := os.Create(path)
 			if err != nil {
-				panic(logError(fmt.Errorf("Failed to create log file: %v", err)))
+				panic(fmt.Errorf("failed to create test log file: %w", err))
 			}
 			logger = log.New(logOutput, "", log.LstdFlags)
 		}
