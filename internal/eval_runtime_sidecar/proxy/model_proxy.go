@@ -193,7 +193,9 @@ func (t *modelRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 
 // doModelProxyRequest forwards requests for both the per-job and local model proxies.
 func doModelProxyRequest(client *http.Client, req *http.Request) (*http.Response, error) {
-	// ReverseProxy only forwards Upgrade when Connection contains the upgrade token.
+	// ReverseProxy validates the Connection token before forwarding Upgrade.
+	// Keep the exact protocol match: ReverseProxy compares the full Upgrade
+	// value, and Go's transport forces HTTP/1.1 only for an exact WebSocket match.
 	if client.Timeout <= 0 || !strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
 		return client.Do(req)
 	}
@@ -213,6 +215,7 @@ func doModelProxyRequest(client *http.Client, req *http.Request) (*http.Response
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusSwitchingProtocols {
+		// Detach the cancellation callback before checking whether the timer stopped or fired.
 		stopOnCancel()
 		if !timer.Stop() {
 			// The timer fired (or the downstream canceled) as the 101 arrived.
@@ -221,8 +224,8 @@ func doModelProxyRequest(client *http.Client, req *http.Request) (*http.Response
 			return nil, context.Cause(ctx)
 		}
 	}
-	// A non-101 response keeps the original budget through its body. In both
-	// cases the proxy request's context still owns cancellation on disconnect.
+	// Keep the timer active while ReverseProxy copies a non-101 body. net/http
+	// cancels the parent request context when the handler returns, stopping the timer.
 	return resp, nil
 }
 
