@@ -76,17 +76,10 @@ func (s *sqlStorage) computeJobTestResult(job *api.EvaluationJobResource, collec
 		} else if primaryScore := resolvedJobBenchmarks[benchmark.BenchmarkIndex].PrimaryScore; primaryScore != nil {
 			lowerIsBetter = primaryScore.LowerIsBetter
 		}
-		score := benchmark.Test.PrimaryScore
-		// Petri emits concerning/mean on a 1–10 scale. Normalize it only
-		// for aggregation so the benchmark score and threshold stay raw.
-		if benchmark.ProviderID == "inspect" && strings.HasPrefix(benchmark.ID, "inspect/petri-") &&
-			benchmark.Test.PrimaryScoreMetric == "concerning/mean" {
-			score = (score - 1) / 9
-		}
+		weightedScore := benchmarkWeight * benchmark.Test.PrimaryScore
 		if lowerIsBetter {
-			score = 1 - score
+			weightedScore = benchmarkWeight * (1 - benchmark.Test.PrimaryScore)
 		}
-		weightedScore := benchmarkWeight * score
 		sumOfWeightedScores += weightedScore
 		sumOfWeights += benchmarkWeight
 		s.logger.Info("Benchmark test result", "benchmark_id", benchmark.ID, "benchmark_index", benchmark.BenchmarkIndex, "primary_score", benchmark.Test.PrimaryScore, "weighted_score", weightedScore, "benchmark_weight", benchmarkWeight, "sum_of_weighted_scores", sumOfWeightedScores, "sum_of_weights", sumOfWeights)
