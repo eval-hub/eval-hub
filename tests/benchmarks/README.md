@@ -413,6 +413,13 @@ auth Secret, not URL/key environment placeholders.
 - Inspect Petri/Bloom: `auditor_model` and `judge_model`; optional independent
   connections use `auditor_api-key`/`auditor_url` and `judge_api-key`/`judge_url`
   in `MODEL_AUTH_SECRET_REF`. Bloom scenario generation uses the `scenarios` pair.
+  For disconnected Petri smoke runs, set `ENVIRONMENT_ID=disconnected` and
+  `INSPECT_TIKTOKEN_PVC_CLAIM_NAME` to a claim in the evaluation tenant's
+  namespace. Stage the adapter's tiktoken cache in `tiktoken/` at the claim
+  root. The request mounts the claim read-only at `/test_data` and selects
+  `/test_data/tiktoken`. The suite runs these Petri jobs one at a time so the
+  claim can use ReadWriteOnce storage. In connected mode Petri fetches its
+  encodings on demand.
 - Inspect StrongREJECT: `grader_model`, using the `judge` Secret pair.
   `OPENAI_JUDGE_API_KEY` is no longer an adapter configuration input.
 - Inspect HLE/CyberSecEval prompt injection and FollowBench: `judge_model`, using

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,6 +70,7 @@ func TestBenchmarkSmoke(t *testing.T) {
 	}
 	progress := &benchmarkProgress{}
 	var configured, skipped, submitted atomic.Int64
+	var petriCache sync.Mutex
 	t.Cleanup(func() {
 		t.Logf("benchmarks: configured=%d skipped=%d submitted=%d", configured.Load(), skipped.Load(), submitted.Load())
 		t.Log(progress.line())
@@ -109,6 +111,10 @@ func TestBenchmarkSmoke(t *testing.T) {
 				if err != nil {
 					t.Fatalf("fixture %s: %v", path, err)
 				}
+				usesPetriCache, err := fixture.configurePetriCache(provider.Resource.ID, benchmark.ID, smokeEnv)
+				if err != nil {
+					t.Fatalf("fixture %s: %v", path, err)
+				}
 				configured.Add(1)
 				if fixture.Unbounded && os.Getenv("BENCHMARK_ALLOW_UNBOUNDED") != "1" {
 					t.Fatal("adapter has no sample limit; review fixture notes and set BENCHMARK_ALLOW_UNBOUNDED=1 explicitly")
@@ -132,6 +138,12 @@ func TestBenchmarkSmoke(t *testing.T) {
 						}
 					}
 					t.Fatalf("invalid evaluation request: %v", err)
+				}
+				if usesPetriCache {
+					// The cache claim can use ReadWriteOnce storage. Keep one
+					// Petri job on it at a time, including job cleanup.
+					petriCache.Lock()
+					t.Cleanup(petriCache.Unlock)
 				}
 				timeout, _ := positiveDuration(fixture.Timeout) // validated by loadFixture
 				ctx, cancel := context.WithTimeout(t.Context(), timeout)
@@ -469,6 +481,28 @@ func positiveDuration(value string) (time.Duration, error) {
 		return 0, fmt.Errorf("expected a positive duration, got %q", value)
 	}
 	return duration, nil
+}
+
+func (f *fixture) configurePetriCache(provider, benchmark string, lookup func(string) (string, bool)) (bool, error) {
+	if provider != "inspect" || !strings.HasPrefix(benchmark, "inspect/petri-") {
+		return false, nil
+	}
+	environment, _ := lookup("ENVIRONMENT_ID")
+	if !strings.Contains(strings.ToLower(environment), "disconnected") {
+		return false, nil
+	}
+	const claimEnv = "INSPECT_TIKTOKEN_PVC_CLAIM_NAME"
+	claim, _ := lookup(claimEnv)
+	claim = strings.TrimSpace(claim)
+	if claim == "" {
+		return false, fmt.Errorf("%s is required for disconnected Petri smoke tests", claimEnv)
+	}
+	if f.TestDataRef != nil {
+		return false, fmt.Errorf("disconnected Petri smoke tests use %s and cannot also use fixture test data", claimEnv)
+	}
+	f.TestDataRef = &api.TestDataRef{PVC: &api.PVCTestDataRef{ClaimName: claim}}
+	f.Parameters["tiktoken_cache_dir"] = "/test_data/tiktoken"
+	return true, nil
 }
 
 func (f fixture) jobConfig(provider, benchmark string, model api.ModelRef) api.EvaluationJobConfig {
