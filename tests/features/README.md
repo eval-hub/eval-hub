@@ -110,11 +110,12 @@ without them Ragas uses the evaluated model's endpoint and credential.
 
 ### ATIF scenario requirements
 
-The scenarios use `MODEL_URL`, `MODEL_NAME`, and `MODEL_AUTH_SECRET_REF` when
-model authentication is required. They require `MLFLOW_TRACKING_URI`. Test data
-is cloned from `eval-hub/eval-hub-contrib` at the pinned revision in the fixture;
-evaluation pods need GitHub access. Set `ATIF_TEST_DATA_GIT_REF` to override the
-revision.
+The scenarios use `MODEL_URL`, `MODEL_NAME`, and `MODEL_AUTH_SECRET_REF`. The
+FVT requires `MODEL_AUTH_SECRET_REF` to be nonempty even when the model endpoint
+does not require authentication. They also require `MLFLOW_TRACKING_URI`. Test
+data is cloned from `eval-hub/eval-hub-contrib` at the pinned revision in the
+fixture; evaluation pods need GitHub access. Set `ATIF_TEST_DATA_GIT_REF` to
+override the revision.
 
 ### Local Server Mode (Default)
 
