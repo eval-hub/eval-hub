@@ -17,10 +17,12 @@ RUNTIME_STATE_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/evalhub/kubeconfigs/${KI
 API_BASE_URL="${EVALHUB_API_BASE_URL:-https://127.0.0.1:${EVALHUB_HOST_PORT}}"
 API_BASE_URL="${API_BASE_URL%/}"
 GENERATION_ROUTE=/api/v1/evaluations/collections/generation
+COLLECTION_ROUTE=/api/v1/evaluations/collections
 NAMESPACE=system
 SERVICE_ACCOUNT=evalhub-local-service
 WORK_DIR=""
 CURL_CONFIG=""
+DEMO_GENERATION_TIMEOUT_SECONDS="${DEMO_GENERATION_TIMEOUT_SECONDS:-720}"
 
 log() {
   printf '[%s] [%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S%z')" "$1" "$2"
@@ -33,19 +35,22 @@ fail() {
 
 usage() {
   cat <<'USAGE'
-Usage: ./examples/generation/demo.sh REQUEST.json
+Usage: ./examples/generation/demo.sh [REQUEST.json]
 
 Submits a dry-run collection generation to an already deployed EvalHub
 kind cluster with a configured generation worker and guardrails. Polls the
-returned Location for up to five minutes, prints the completed proposal,
-and deletes the retained generation job. The request file must supply the
-evaluation goal and a generator model endpoint reachable by the worker.
+returned Location, prints the completed proposal, and deletes the retained
+generation job. Without a request file, prompts for an evaluation goal and
+offers to save the reviewed collection. The interactive mode discovers the
+generator connection from the Kind deployment manifest.
 
 Inputs (also accepted as environment variables):
   KIND_CLUSTER_NAME             kind cluster (default: evalhub-dev)
   EVALHUB_HOST_PORT             localhost NodePort (default: 18443)
   EVALHUB_API_BASE_URL          override (HTTPS localhost only)
   EVALHUB_KUBECONFIG_FILE       private dev-deploy kubeconfig override
+  DEMO_GENERATION_TIMEOUT_SECONDS
+                                polling deadline (default: 720)
   CONTAINER_RUNTIME             podman or docker; defaults to the recorded
                                 runtime/cluster owner
   API_TOKEN                     optional authorized token; otherwise a
@@ -72,6 +77,8 @@ need_command() {
 }
 
 validate_inputs() {
+  [[ "$DEMO_GENERATION_TIMEOUT_SECONDS" =~ ^[1-9][0-9]{0,3}$ ]] ||
+    fail "DEMO_GENERATION_TIMEOUT_SECONDS must be an integer from 1 to 9999."
   [[ "$KIND_CLUSTER_NAME" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
     fail "Invalid kind cluster name: $KIND_CLUSTER_NAME"
   ((${#KIND_CLUSTER_NAME} <= 63)) || fail "KIND_CLUSTER_NAME must be at most 63 characters."
@@ -185,8 +192,48 @@ api_request() {
   fi
 }
 
+interactive_request() {
+  local profile goal model model_url secret provider=""
+  profile="$(kubectl --kubeconfig "$KUBECONFIG_FILE" -n "$NAMESPACE" \
+    get configmap evalhub-dev-deploy-manifest -o json)"
+  jq -e --arg cluster "$KIND_CLUSTER_NAME" '
+    .metadata.annotations["io.evalhub.kind-smoke.cluster"] == $cluster and
+    (.data["generation.guardrails"] == "off" or .data["generation.guardrails"] == "on")
+  ' <<<"$profile" >/dev/null || fail "Deploy a generation profile using make dev-deploy GENERATION_GUARDRAILS=off or on."
+  model="$(jq -er '.data["generation.model_name"] | select(length > 0)' <<<"$profile")"
+  model_url="$(jq -er '.data["generation.model_url"] | select(length > 0)' <<<"$profile")"
+  secret="$(jq -r '.data["generation.model_secret_ref"] // ""' <<<"$profile")"
+  printf 'Evaluation goal [Evaluate how well a text model follows written instructions]: ' >&2
+  IFS= read -r goal || fail "Could not read the evaluation goal."
+  if [[ -z "$goal" ]]; then
+    goal="Evaluate how well a general-purpose text model follows written instructions."
+    provider=followbench
+  fi
+  jq -n --arg goal "$goal" --arg name "$model" --arg url "$model_url" --arg secret "$secret" \
+    --arg provider "$provider" '
+    {
+      evaluation_goal: $goal, max_benchmarks: 1, generation_effort: "high",
+      model: ({name:$name,url:$url} + (if $secret == "" then {} else {auth:{secret_ref:$secret}} end))
+    } + (if $provider == "" then {} else {provider_filter:$provider} end)
+  ' >"$WORK_DIR/request.json"
+}
+
+offer_save_collection() {
+  local answer id
+  printf 'Save this proposal as a tenant collection? [y/N] ' >&2
+  IFS= read -r answer || return 0
+  case "$answer" in
+    y|Y|yes|YES)
+      jq -e '.result.collection | objects' "$WORK_DIR/poll.json" >"$WORK_DIR/collection.json"
+      api_request POST "$COLLECTION_ROUTE" 201 "$WORK_DIR/saved.json" "$WORK_DIR/collection.json"
+      id="$(jq -er '.resource.id' "$WORK_DIR/saved.json")"
+      log PASS "Saved tenant collection $id."
+      ;;
+  esac
+}
+
 run_generation() {
-  local request_file="$1" id location state
+  local request_file="$1" interactive="$2" id location state progress previous=""
   api_request POST "$GENERATION_ROUTE" 202 "$WORK_DIR/create.json" "$request_file"
   id="$(jq -er '.resource.id' "$WORK_DIR/create.json")" ||
     fail "POST response omitted resource.id."
@@ -196,15 +243,25 @@ run_generation() {
     fail "POST Location does not match the admitted generation ID."
   log PASS "Generation admitted. Polling $location."
 
-  local deadline=$((SECONDS + 300))
+  local deadline=$((SECONDS + DEMO_GENERATION_TIMEOUT_SECONDS))
   while ((SECONDS < deadline)); do
     api_request GET "$location" 200 "$WORK_DIR/poll.json"
     state="$(jq -er '.status.state' "$WORK_DIR/poll.json")" ||
       fail "GET response omitted status.state."
     case "$state" in
-      pending|running) sleep 2 ;;
+      pending|running)
+        progress="$(jq -r '[.status.state, .status.progress.phase, .status.progress.last_completed_action.name] | map(select(. != null)) | join(" / ")' "$WORK_DIR/poll.json")"
+        if [[ "$progress" != "$previous" ]]; then
+          log INFO "$progress"
+          previous="$progress"
+        fi
+        sleep 2
+        ;;
       completed)
         jq -e '.result' "$WORK_DIR/poll.json" || fail "Completed generation omitted its result."
+        if [[ "$interactive" == true ]]; then
+          offer_save_collection
+        fi
         api_request DELETE "$location" 204 "$WORK_DIR/delete.json"
         [[ ! -s "$WORK_DIR/delete.json" ]] || fail "DELETE 204 response contained a body."
         api_request GET "$location" 404 "$WORK_DIR/after-delete.json"
@@ -226,8 +283,11 @@ main() {
     usage
     return 0
   fi
-  (($# == 1)) || fail "Provide a generation request JSON file. Run ./examples/generation/demo.sh --help."
-  [[ -f "$1" && -r "$1" ]] || fail "Request file must be a readable regular file."
+  (($# <= 1)) || fail "Provide at most one request JSON file. Run ./examples/generation/demo.sh --help."
+  local request_file="${1:-}" interactive=false
+  if [[ -n "$request_file" ]]; then
+    [[ -f "$request_file" && -r "$request_file" ]] || fail "Request file must be a readable regular file."
+  fi
   validate_inputs
   for tool in kind kubectl curl jq grep awk date chmod mktemp rm sleep; do
     need_command "$tool"
@@ -239,7 +299,12 @@ main() {
   check_cluster
   check_api_health
   get_api_token
-  run_generation "$1"
+  if [[ -z "$request_file" ]]; then
+    interactive=true
+    interactive_request
+    request_file="$WORK_DIR/request.json"
+  fi
+  run_generation "$request_file" "$interactive"
 }
 
 main "$@"

@@ -250,8 +250,11 @@ func ValidateResult(request api.CollectionGenerationRequest, result api.Collecti
 		rejected[key] = struct{}{}
 	}
 	for _, action := range result.Actions {
-		if !isAllowedAction(action.Name) || (action.Outcome != "success" && action.Outcome != "error") || strings.TrimSpace(action.Summary) == "" || len(action.Summary) > 300 {
-			return errors.New("proposal contains an invalid action summary")
+		if !isAllowedAction(action.Name) || (action.Outcome != "success" && action.Outcome != "error") || action.DurationMS < 0 {
+			return errors.New("proposal contains an invalid action record")
+		}
+		if _, err := api.DateTimeFromString(action.StartedAt); err != nil {
+			return errors.New("proposal contains an invalid action start time")
 		}
 	}
 	return validateRuntimeRequirements(result.Collection.Benchmarks, result.Explanation.UnresolvedRequirements)
@@ -365,39 +368,11 @@ func ResultFromAdditionalInfo(request api.CollectionGenerationRequest, info map[
 	if err := ValidateResult(request, result); err != nil {
 		return api.CollectionGenerationResult{}, err
 	}
-	for i := range result.Actions {
-		result.Actions[i].Summary = safeActionSummary(result.Actions[i].Name, result.Actions[i].Outcome)
-	}
 	normalized, err := json.Marshal(result)
 	if err != nil || len(normalized) > MaxResultBytes {
 		return api.CollectionGenerationResult{}, errors.New("generation proposal is malformed or exceeds the size limit")
 	}
 	return result, nil
-}
-
-func safeActionSummary(name, outcome string) string {
-	verb := "completed"
-	if outcome == "error" {
-		verb = "could not be completed"
-	}
-	switch name {
-	case "guardrails_check":
-		return "Generation safety checks " + verb + "."
-	case "search_benchmarks":
-		return "Visible benchmark catalog search " + verb + "."
-	case "get_provider_details":
-		return "Visible provider details lookup " + verb + "."
-	case "list_collections":
-		return "Visible collection catalog lookup " + verb + "."
-	case "validate_proposal":
-		return "Collection proposal validation " + verb + "."
-	case "calibrate_proposal":
-		return "Collection proposal calibration " + verb + "."
-	case "finalize_proposal":
-		return "Collection proposal finalization " + verb + "."
-	default:
-		return "Generation action " + verb + "."
-	}
 }
 
 // FailureFromAdditionalInfo accepts only a failure code/category and replaces
@@ -423,7 +398,7 @@ func FailureFromAdditionalInfo(info map[string]any) (api.CollectionGenerationErr
 
 func isAllowedAction(name string) bool {
 	switch name {
-	case "guardrails_check", "search_benchmarks", "get_provider_details", "list_collections", "validate_proposal", "calibrate_proposal", "finalize_proposal":
+	case "model_call", "guardrails_check", "guardrails_output_check", "search_benchmarks", "get_provider_details", "list_collections", "validate_proposal", "resolve_runtime_requirements", "calibrate_proposal", "finalize_proposal":
 		return true
 	default:
 		return false

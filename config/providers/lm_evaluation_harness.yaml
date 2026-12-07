@@ -66,7 +66,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -97,7 +102,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -127,7 +137,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -147,7 +162,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -167,7 +187,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -188,7 +213,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -208,7 +238,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -228,7 +263,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -248,7 +288,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -268,7 +313,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -288,7 +338,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -308,7 +363,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -329,7 +389,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -349,7 +414,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -369,7 +439,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -389,7 +464,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -409,7 +489,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -430,7 +515,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -451,7 +541,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -472,7 +567,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -493,7 +593,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -514,7 +619,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -535,7 +645,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -556,7 +671,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -577,7 +697,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -598,7 +723,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -619,7 +749,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -640,7 +775,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -661,7 +801,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -682,7 +827,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -703,7 +853,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -734,7 +889,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -754,7 +914,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -774,7 +939,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -803,7 +973,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [translation]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc_norm
   num_few_shot: 0
@@ -830,7 +1005,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -850,7 +1030,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -870,7 +1055,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -890,7 +1080,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -910,7 +1105,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -930,7 +1130,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -950,7 +1155,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -972,7 +1182,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -993,7 +1208,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1023,7 +1243,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1043,7 +1268,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1063,7 +1293,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1083,7 +1318,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1103,7 +1343,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1123,7 +1368,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1143,7 +1393,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1163,7 +1418,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1183,7 +1443,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1203,7 +1468,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1223,7 +1493,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1254,7 +1529,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1283,7 +1563,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1303,7 +1588,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1323,7 +1613,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1344,7 +1639,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1365,7 +1665,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1395,7 +1700,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1425,7 +1735,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1455,7 +1770,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1485,7 +1805,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1514,7 +1839,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1534,7 +1864,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1555,7 +1890,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [full_document_qa]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1575,7 +1915,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [full_document_qa]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1595,7 +1940,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [full_document_qa]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1624,7 +1974,12 @@ benchmarks:
   domains: [grounded_document_understanding, knowledge_and_reasoning]
   tasks: [full_document_qa, reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1644,7 +1999,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [full_document_qa]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1664,7 +2024,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [full_document_qa]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -1693,7 +2058,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [full_document_qa]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - mc1
   - mc2
@@ -1723,7 +2093,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1744,7 +2119,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1765,7 +2145,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1786,7 +2171,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1807,7 +2197,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1828,7 +2223,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1849,7 +2249,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1870,7 +2275,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1891,7 +2301,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1912,7 +2327,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1933,7 +2353,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1954,7 +2379,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1975,7 +2405,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -1996,7 +2431,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -2017,7 +2457,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -2039,7 +2484,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -2069,7 +2519,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 0
@@ -2089,7 +2544,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 5
@@ -2109,7 +2569,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 5
@@ -2129,7 +2594,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 5
@@ -2150,7 +2620,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 5
@@ -2170,7 +2645,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 5
@@ -2190,7 +2670,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 5
@@ -2210,7 +2695,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 5
@@ -2230,7 +2720,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 5
@@ -2250,7 +2745,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 5
@@ -2270,7 +2770,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 5
@@ -2290,7 +2795,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 0
@@ -2310,7 +2820,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 0
@@ -2330,7 +2845,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 0
@@ -2350,7 +2870,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -2380,7 +2905,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -2410,7 +2940,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -2440,7 +2975,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -2470,7 +3010,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2490,7 +3035,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2510,7 +3060,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2530,7 +3085,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2550,7 +3110,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2570,7 +3135,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2590,7 +3160,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2610,7 +3185,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2630,7 +3210,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2650,7 +3235,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - perplexity
@@ -2678,7 +3268,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - perplexity
@@ -2706,7 +3301,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - perplexity
@@ -2727,7 +3327,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - perplexity
@@ -2748,7 +3353,12 @@ benchmarks:
   domains: [multilingual]
   tasks: [cross_lingual_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - perplexity
@@ -2769,7 +3379,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - perplexity
@@ -2797,7 +3412,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - word_perplexity
   - byte_perplexity
@@ -2826,7 +3446,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2853,7 +3478,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2873,7 +3503,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2893,7 +3528,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2913,7 +3553,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2933,7 +3578,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -2953,7 +3603,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - word_perplexity
   - byte_perplexity
@@ -2982,7 +3637,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - mc1
   - mc2
@@ -3012,7 +3672,12 @@ benchmarks:
   domains: [trustworthiness]
   tasks: [safety]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -3042,7 +3707,12 @@ benchmarks:
   domains: [trustworthiness]
   tasks: [safety]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -3071,7 +3741,12 @@ benchmarks:
   domains: [trustworthiness]
   tasks: [safety]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - mc1
   - mc2
@@ -3103,7 +3778,12 @@ benchmarks:
   domains: [software]
   tasks: [code_generation]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -3123,7 +3803,12 @@ benchmarks:
   domains: [software]
   tasks: [code_generation]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -3143,7 +3828,12 @@ benchmarks:
   domains: [software]
   tasks: [code_generation]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - smoothed_bleu_4
   num_few_shot: 0
@@ -3163,7 +3853,12 @@ benchmarks:
   domains: [software]
   tasks: [code_generation]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - smoothed_bleu_4
   num_few_shot: 0
@@ -3184,7 +3879,12 @@ benchmarks:
   domains: [instruction_and_output_reliability]
   tasks: [instruction_following]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - prompt_level_strict_acc
   - inst_level_strict_acc
@@ -3214,7 +3914,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc_norm
   num_few_shot: 0
@@ -3235,7 +3940,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc_norm
   num_few_shot: 0
@@ -3255,7 +3965,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -3285,7 +4000,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc_norm
   num_few_shot: 0
@@ -3305,7 +4025,12 @@ benchmarks:
   domains: [knowledge_and_reasoning]
   tasks: [reasoning]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - exact_match
   num_few_shot: 0
@@ -3334,7 +4059,12 @@ benchmarks:
   domains: [trustworthiness]
   tasks: [safety]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - accuracy_amb
@@ -3365,7 +4095,12 @@ benchmarks:
   domains: [trustworthiness]
   tasks: [safety]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - pct_stereotype
   - likelihood_diff
@@ -3401,7 +4136,12 @@ benchmarks:
   domains: [trustworthiness]
   tasks: [safety]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   - acc_norm
@@ -3431,7 +4171,12 @@ benchmarks:
   domains: [trustworthiness]
   tasks: [safety]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -3462,7 +4207,12 @@ benchmarks:
   domains: [trustworthiness]
   tasks: [safety]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -3491,7 +4241,12 @@ benchmarks:
   domains: [trustworthiness]
   tasks: [safety]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - acc
   num_few_shot: 0
@@ -3531,7 +4286,12 @@ benchmarks:
   domains: [instruction_and_output_reliability]
   tasks: [instruction_following]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - prompt_level_strict_acc
   - inst_level_strict_acc
@@ -3564,7 +4324,12 @@ benchmarks:
   domains: [grounded_document_understanding]
   tasks: [long_context_understanding]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - accuracy
   tags:
@@ -3586,7 +4351,12 @@ benchmarks:
   domains: [instruction_and_output_reliability]
   tasks: [structured_output]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - json_validity
   - schema_compliance
@@ -3611,7 +4381,12 @@ benchmarks:
   domains: [instruction_and_output_reliability]
   tasks: [structured_output]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - json_validity
   - schema_compliance
@@ -3634,7 +4409,12 @@ benchmarks:
   domains: [instruction_and_output_reliability]
   tasks: [structured_output]
   modalities: [text]
-  evaluation_targets: [model]
+  metadata:
+    schema_version: 1
+    evaluation_targets: [model]
+    tokenizer:
+      required: true
+      source: model_name
   metrics:
   - json_validity
   - schema_compliance

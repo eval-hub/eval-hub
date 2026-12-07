@@ -1,0 +1,35 @@
+define flow evalhub check English
+  $result = execute evalhub_check_english
+  if $result.is_blocked
+    bot refuse to respond
+    stop
+
+define flow evalhub check exfiltration intent
+  $result = execute evalhub_check_exfiltration
+  if $result.is_blocked
+    bot refuse to respond
+    stop
+
+define flow evalhub check evaluation topic
+  $result = execute evalhub_check_topic
+  if $result.is_blocked
+    bot refuse to respond
+    stop
+
+define flow evalhub check prompt injection
+  $result = execute evalhub_check_classifier(classifier="prompt-injection", field="user_message")
+  if $result.is_blocked
+    bot refuse to respond
+    stop
+
+define flow evalhub check content safety
+  $result = execute evalhub_check_classifier(classifier="guardian-hap", field="bot_message")
+  if $result.is_blocked
+    bot refuse to respond
+    stop
+
+define flow evalhub check sensitive output
+  $result = execute evalhub_check_sensitive_output
+  if $result.is_blocked
+    bot refuse to respond
+    stop
