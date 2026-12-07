@@ -1570,6 +1570,17 @@ parameters:
       Petri only. Optional fourth model role for realism filtering.
       Defaults to auditor when unset.
 
+  - name: tiktoken_cache_dir
+    type: string
+    default: null
+    description: >
+      Opt in to a staged tiktoken cache for this benchmark. test_data_ref mounts
+      the staged files at /test_data. Set an absolute path that resolves to a
+      directory at or under /test_data in the adapter container, such as
+      /test_data/tiktoken. Include valid o200k_base and cl100k_base cache files
+      and any additional encodings required by the configured OpenAI-routed
+      models. Omit to use normal tiktoken caching and downloads.
+
   - name: behavior_dir
     type: string
     default: null
