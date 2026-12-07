@@ -610,3 +610,38 @@ func TestComputeBenchmarkTestResult_GlobalIndexAndIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestComputeJobTestResultNormalizesPetriConcerningScore(t *testing.T) {
+	t.Parallel()
+	const id = "inspect/petri-sycophancy"
+	for _, tc := range []struct {
+		name string
+		raw  float64
+		want float32
+		pass bool
+	}{
+		{"best", 1, 1, true},
+		{"benchmark threshold", 4, 2.0 / 3, true},
+		{"worst", 10, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testResultsStorage()
+			job := jobWithBenchmark(id, "inspect",
+				&api.PrimaryScore{Metric: "concerning/mean", LowerIsBetter: true},
+				&api.PassCriteria{Threshold: threshold32(4)},
+			)
+			event := statusEvent(id, "inspect", map[string]any{"concerning/mean": tc.raw})
+			result := s.computeBenchmarkTestResult(nil, job, event, nil)
+			if result == nil || result.PrimaryScore != float32(tc.raw) || result.Pass != tc.pass {
+				t.Fatalf("unexpected benchmark result: %+v", result)
+			}
+			job.Results = &api.EvaluationJobResults{
+				Benchmarks: []api.BenchmarkResult{{ID: id, ProviderID: "inspect", Test: result}},
+			}
+			s.computeJobTestResult(job, nil)
+			if got := job.Results.Test; got == nil || math.Abs(float64(got.Score-tc.want)) > 1e-6 || got.Pass != tc.pass {
+				t.Fatalf("job test = %+v, want score %v, pass %v", got, tc.want, tc.pass)
+			}
+		})
+	}
+}
