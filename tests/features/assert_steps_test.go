@@ -771,7 +771,15 @@ func (tc *scenarioConfig) theAllBenchmarksHaveMetricsMatchingProviderConfig() er
 			declared[m] = struct{}{}
 		}
 		for _, declaredMetric := range declaredMetrics {
-			if _, present := actualMetrics[declaredMetric]; !present {
+			present := false
+			for actualMetric := range actualMetrics {
+				// MTEB prefixes declared metric names with task and split, e.g. STS12.test.main_score.
+				if actualMetric == declaredMetric || strings.HasSuffix(actualMetric, "."+declaredMetric) {
+					present = true
+					break
+				}
+			}
+			if !present {
 				failures = append(failures, fmt.Sprintf("%s: declared metric %q not returned by API", id, declaredMetric))
 			}
 		}
