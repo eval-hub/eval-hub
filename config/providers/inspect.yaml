@@ -1588,10 +1588,11 @@ parameters:
     default: null
     description: >
       Opt in to a staged tiktoken cache for this benchmark. test_data_ref mounts
-      the staged files at /test_data, and this parameter selects the cache directory
-      by its absolute path in the adapter container. The directory must contain
-      valid o200k_base and cl100k_base cache files. Omit to use normal tiktoken
-      caching and downloads.
+      the staged files at /test_data. Set an absolute path that resolves to a
+      directory at or under /test_data in the adapter container, such as
+      /test_data/tiktoken. Include valid o200k_base and cl100k_base cache files
+      and any additional encodings required by the configured OpenAI-routed
+      models. Omit to use normal tiktoken caching and downloads.
 
   - name: behavior_dir
     type: string
