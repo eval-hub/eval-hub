@@ -80,8 +80,10 @@ type jobConfig struct {
 	// workarounds are enabled, prefers this API pod IP (bypass kube-proxy).
 	evalHubServiceIP string
 	// modelServiceHost / modelServiceIP pin the sidecar model proxy target via
-	// HostAlias when the model URL is an in-cluster DNS name. The model URL
-	// itself keeps the hostname so HTTPS TLS SAN checks still succeed.
+	// HostAlias when Kind/dev networking workarounds are enabled and the model
+	// URL is an in-cluster DNS name. The model URL itself keeps the hostname so
+	// HTTPS TLS SAN checks still succeed. Left empty in production so traffic
+	// follows normal Service DNS / endpoints.
 	modelServiceHost string
 	modelServiceIP   string
 	// evalHubCRNamespace is the namespace of the EvalHub CR (control plane); used for Job labels.

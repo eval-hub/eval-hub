@@ -278,22 +278,32 @@ func buildJob(cfg *jobConfig, serviceConfig *config.Config) (*batchv1.Job, error
 					ServiceAccountName:           cfg.serviceAccountName,
 					AutomountServiceAccountToken: boolPtr(false),
 					HostAliases:                  hostAliases,
-					// Kind/Podman (and some corporate hosts) inject search domains such as
-					// dns.podman / redhat.corp into every pod resolv.conf. With the default
-					// ndots:5, names like evalhub.<ns>.svc.cluster.local still go through
-					// those searches first; hung UDP lookups there make sidecar callbacks
-					// and model proxy DNS fail with "Name or service not known" / i/o
-					// timeout. Pin ndots so FQDNs with two or more dots resolve directly.
-					DNSConfig: &corev1.PodDNSConfig{
-						Options: []corev1.PodDNSConfigOption{
-							{
-								Name:  "ndots",
-								Value: strPtr("2"),
-							},
-						},
-					},
+					// Kind/dev only: see jobDevDNSConfig. Production keeps the
+					// cluster default (ndots:5) so short Service names still expand.
+					DNSConfig: jobDevDNSConfig(),
 				},
 			},
 		},
 	}, nil
+}
+
+// jobDevDNSConfig returns the Kind/Podman ndots override when
+// EVALHUB_DISABLE_JOB_NETWORK_POLICY is set. Kind/Podman (and some corporate
+// hosts) inject search domains such as dns.podman / redhat.corp into every pod
+// resolv.conf; with the default ndots:5, names like evalhub.<ns>.svc.cluster.local
+// still go through those searches first and hung UDP lookups make sidecar
+// callbacks / model proxy DNS fail. Production must leave this unset so short
+// in-cluster names keep normal search-domain expansion.
+func jobDevDNSConfig() *corev1.PodDNSConfig {
+	if !evalHubDevNetworkingEnabled() {
+		return nil
+	}
+	return &corev1.PodDNSConfig{
+		Options: []corev1.PodDNSConfigOption{
+			{
+				Name:  "ndots",
+				Value: strPtr("2"),
+			},
+		},
+	}
 }

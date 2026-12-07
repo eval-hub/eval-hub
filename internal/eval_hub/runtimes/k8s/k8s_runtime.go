@@ -525,11 +525,15 @@ func (r *K8sRuntime) createBenchmarkResources(ctx context.Context,
 	jobConfig.testDataInitImage = r.serviceConfig.Service.EvalInitImage
 	jobConfig.mlflowCABundleConfigMap = r.resolveMLFlowCABundleConfigMap(ctx, jobConfig, logger)
 	jobConfig.evalHubServiceIP = resolveEvalHubServiceIP(jobConfig)
-	// Pin in-cluster model DNS via HostAlias only. Keep the hostname in the
-	// model URL so HTTPS TLS verification still matches the certificate SAN.
-	if host, ip := resolveModelServiceHostAlias(jobConfig.modelTargetURL); ip != "" {
-		jobConfig.modelServiceHost = host
-		jobConfig.modelServiceIP = ip
+	// Kind/dev only: pin in-cluster model DNS via HostAlias. Keep the hostname
+	// in the model URL so HTTPS TLS verification still matches the certificate
+	// SAN. Must stay gated — resolving once at job create freezes traffic to
+	// one backend pod IP for the life of the Job.
+	if evalHubDevNetworkingEnabled() {
+		if host, ip := resolveModelServiceHostAlias(jobConfig.modelTargetURL); ip != "" {
+			jobConfig.modelServiceHost = host
+			jobConfig.modelServiceIP = ip
+		}
 	}
 	logger.Info(
 		"kubernetes job config",
@@ -1179,6 +1183,10 @@ func resolveModelServiceHostAlias(modelURL string) (host, ip string) {
 	return host, ip
 }
 
+// lookupIPv4Timeout bounds DNS used while building job HostAliases so a
+// degraded CoreDNS cannot stall the job-create loop for the full resolver wait.
+const lookupIPv4Timeout = 2 * time.Second
+
 func lookupIPv4(host string) string {
 	host = strings.TrimSpace(host)
 	if host == "" {
@@ -1195,8 +1203,11 @@ func lookupIPv4(host string) string {
 	if !strings.HasSuffix(host, ".") {
 		candidates = append([]string{host + "."}, candidates...)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), lookupIPv4Timeout)
+	defer cancel()
+	resolver := new(net.Resolver)
 	for _, name := range candidates {
-		ips, err := net.LookupIP(name)
+		ips, err := resolver.LookupIP(ctx, "ip4", name)
 		if err != nil {
 			continue
 		}

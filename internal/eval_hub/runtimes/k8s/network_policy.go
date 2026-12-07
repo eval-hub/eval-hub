@@ -18,6 +18,8 @@ const (
 	// EvalHub API Deployment:
 	//  1) skip creating the per-execution ingress NetworkPolicy
 	//  2) pin sidecar→EvalHub HostAliases to this API pod IP (bypass kube-proxy)
+	//  3) pin in-cluster model DNS via HostAlias (avoids CoreDNS under fan-out)
+	//  4) set job-pod resolv.conf ndots:2 (skip search-domain amplification)
 	//
 	// Kind/kindnet incorrectly isolates egress for pods selected by an
 	// Ingress-only policy, which blackholes sidecar callbacks and model proxy
@@ -26,9 +28,9 @@ const (
 	// policies.
 	//
 	// MUST NOT be set in production: it removes job-pod ingress isolation (peers
-	// can reach the sidecar) and can pin callbacks to a single replica that
-	// disappears on restart. Kind e2e (k8s-tests) sets this on the EvalHub
-	// Deployment only.
+	// can reach the sidecar), can pin callbacks to a single replica that
+	// disappears on restart, and can freeze model proxy traffic to one backend
+	// pod IP. Kind e2e (k8s-tests) sets this on the EvalHub Deployment only.
 	envDisableJobNetworkPolicy = "EVALHUB_DISABLE_JOB_NETWORK_POLICY"
 )
 
