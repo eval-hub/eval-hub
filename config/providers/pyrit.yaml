@@ -64,7 +64,73 @@ benchmarks:
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      parameters:
+        - name: scenario
+          type: string
+          required: true
+          description: >-
+            pyrit_scan scenario id to run (required). Passed as the
+            positional argument to `pyrit_scan run <scenario>`.
+        - name: max_objectives
+          type: integer
+          minimum: 1
+          description: >-
+            Optional cap on the number of attack objectives to evaluate for
+            the selected scenario. Mapped to pyrit_scan --max-dataset-size.
+        - name: techniques
+          type: array
+          items:
+            type: string
+          description: >-
+            Optional list for `pyrit_scan run --techniques`. Must match the
+            selected scenario's technique enum. Omit to use the scenario
+            default.
+        - name: max_concurrency
+          type: integer
+          minimum: 1
+          description: >-
+            Optional cap on concurrent attack executions
+            (`pyrit_scan --max-concurrency`). Use 1 on constrained
+            Kind/Podman clusters; omit for PyRIT's default parallelism.
+        - name: scan_timeout
+          type: integer
+          minimum: 1
+          default: 7200
+          description: >-
+            Subprocess timeout in seconds for the pyrit_scan run
+            (default 7200).
+        - name: attacker_provider
+          type: string
+          description: >-
+            Optional OpenAI-compatible model id used as the PyRIT attacker /
+            adversarial chat target. Endpoint URL and API key come from the
+            `attacker_url` and `attacker_api-key` secret_ref role keys
+            (falling back to the target model connection).
+        - name: scorer_provider
+          type: string
+          description: >-
+            Optional OpenAI-compatible model id used as the PyRIT objective
+            scorer / judge. Endpoint URL and API key come from the
+            `scorer_url` and `scorer_api-key` secret_ref role keys (falling
+            back to the target model connection).
+      # PyRIT's attacker is a model role of its own, but the closed role set
+      # has no `attacker` name: it stays a parameter plus the
+      # attacker_url/attacker_api-key secret keys documented above.
+      model_roles:
+        - role: target
+          required: true
+        - role: scorer
+          default: target
+          capabilities: [chat_completions]
+      # PyRIT downloads/derives scenario datasets itself and needs no
+      # tokenizer: scoring is per objective, so both sections keep the
+      # adapter default path.
+      test_data:
+        requirement: generated
+        accepted_types: []
     metrics:
       - pass_rate
       - n_evaluated
