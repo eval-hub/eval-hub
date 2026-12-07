@@ -179,7 +179,11 @@ func checkGenerationProgress(status api.CollectionGenerationStatus) error {
 		return fmt.Errorf("invalid generation progress phase or update timestamp")
 	}
 	if action := progress.LastCompletedAction; action != nil {
-		actions := []string{"guardrails_check", "search_benchmarks", "get_provider_details", "list_collections", "validate_proposal", "calibrate_proposal", "finalize_proposal"}
+		actions := []string{
+			"model_call", "guardrails_check", "guardrails_output_check", "search_benchmarks",
+			"get_provider_details", "list_collections", "validate_proposal", "resolve_runtime_requirements",
+			"calibrate_proposal", "finalize_proposal",
+		}
 		if !slices.Contains(actions, action.Name) || action.CompletedAt.IsZero() || action.CompletedAt.After(progress.UpdatedAt) {
 			return fmt.Errorf("invalid last completed generation action or timestamp")
 		}
@@ -468,8 +472,10 @@ func (sc *collectionGenerationScenario) checkCreatedCollection(ctx context.Conte
 	if err := json.Unmarshal(sc.body, &created); err != nil {
 		return err
 	}
-	sameBenchmark := func(a, b api.CollectionBenchmarkConfig) bool {
-		return a.ProviderID == b.ProviderID && a.ID == b.ID
+	sameBenchmark := func(created, proposed api.CollectionBenchmarkConfig) bool {
+		// Collection creation enriches URL from the provider catalog.
+		created.URL, proposed.URL = "", ""
+		return reflect.DeepEqual(created, proposed)
 	}
 	if created.Resource.ID == sc.admission.Resource.ID || created.Name != collection.Name ||
 		created.Description != collection.Description || !slices.EqualFunc(created.Benchmarks, collection.Benchmarks, sameBenchmark) ||
