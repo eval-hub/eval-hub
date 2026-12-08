@@ -30,7 +30,7 @@ flowchart TB
     subgraph W["Installation-wide sandbox namespace shared by every consumer of the gateway<br/>shared mode: one workspace per EvalHub tenant, {workspace}--{name}"]
         SUP["Trusted OpenShell supervisors<br/>policy and credential mediation"]
         PRI["Untrusted job sandbox<br/>one primary per evaluation job"]
-        CH["Untrusted child sandboxes<br/>bounded fan-out and lifetime<br/>provider-gated, pending open question"]
+        CH["Untrusted child sandboxes<br/>bounded fan-out and lifetime inside the job envelope<br/>permitted where the approved provider profile declares them"]
         RES["Guardrails for the shared namespace<br/>SCC / PSA, quota and network<br/>short-lived PVCs with verified reclamation"]
         NS["One workspace per tenant, no namespace or workspace per sandbox<br/>sandboxes isolated from each other<br/>gateway-generated unique names"]
         SUP <-->|authenticated sandbox protocol| PRI

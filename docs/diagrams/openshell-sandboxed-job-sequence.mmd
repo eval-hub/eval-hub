@@ -39,7 +39,7 @@ sequenceDiagram
         O->>E: Mirror Running and provenance: gateway, workspace, sandbox IDs
         Note over S: Every sandbox-required<br/>benchmark in the job runs<br/>in this one primary<br/>sandbox and receives only<br/>the job-scoped broker<br/>capability
         S->>X: Approved endpoint-bound model, judge and data calls via supervisor
-        opt The provider declares child task environments (provider-gated, pending ADR 0002 open question)
+        opt The provider declares child task environments (bounded by its profile, counted in the job envelope)
             S->>B: Kubernetes-shaped create, exec, log and attach with job auth
             B->>B: Reject foreign jobs, kinds, fan-out, depth and TTL
             B->>G: Create the child with pinned policy and provider bindings

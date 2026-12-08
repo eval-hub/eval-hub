@@ -42,7 +42,7 @@ sequenceDiagram
         B->>P: Persist job-bound sandbox observations
         P-->>R: Return acknowledged observations for CR status
         R->>E: Mirror benchmark Running and provenance
-        loop Each qualified child request within declared limits (provider-gated, pending open question)
+        loop Each qualified child request within declared limits (permitted where the approved profile declares children)
             S->>B: Kubernetes-shaped create (job authentication)
             B->>B: Reject foreign jobs, bind caller and validate kind, image, fan-out, depth, TTL
             B->>I: Obtain user-role token for this workspace
