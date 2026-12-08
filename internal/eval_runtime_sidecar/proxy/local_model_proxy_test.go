@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -348,6 +349,25 @@ func TestLocalModelProxyRetriesTransientModelErrors(t *testing.T) {
 	cache := NewJobInfoCache(jobsDir, DefaultJobCacheTTL, logger)
 	p := NewLocalModelReverseProxy(cache, logger)
 
+	// The fixture's positive overrides must reach the cached transport:
+	// 2 retries with a 1s base backoff, not the defaults (3 / 5s). The
+	// upstream succeeds on the third call under either setting, so the
+	// behavioral assertions alone cannot detect ignored overrides.
+	_, client, err := cache.Get("job-retry")
+	if err != nil {
+		t.Fatalf("cache.Get: %v", err)
+	}
+	rt, ok := client.Transport.(*retryRoundTripper)
+	if !ok {
+		t.Fatalf("transport = %T, want *retryRoundTripper", client.Transport)
+	}
+	if rt.maxAttempts != 2 {
+		t.Fatalf("maxAttempts = %d, want 2 (explicit override)", rt.maxAttempts)
+	}
+	if rt.baseBackoff != 1*time.Second {
+		t.Fatalf("baseBackoff = %v, want 1s (explicit override)", rt.baseBackoff)
+	}
+
 	req := httptest.NewRequest(http.MethodPost, "/model/job-retry/v1/completions", nil)
 	rw := httptest.NewRecorder()
 	p.ServeHTTP(rw, req)
@@ -463,6 +483,31 @@ func TestLocalModelProxyExplicitZeroBackoffRetriesImmediately(t *testing.T) {
 	// not apply.
 	if elapsed > time.Second {
 		t.Fatalf("explicit zero backoff must retry immediately, took %v", elapsed)
+	}
+}
+
+func TestJobInfoCacheRejectsOverflowingRetryBackoff(t *testing.T) {
+	// 10_000_000_000 seconds fits int on 64-bit targets, but the
+	// seconds→Duration conversion would overflow time.Duration to a
+	// negative value. Loading the job info must fail with an error that
+	// names the field instead of wrapping the duration.
+	overflow := 10000000000
+	jobsDir := t.TempDir()
+	writeJobInfo(t, jobsDir, "job-overflow-backoff", `{
+		"model": {
+			"url": "http://model.example",
+			"retry_backoff_seconds": `+strconv.Itoa(overflow)+`
+		}
+	}`)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cache := NewJobInfoCache(jobsDir, DefaultJobCacheTTL, logger)
+	_, _, err := cache.Get("job-overflow-backoff")
+	if err == nil {
+		t.Fatal("expected an error for a retry_backoff_seconds that overflows time.Duration")
+	}
+	if !strings.Contains(err.Error(), "retry_backoff_seconds") {
+		t.Fatalf("error should name the field, got: %v", err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"strconv"
 	"time"
@@ -125,6 +126,47 @@ type SidecarModelConfig struct {
 	// default (5); an explicit 0 retries immediately; each field defaults
 	// independently.
 	RetryBackoffSeconds *int `mapstructure:"retry_backoff_seconds,omitempty" json:"retry_backoff_seconds,omitempty"`
+}
+
+// DefaultRetryMaxAttempts is the retry count applied when RetryMaxAttempts is nil.
+const DefaultRetryMaxAttempts = 3
+
+// DefaultRetryBackoff is the base backoff applied when RetryBackoffSeconds is nil.
+const DefaultRetryBackoff = 5 * time.Second
+
+// MaxRetryBackoffSeconds is the largest retry_backoff_seconds that cannot
+// overflow time.Duration when converted: seconds * time.Second must stay
+// within int64 nanoseconds. Values above it are rejected rather than
+// silently wrapping to a negative duration, which the retry loop would
+// misread as an immediate retry.
+const MaxRetryBackoffSeconds = int64(math.MaxInt64 / int64(time.Second))
+
+// RetryBackoffDuration returns the retry base backoff: the default when the
+// field is unset, an explicit 0 (immediate retries) when set to zero, and an
+// error for negative values or values whose conversion would overflow
+// time.Duration.
+func (m *SidecarModelConfig) RetryBackoffDuration() (time.Duration, error) {
+	if m == nil || m.RetryBackoffSeconds == nil {
+		return DefaultRetryBackoff, nil
+	}
+	seconds := int64(*m.RetryBackoffSeconds)
+	if seconds < 0 {
+		return 0, fmt.Errorf("retry_backoff_seconds must not be negative, got %d", seconds)
+	}
+	if seconds > MaxRetryBackoffSeconds {
+		return 0, fmt.Errorf("retry_backoff_seconds %d exceeds the maximum %d", seconds, MaxRetryBackoffSeconds)
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
+// RetryMaxAttemptsValue returns the configured retry count: the default when
+// the field is unset, and the explicit value (including 0, which disables
+// retry) when set.
+func (m *SidecarModelConfig) RetryMaxAttemptsValue() int {
+	if m == nil || m.RetryMaxAttempts == nil {
+		return DefaultRetryMaxAttempts
+	}
+	return *m.RetryMaxAttempts
 }
 
 // SidecarOCIConfig holds optional TLS/timeout overrides for the OCI registry HTTP client.

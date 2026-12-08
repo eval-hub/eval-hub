@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -909,21 +910,24 @@ func TestRetryRoundTripperExplicitZeroDisablesRetry(t *testing.T) {
 	}))
 	defer upstream.Close()
 
+	// Construct the proxy through NewModelReverseProxy with an explicit
+	// retry count of 0: the test must fail if the constructor substitutes
+	// the default retry count for the explicit zero instead of disabling
+	// retry.
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	client := upstream.Client()
-	// maxAttempts=0 simulates an explicit retry_max_attempts: 0 — the
-	// retryRoundTripper is never constructed, so the raw transport forwards once.
-	transport := &roundTripperFromClient{client: client}
-
 	target, _ := url.Parse(upstream.URL)
-	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
-	resp, err := transport.RoundTrip(req)
-	if err != nil {
-		t.Fatalf("RoundTrip: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
+	proxy := NewModelReverseProxy(target, client, logger, "", "", 0, time.Millisecond)
 
-	if resp.StatusCode != http.StatusInternalServerError {
-		t.Fatalf("expected 500, got %d", resp.StatusCode)
+	// A plain POST with no Authorization resolves to the default target,
+	// so the proxy marks it primary-route — eligible for retry if any
+	// retry transport were wired in.
+	req := httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
+	rw := httptest.NewRecorder()
+	proxy.ServeHTTP(rw, req)
+
+	if rw.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d: %s", rw.Code, rw.Body.String())
 	}
 	if got := atomic.LoadInt32(&requestCount); got != 1 {
 		t.Fatalf("expected exactly 1 attempt with retry disabled, got %d", got)
@@ -1056,28 +1060,36 @@ func TestRetryRoundTripperNoRetryWhenDefaultTargetNil(t *testing.T) {
 	}))
 	defer upstream.Close()
 
+	// Construct the proxy through NewModelReverseProxy with a nil default
+	// target (pre-recorded-data job with no model.url) and retries ENABLED:
+	// a valid role reference must resolve to the role endpoint without
+	// Rewrite marking it primary-route, so the transient 502 is forwarded
+	// once. The test must fail if Rewrite marks every resolved target as
+	// primary.
+	secretDir := t.TempDir()
+	for key, value := range map[string]string{
+		"judge_url":     upstream.URL,
+		"judge_api-key": "judge-key",
+	} {
+		if err := os.WriteFile(filepath.Join(secretDir, key), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	client := upstream.Client()
-	// defaultTarget is nil (pre-recorded-data job with no model.url) —
-	// nothing is retried even though the request returns a transient error.
-	transport := &retryRoundTripper{
-		inner:       &roundTripperFromClient{client: client},
-		maxAttempts: 3,
-		baseBackoff: time.Millisecond,
-		maxBodyBits: defaultMaxRetryBodyBytes,
-		logger:      logger,
-	}
+	proxy := NewModelReverseProxy(nil, client, logger, secretDir, "", 3, time.Millisecond)
 
-	target, _ := url.Parse(upstream.URL)
-	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
-	resp, err := transport.RoundTrip(req)
-	if err != nil {
-		t.Fatalf("RoundTrip: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
+	req := httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
+	req.Header.Set("Authorization", "Bearer judge_api-key:ref")
+	rw := httptest.NewRecorder()
+	proxy.ServeHTTP(rw, req)
 
+	if rw.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d: %s", rw.Code, rw.Body.String())
+	}
 	if got := atomic.LoadInt32(&requestCount); got != 1 {
-		t.Fatalf("no defaultTarget means no retry, got %d attempts", got)
+		t.Fatalf("role route must not be retried, got %d attempts", got)
 	}
 }
 
@@ -1096,6 +1108,8 @@ func TestParseRetryAfter(t *testing.T) {
 		{"just above cap saturates", "61", maxRetryAfterWait + time.Second},
 		{"large value saturates", "3600", maxRetryAfterWait + time.Second},
 		{"int64 max saturates without overflow", "9223372036854775807", maxRetryAfterWait + time.Second},
+		{"int64 max plus one saturates", "9223372036854775808", maxRetryAfterWait + time.Second},
+		{"far beyond int64 saturates", "99999999999999999999999999999999", maxRetryAfterWait + time.Second},
 		{"http date future", time.Now().Add(45 * time.Second).UTC().Format(http.TimeFormat), 45 * time.Second},
 		{"http date past", time.Now().Add(-10 * time.Second).UTC().Format(http.TimeFormat), 0},
 		{"garbage", "not-a-duration", 0},
@@ -1161,6 +1175,34 @@ func TestRetryRoundTripperReturnsResponseWhenRetryAfterOverflowsInt64(t *testing
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("response must be returned immediately, took %v", elapsed)
+	}
+}
+
+func TestBackoffForAttemptSaturates(t *testing.T) {
+	cases := []struct {
+		name    string
+		base    time.Duration
+		attempt int
+		want    time.Duration
+	}{
+		{"first attempt returns base", 5 * time.Second, 1, 5 * time.Second},
+		{"second attempt doubles", 5 * time.Second, 2, 10 * time.Second},
+		{"third attempt quadruples", 5 * time.Second, 3, 20 * time.Second},
+		{"zero base stays zero", 0, 5, 0},
+		{"huge base saturates on first shift", time.Duration(math.MaxInt64), 2, time.Duration(math.MaxInt64)},
+		{"large base saturates before overflow", math.MaxInt64 / 2 * time.Nanosecond, 3, time.Duration(math.MaxInt64)},
+		{"huge attempt count saturates", time.Hour, 100, time.Duration(math.MaxInt64)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := backoffForAttempt(tc.base, tc.attempt)
+			if got != tc.want {
+				t.Fatalf("backoffForAttempt(%v, %d) = %v, want %v", tc.base, tc.attempt, got, tc.want)
+			}
+			if got < 0 {
+				t.Fatalf("backoffForAttempt(%v, %d) overflowed to a negative duration: %v", tc.base, tc.attempt, got)
+			}
+		})
 	}
 }
 
@@ -1722,6 +1764,64 @@ func TestRetryRoundTripperBodyReadBoundedByDeadline(t *testing.T) {
 	}
 	if elapsed > time.Second {
 		t.Fatalf("stalled body read must abort at the budget (~200ms), took %v", elapsed)
+	}
+}
+
+func TestRetryRoundTripperOversizedChunkedForwardBoundedByDeadline(t *testing.T) {
+	// The chunked-body-over-cap forward must run under the absolute retry
+	// deadline, not a fresh client timeout: the replay-buffer read already
+	// consumed part of the budget. The pipe below delivers the first bytes
+	// (over the tiny cap) immediately but withholds the remainder until
+	// well after the budget expired — the forward must abort at the
+	// deadline instead of succeeding after it.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	// io.Pipe writes block until read, so all writes happen in a goroutine:
+	// the first bytes (over the tiny cap) are available as soon as the
+	// replay-buffer read starts; the remainder arrives only after the
+	// budget has expired.
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = pw.Write([]byte(`{"prompt":"0123456789`))
+		time.Sleep(600 * time.Millisecond)
+		_, _ = pw.Write([]byte(`rest"}`))
+		_ = pw.Close()
+	}()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	client.Timeout = 5 * time.Second // far longer than the retry budget
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: 8, // tiny cap: the 18 buffered bytes exceed it
+		totalBudget: 150 * time.Millisecond,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", pr)
+	req.ContentLength = -1 // unknown length: takes the buffering path
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+
+	start := time.Now()
+	_, err := transport.RoundTrip(req)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("expected the over-cap forward to abort at the deadline, got a response")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got: %v", err)
+	}
+	// The budget is 150ms and the body completes at 600ms: without the
+	// deadline bound the fresh 5s client timeout would succeed at ~600ms.
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("over-cap forward must abort at the budget (~150ms), took %v", elapsed)
 	}
 }
 

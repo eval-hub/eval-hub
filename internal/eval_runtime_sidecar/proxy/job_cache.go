@@ -163,18 +163,18 @@ func (c *JobInfoCache) loadEntry(jobID string) (*jobCacheEntry, error) {
 	// non-local sidecar path (handlers newModelProxy): unset fields default
 	// to 3 attempts with a 5s base backoff, an explicit retry_max_attempts
 	// of 0 disables retry, and an explicit retry_backoff_seconds of 0 means
-	// immediate retries. Every /model/<job-id> request targets the job's
-	// primary model URL (the local proxy marks them primary-route), and
-	// retryRoundTripper itself only replays idempotent inference requests.
-	// The budget is the job HTTP client's timeout, the same value the
-	// non-local path derives from the client.
-	retryAttempts := 3
-	if info.Model.RetryMaxAttempts != nil {
-		retryAttempts = *info.Model.RetryMaxAttempts
-	}
-	retryBackoff := 5 * time.Second
-	if info.Model.RetryBackoffSeconds != nil {
-		retryBackoff = time.Duration(*info.Model.RetryBackoffSeconds) * time.Second
+	// immediate retries. The backoff is validated before conversion so a
+	// value that would overflow time.Duration is rejected instead of
+	// wrapping negative and being misread as an immediate retry. Every
+	// /model/<job-id> request targets the job's primary model URL (the
+	// local proxy marks them primary-route), and retryRoundTripper itself
+	// only replays idempotent inference requests. The budget is the job
+	// HTTP client's timeout, the same value the non-local path derives
+	// from the client.
+	retryAttempts := info.Model.RetryMaxAttemptsValue()
+	retryBackoff, err := info.Model.RetryBackoffDuration()
+	if err != nil {
+		return nil, fmt.Errorf("invalid model retry config for %q: %w", jobID, err)
 	}
 	if retryAttempts > 0 {
 		httpClient.Transport = &retryRoundTripper{

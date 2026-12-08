@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -309,6 +310,21 @@ func isRetryableInferenceRequest(method, path string) bool {
 // header before giving up and returning the response to the adapter.
 const maxRetryAfterWait = 60 * time.Second
 
+// backoffForAttempt returns base << (attempt-1), saturating at math.MaxInt64
+// so the shift cannot overflow time.Duration. A saturated wait exceeds any
+// deadline, which the callers treat as "the wait does not fit — return the
+// response"; that is behaviorally identical to any very large wait.
+func backoffForAttempt(base time.Duration, attempt int) time.Duration {
+	if attempt <= 1 || base <= 0 {
+		return base
+	}
+	shift := uint(attempt - 1)
+	if shift >= 63 || int64(base) > math.MaxInt64>>shift {
+		return time.Duration(math.MaxInt64)
+	}
+	return base << shift
+}
+
 // parseRetryAfter extracts a wait duration from a Retry-After header value.
 // Both the integer-seconds form ("30") and the HTTP-date form
 // ("Wed, 21 Oct 2025 07:28:00 GMT") are handled; an HTTP date in the past
@@ -334,12 +350,32 @@ func parseRetryAfter(value string) time.Duration {
 		}
 		return time.Duration(seconds) * time.Second
 	}
+	// RFC 9110 defines delay-seconds as one or more digits with no
+	// machine-integer limit: a digit string that overflows int (Atoi range
+	// error) is far above the honor cap, so saturate instead of falling
+	// through to date parsing, which would misread it as "no Retry-After".
+	if isDecimalDigits(value) {
+		return maxRetryAfterWait + time.Second
+	}
 	if t, err := http.ParseTime(value); err == nil {
 		if d := time.Until(t); d > 0 {
 			return d
 		}
 	}
 	return 0
+}
+
+// isDecimalDigits reports whether s is a nonempty string of ASCII digits.
+func isDecimalDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // bodyReadCloser combines a buffered prefix with the remaining original body
@@ -392,6 +428,54 @@ func readAllWithContext(ctx context.Context, r io.Reader, body io.Closer) ([]byt
 		}
 		return nil, ctx.Err()
 	}
+}
+
+// forwardOnce forwards the request a single time without retry, bounded by
+// the effective deadline. inner.RoundTrip goes through the model HTTP
+// client, whose own timeout starts fresh at this call — but the replay
+// buffer read has already consumed part of the budget, so a slow upload
+// could otherwise outlive the deadline and return a success after the
+// original budget expired. Bounding the forward by the absolute deadline
+// keeps the total within the documented limit, and the context stays alive
+// until the response body closes, matching the retry path.
+func (t *retryRoundTripper) forwardOnce(req *http.Request, deadline time.Time) (*http.Response, error) {
+	if deadline.IsZero() {
+		return t.inner.RoundTrip(req)
+	}
+	if time.Until(deadline) <= 0 {
+		_ = req.Body.Close() // best-effort close of the reassembled body
+		return nil, context.DeadlineExceeded
+	}
+	ctx, cancel := context.WithDeadline(req.Context(), deadline)
+	// Context cancellation alone does not interrupt the transport's write
+	// loop when it is blocked reading a slow or stalled request body, so
+	// the forward would only abort once the body finishes. Closing the
+	// body on deadline unblocks that read and aborts the forward at the
+	// budget.
+	watchDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = req.Body.Close()
+		case <-watchDone:
+		}
+	}()
+	resp, err := t.inner.RoundTrip(req.WithContext(ctx))
+	close(watchDone)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if resp != nil && resp.Body != nil {
+		resp.Body = &contextBodyCloser{
+			ReadCloser: resp.Body,
+			cancel:     cancel,
+		}
+	} else {
+		// No body to wrap: cancel immediately.
+		cancel()
+	}
+	return resp, nil
 }
 
 func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -460,7 +544,7 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 			t.logger.Warn("request body exceeds retry buffer, forwarding without retry",
 				"size_bytes", len(body), "limit_bytes", t.maxBodyBits,
 				"request_id", getOrCreateRequestID(req))
-			return t.inner.RoundTrip(req)
+			return t.forwardOnce(req, deadline)
 		}
 		_ = req.Body.Close() // best-effort close of fully-read body
 	}
@@ -470,7 +554,7 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	var lastRetryAfter time.Duration
 	for attempt := 0; ; attempt++ {
 		if attempt > 0 {
-			wait := t.baseBackoff << uint(attempt-1)
+			wait := backoffForAttempt(t.baseBackoff, attempt)
 			// Honor Retry-After from the previous 429 response when it
 			// asks for a longer wait than the exponential schedule.
 			if lastRetryAfter > wait {
@@ -521,7 +605,10 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 				return nil, context.DeadlineExceeded
 			}
 			var attemptCtx context.Context
-			attemptCtx, cancelAttempt = context.WithTimeout(req.Context(), remaining)
+			// Use the absolute deadline rather than the sampled remaining
+			// duration: a scheduling delay between sampling and this call
+			// would otherwise re-extend the budget past the deadline.
+			attemptCtx, cancelAttempt = context.WithDeadline(req.Context(), deadline)
 			attemptReq = req.WithContext(attemptCtx)
 		}
 
@@ -573,7 +660,7 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		// (Retry-After or exponential backoff) would meet or exceed it,
 		// return the upstream response with its headers so the adapter
 		// sees the 429 instead of a context-cancellation error.
-		nextWait := t.baseBackoff << uint(attempt)
+		nextWait := backoffForAttempt(t.baseBackoff, attempt+1)
 		if lastRetryAfter > nextWait {
 			nextWait = lastRetryAfter
 		}

@@ -175,6 +175,29 @@ func TestNewModelProxy_ExplicitZeroBackoffRetriesImmediately(t *testing.T) {
 	}
 }
 
+func TestNewModelProxy_RejectsOverflowingRetryBackoff(t *testing.T) {
+	// 10_000_000_000 seconds fits int on 64-bit targets, but the
+	// seconds→Duration conversion would overflow time.Duration to a
+	// negative value, which the retry loop would misread as an immediate
+	// retry. The proxy constructor must reject it.
+	overflow := 10_000_000_000
+	cfg := &config.Config{
+		Sidecar: &config.SidecarConfig{
+			Model: &config.SidecarModelConfig{
+				URL:                 "http://model.example:8080",
+				InsecureSkipVerify:  true,
+				AuthSecretMountPath: t.TempDir(),
+				RetryBackoffSeconds: &overflow,
+			},
+		},
+	}
+	if _, err := newModelProxy(cfg, slog.Default()); err == nil {
+		t.Fatal("expected an error for a retry_backoff_seconds that overflows time.Duration")
+	} else if !strings.Contains(err.Error(), "retry_backoff_seconds") {
+		t.Fatalf("error should name the field, got: %v", err)
+	}
+}
+
 func TestNew(t *testing.T) {
 	logger := slog.Default()
 

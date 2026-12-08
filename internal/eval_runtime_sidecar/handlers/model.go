@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_runtime_sidecar/proxy"
@@ -41,22 +40,22 @@ func newModelProxy(config *config.Config, logger *slog.Logger) (http.Handler, er
 	}
 
 	// Retry configuration: each field defaults independently when nil.
-	// An explicit retry_max_attempts: 0 disables retry.
-	retryMaxAttempts := 3
-	if mc.RetryMaxAttempts != nil {
-		retryMaxAttempts = *mc.RetryMaxAttempts
-	}
-	retryBackoffSeconds := 5
-	if mc.RetryBackoffSeconds != nil {
-		retryBackoffSeconds = *mc.RetryBackoffSeconds
+	// An explicit retry_max_attempts: 0 disables retry. The backoff is
+	// validated before conversion so a value whose seconds→Duration
+	// conversion would overflow time.Duration is rejected instead of
+	// wrapping negative and being misread as an immediate retry.
+	retryMaxAttempts := mc.RetryMaxAttemptsValue()
+	retryBackoff, err := mc.RetryBackoffDuration()
+	if err != nil {
+		return nil, fmt.Errorf("invalid sidecar model retry config: %w", err)
 	}
 
 	rp := proxy.NewModelReverseProxy(target, modelHTTPClient, logger, secretMountPath, ServiceAccountAuthFileDefault,
-		retryMaxAttempts, time.Duration(retryBackoffSeconds)*time.Second)
+		retryMaxAttempts, retryBackoff)
 	logger.Info("Model proxy enabled",
 		"url", targetURL,
 		"retry_max_attempts", retryMaxAttempts,
-		"retry_backoff_seconds", retryBackoffSeconds)
+		"retry_backoff", retryBackoff.String())
 	if !mc.UseDefaultAPIKey {
 		return rp, nil
 	}
