@@ -37,7 +37,23 @@ benchmarks:
     domains: [tool_use_and_function_calling]
     tasks: [call_generation]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      parameters:
+        - name: enable_judge
+          type: boolean
+          default: true
+          description: When false, score by structural match instead of the judge model.
+      model_roles:
+        - role: target
+          required: true
+        - role: judge
+          required_when:
+            parameter: enable_judge
+            equals: true
+          default: target
+          capabilities: [chat_completions]
     metrics:
       - pass_rate
       - win_rate
@@ -61,7 +77,23 @@ benchmarks:
     domains: [tool_use_and_function_calling]
     tasks: [call_generation, multi_step_task_completion]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      parameters:
+        - name: enable_judge
+          type: boolean
+          default: true
+          description: When false, score by structural match instead of the judge model.
+      model_roles:
+        - role: target
+          required: true
+        - role: judge
+          required_when:
+            parameter: enable_judge
+            equals: true
+          default: target
+          capabilities: [chat_completions]
     metrics:
       - pass_rate
       - win_rate
@@ -85,7 +117,23 @@ benchmarks:
     domains: [tool_use_and_function_calling]
     tasks: [multi_step_task_completion]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      parameters:
+        - name: enable_judge
+          type: boolean
+          default: true
+          description: When false, score by structural match instead of the judge model.
+      model_roles:
+        - role: target
+          required: true
+        - role: judge
+          required_when:
+            parameter: enable_judge
+            equals: true
+          default: target
+          capabilities: [chat_completions]
     metrics:
       - pass_rate
       - win_rate
@@ -101,6 +149,16 @@ benchmarks:
       - g3
 
 parameters:
+  - name: save_sample_results
+    type: boolean
+    default: false
+    description: Opt in to per-task contributions to existing pass_rate. Configured persistence errors fail the job.
+
+  - name: data_dir
+    type: string
+    default: null
+    description: Staged tasks.jsonl directory; automatically uses /test_data when mounted, independently of sample export. Each row requires unique sample_id, instruction and reference_calls.
+
   - name: tool_server_url
     type: string
     default: ""

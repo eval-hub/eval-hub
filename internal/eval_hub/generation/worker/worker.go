@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"github.com/eval-hub/eval-hub/internal/agent/llm"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation/orchestration"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	"github.com/google/uuid"
 )
@@ -72,12 +74,10 @@ func Run(ctx context.Context, specPath string, client *http.Client) error {
 // RunSpec validates the mounted job identity/configuration and sends only fixed,
 // service-owned lifecycle events through the loopback sidecar.
 func RunSpec(ctx context.Context, data []byte, client *http.Client) error {
-	// RHAI-17753 supplies the deployment-owned safety client. Until it is
-	// configured, the runner cannot send the goal to the model.
-	return runSpec(ctx, data, client, nil)
+	return runSpec(ctx, data, client, slog.Default())
 }
 
-func runSpec(ctx context.Context, data []byte, client *http.Client, guardrail orchestration.Guardrail) error {
+func runSpec(ctx context.Context, data []byte, client *http.Client, logger *slog.Logger) error {
 	if len(data) == 0 || len(data) > maxJobSpecBytes {
 		return errors.New("generation job specification is empty or exceeds the size limit")
 	}
@@ -113,8 +113,10 @@ func runSpec(ctx context.Context, data []byte, client *http.Client, guardrail or
 		if err == nil {
 			var sequence uint64
 			runner := orchestration.Runner{
-				Catalog: sidecarCatalog{client: sidecarClient, base: *endpoint, tenant: tenant},
-				Model:   model, Guardrail: guardrail,
+				Catalog:         sidecarCatalog{client: sidecarClient, base: *endpoint, tenant: tenant},
+				Model:           model,
+				Guardrail:       workerGuardrail(sidecarClient, *endpoint, snapshot.Guardrails, logger, spec.JobID, tenant, guardrails.InputRole),
+				OutputGuardrail: workerGuardrail(sidecarClient, *endpoint, snapshot.Guardrails, logger, spec.JobID, tenant, guardrails.OutputRole),
 				Progress: func(ctx context.Context, phase, action string) error {
 					sequence++
 					progress := api.BenchmarkStatusEvent{

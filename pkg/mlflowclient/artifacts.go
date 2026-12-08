@@ -96,3 +96,33 @@ func (c *Client) DownloadArtifact(artifactPath string) (io.ReadCloser, error) {
 	}
 	return rc, nil
 }
+
+// ListArtifacts returns the artifacts logged to a run at artifactPath. An empty
+// artifactPath lists the run's root. pageToken can be used to retrieve the next
+// page returned by MLflow.
+func (c *Client) ListArtifacts(runID, artifactPath, pageToken string) (*artifacts.ListArtifactsResult, error) {
+	if c == nil {
+		return nil, fmt.Errorf("mlflow client is nil")
+	}
+	if strings.TrimSpace(runID) == "" {
+		return nil, fmt.Errorf("run ID is required")
+	}
+
+	d, err := c.resolveDelegate()
+	if err != nil {
+		return nil, err
+	}
+
+	options := make([]artifacts.ListArtifactsOption, 0, 2)
+	if artifactPath != "" {
+		options = append(options, artifacts.WithArtifactPath(artifactPath))
+	}
+	if pageToken != "" {
+		options = append(options, artifacts.WithPageToken(pageToken))
+	}
+	result, err := d.Artifacts().ListArtifacts(c.Context(), runID, options...)
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return result, nil
+}

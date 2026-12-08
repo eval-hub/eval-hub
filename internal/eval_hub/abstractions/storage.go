@@ -67,6 +67,8 @@ func (filter *QueryFilter) String() string {
 // ErrBenchmarkAlreadyTerminal signals that a conditional event did not change storage.
 var ErrBenchmarkAlreadyTerminal = errors.New("evaluation or benchmark already terminal")
 
+// Storage provides persistence operations independently of the service HTTP layer.
+// Keep ExecutionContext and HTTP request and response wrappers out of this interface.
 type Storage interface {
 	WithLogger(logger *slog.Logger) Storage
 	WithContext(ctx context.Context) Storage
@@ -85,8 +87,16 @@ type Storage interface {
 	GetEvaluationJobs(filter *QueryFilter) (*QueryResults[api.EvaluationJobResource], error)
 	DeleteEvaluationJob(id string) error
 	UpdateEvaluationJob(id string, runStatus *api.StatusEvent) error
-	// UpdateEvaluationJobStatus is used to update the status of an evaluation job and is internal - do we need it here?
+	// UpdateEvaluationJobWithOutcome applies the status event in a transaction and
+	// returns the overall job states before and after the update from that same
+	// transaction. It returns the outcome after a successful commit and a zero
+	// outcome on error.
+	UpdateEvaluationJobWithOutcome(id string, event *api.StatusEvent) (EvaluationJobUpdateOutcome, error)
+	// UpdateEvaluationJobStatus sets the overall status of an evaluation job.
 	UpdateEvaluationJobStatus(id string, state api.OverallState, message *api.MessageInfo) error
+	// UpdateEvaluationJobStatusWithOutcome also returns the overall states before
+	// and after the committed update. It returns a zero outcome on error.
+	UpdateEvaluationJobStatusWithOutcome(id string, state api.OverallState, message *api.MessageInfo) (EvaluationJobUpdateOutcome, error)
 	// UpdateEvaluationJobOCI merges service-owned OCI progress and optional published card/bundle references
 	// without replacing benchmark results or the evaluation completion status.
 	// Callers must provide a non-nil, validated status and validate any supplied card and bundle.
@@ -127,5 +137,21 @@ type Storage interface {
 	Close() error
 }
 
-// This interface must be decoupled from the service HTTP layer.
-// Do not pass ExecutionContext, Request or Response wrappers either.
+// EvaluationJobUpdateOutcome identifies the job's tenant and overall states for a committed update.
+type EvaluationJobUpdateOutcome struct {
+	Tenant        api.Tenant
+	PreviousState api.OverallState
+	NewState      api.OverallState
+	// TerminalJob is an optional snapshot from the transaction that made the job
+	// terminal, used for best-effort recovery of exports and other terminal work
+	// when the post-update read fails. It does not guarantee downstream success.
+	// Callers must treat it and its nested data as read-only.
+	// It may be nil even when BecameTerminal returns true and does not reflect
+	// subsequent database writes, such as resolved SHA persistence.
+	TerminalJob *api.EvaluationJobResource
+}
+
+// BecameTerminal reports whether the update moved the job from a non-terminal state to a terminal state.
+func (o EvaluationJobUpdateOutcome) BecameTerminal() bool {
+	return !o.PreviousState.IsTerminalState() && o.NewState.IsTerminalState()
+}

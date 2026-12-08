@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,15 +22,33 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
 	sidecarhandlers "github.com/eval-hub/eval-hub/internal/eval_runtime_sidecar/handlers"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
 func TestWorkerRunsGenerationThroughSidecar(t *testing.T) {
+	for _, test := range []struct {
+		name, rejectRole, category, code string
+	}{
+		{name: "pass"},
+		{name: "input rejected", rejectRole: guardrails.InputRole, category: guardrails.UnsupportedLanguage, code: "guardrails_rejected"},
+		{name: "input unavailable", rejectRole: guardrails.InputRole, code: "guardrails_unavailable"},
+		{name: "output rejected", rejectRole: guardrails.OutputRole, category: guardrails.UnsafeOutput, code: "guardrails_rejected"},
+		{name: "output unavailable", rejectRole: guardrails.OutputRole, code: "guardrails_unavailable"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testGenerationThroughSidecar(t, test.rejectRole, test.category, test.code)
+		})
+	}
+}
+
+func testGenerationThroughSidecar(t *testing.T, rejectRole, category, code string) {
 	useTestNamespace(t)
 	ctx := context.Background()
 	var mu sync.Mutex
 	var events []api.StatusEvent
 	var modelCalls int
+	var guardrailsCalls int
 	var reads []string
 	system := api.ProviderResource{
 		Resource: api.Resource{ID: "system-provider", Owner: "system"},
@@ -55,6 +74,39 @@ func TestWorkerRunsGenerationThroughSidecar(t *testing.T) {
 			t.Errorf("catalog or callback is missing the pod namespace: %s", r.URL.Path)
 		}
 		switch {
+		case r.Method == http.MethodPost && r.URL.Path == guardrails.SidecarPath:
+			guardrailsCalls++
+			check, err := guardrails.DecodeCheck(r.Body)
+			if err != nil || check.PolicyVersion != "fixture-v1" {
+				t.Error("invalid guardrails check")
+			}
+			if guardrailsCalls == 1 && (check.Role != guardrails.InputRole || check.Text != "safe tool use" || modelCalls != 0 || len(reads) != 0) {
+				t.Error("input check did not precede model and catalog calls")
+			}
+			if guardrailsCalls == 2 {
+				if check.Role != guardrails.OutputRole || modelCalls != 4 {
+					t.Error("output check did not follow model and catalog calls")
+				}
+				for _, text := range []string{"Tool use evaluation", "Evaluates model tool use.", "The benchmark measures tool use.", "Measures tool use.", "Other catalog candidate.", "unresolved_requirements", "tenant-provider"} {
+					if !strings.Contains(check.Text, text) {
+						t.Errorf("output check omitted %q", text)
+					}
+				}
+				for _, omitted := range []string{`"yaml"`, `"actions"`, "safe tool use", "generator-auth"} {
+					if strings.Contains(check.Text, omitted) {
+						t.Errorf("output check included %q", omitted)
+					}
+				}
+			}
+			if check.Role == rejectRole {
+				if category == "" {
+					http.Error(w, "private detector details", http.StatusServiceUnavailable)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(guardrails.Decision{Category: category})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(guardrails.Decision{})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/evaluations/jobs/56ffacc2-deb2-4e10-bf9a-0b69ed6da7c0/events":
 			var status api.StatusEvent
 			if err := json.NewDecoder(r.Body).Decode(&status); err != nil {
@@ -128,9 +180,10 @@ func TestWorkerRunsGenerationThroughSidecar(t *testing.T) {
 						Benchmarks: []api.CollectionBenchmarkConfig{{Ref: api.Ref{ID: "tool-use"}, ProviderID: "tenant-provider"}},
 					},
 					"rationale": strings.Repeat("The benchmark measures tool use. ", 155),
-					"explanation": api.CollectionGenerationExplanation{SelectedBenchmarks: []api.CollectionGenerationBenchmarkReason{{
-						ProviderID: "tenant-provider", ID: "tool-use", Reason: "Measures tool use.",
-					}}},
+					"explanation": api.CollectionGenerationExplanation{
+						SelectedBenchmarks: []api.CollectionGenerationBenchmarkReason{{ProviderID: "tenant-provider", ID: "tool-use", Reason: "Measures tool use."}},
+						RejectedBenchmarks: []api.CollectionGenerationBenchmarkReason{{ProviderID: "system-provider", ID: "tool-check", Reason: "Other catalog candidate."}},
+					},
 				})
 				message.Content = string(encoded)
 			default:
@@ -148,14 +201,10 @@ func TestWorkerRunsGenerationThroughSidecar(t *testing.T) {
 	}))
 	defer sidecar.Close()
 	spec, _ := validWorkerSpec(t, sidecar.URL, sidecar.URL+"/model/evaluation/v1")
-	guardrailsCalls := 0
-	err := runSpec(ctx, spec, sidecar.Client(), func(_ context.Context, goal string) (string, error) {
-		guardrailsCalls++
-		if goal != "safe tool use" {
-			t.Errorf("guardrail received wrong goal: %q", goal)
-		}
-		return "", nil
-	})
+	spec = withGuardrailSnapshot(t, spec, generation.GuardrailSnapshot{Mode: guardrails.Required, PolicyVersion: "fixture-v1"})
+	var audit bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&audit, nil))
+	err := runSpec(ctx, spec, sidecar.Client(), logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,8 +214,34 @@ func TestWorkerRunsGenerationThroughSidecar(t *testing.T) {
 		catalogPath + "providers", catalogPath + "providers", catalogPath + "collections",
 		catalogPath + "providers/tenant-provider", catalogPath + "providers", catalogPath + "collections",
 	}
-	if guardrailsCalls != 1 || modelCalls != 4 || !slices.Equal(reads, wantReads) {
+	for _, private := range []string{"safe tool use", "Tool use evaluation", "generator-auth", "private detector details"} {
+		if strings.Contains(audit.String(), private) {
+			t.Errorf("audit leaked %q", private)
+		}
+	}
+	for _, field := range []string{`"time"`, `"job_id"`, `"tenant":"tenant-test"`, `"policy_version":"fixture-v1"`, `"latency_ms"`, `"direction":"input"`} {
+		if !strings.Contains(audit.String(), field) {
+			t.Errorf("audit omitted %s", field)
+		}
+	}
+	if len(events) == 0 {
+		t.Fatal("no lifecycle events")
+	}
+	terminal := events[len(events)-1].BenchmarkStatusEvent
+	if rejectRole == guardrails.InputRole {
+		if guardrailsCalls != 1 || modelCalls != 0 || len(reads) != 0 {
+			t.Fatal("input failure reached model or catalog")
+		}
+	} else if guardrailsCalls != 2 || modelCalls != 4 || !slices.Equal(reads, wantReads) {
 		t.Fatalf("unexpected call counts: safety=%d model=%d reads=%v", guardrailsCalls, modelCalls, reads)
+	}
+	if code != "" {
+		failure, _ := terminal.AdditionalInfo["collection_generation_error"].(map[string]any)
+		if terminal.Status != api.StateFailed || len(terminal.AdditionalInfo) != 1 || failure["code"] != code ||
+			(category != "" && failure["category"] != category) || terminal.AdditionalInfo["collection_generation_result"] != nil {
+			t.Fatalf("unsafe terminal failure: %+v", terminal)
+		}
+		return
 	}
 	if len(events) < 3 {
 		t.Fatalf("only %d lifecycle events", len(events))
@@ -274,7 +349,8 @@ func TestWorkerAuthenticatesGeneratorThroughSidecar(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(sidecar.HandleProxyCall))
 	defer server.Close()
 	spec, _ := validWorkerSpec(t, server.URL, server.URL+"/v1")
-	if err := runSpec(ctx, spec, server.Client(), func(context.Context, string) (string, error) { return "", nil }); err != nil {
+	spec = withGuardrailSnapshot(t, spec, generation.GuardrailSnapshot{Mode: guardrails.DevBypass})
+	if err := RunSpec(ctx, spec, server.Client()); err != nil {
 		t.Fatal(err)
 	}
 	select {

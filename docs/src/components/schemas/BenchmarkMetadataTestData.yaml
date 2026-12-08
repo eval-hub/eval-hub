@@ -1,0 +1,51 @@
+type: object
+description: |
+  Test data requirement of a benchmark. `requirement` replaces a boolean so a
+  consumer can tell a hard requirement from an adapter that can obtain input
+  another way, instead of over-blocking a valid configuration.
+
+  `required` must be satisfied. `optional_with_alternatives` may be satisfied by
+  a mechanism that is not a `TestDataRef.type`, for example IBM CLEAR reading
+  traces from MLflow. `bundled` and `generated` accept no external test data at
+  all: the data ships with the adapter image, or the adapter synthesises it at
+  run time (garak's built-in probes).
+
+  `accepted_types` lists the `TestDataRef.type` values a job may supply. It must
+  be empty for `bundled` and `generated`, and must declare at least one type for
+  `required` and `optional_with_alternatives`. Omitting the types of a
+  requirement that needs them is an error rather than a default, so a consumer
+  never has to materialise one.
+
+  A plain "optional" value is deliberately absent: no bundled benchmark accepts a
+  `test_data_ref` while having a documented default, and the vocabulary can be
+  extended without breaking a consumer once one does.
+
+  Only the declaration is validated: every `accepted_types` value must be a
+  `TestDataRef.type`. Enforcing the requirement on a submitted job is deferred,
+  so this release neither rejects a job that needs test data and supplies none
+  nor one whose `test_data_ref.type` is absent from `accepted_types`.
+additionalProperties: false
+required:
+  - requirement
+properties:
+  requirement:
+    type: string
+    enum: [required, optional_with_alternatives, bundled, generated]
+    description: >
+      Whether the benchmark can run without caller-supplied test data. Only the
+      declaration is validated; enforcement on a submitted job is deferred (see
+      the section description).
+  accepted_types:
+    type: array
+    items:
+      type: string
+      enum: [data_set, pre_recorded_data]
+    description: >
+      Accepted `TestDataRef.type` values. An empty list declares that no external
+      test data is accepted, which is required for `bundled` and `generated` and
+      rejected for the other requirements.
+  example:
+    type: object
+    description: >
+      UI prefill only. It never reaches an adapter, the init container or the
+      sidecar.

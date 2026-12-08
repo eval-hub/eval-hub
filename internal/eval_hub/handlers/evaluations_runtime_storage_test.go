@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/executioncontext"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/pkg/api"
@@ -68,4 +69,9 @@ func TestRuntimeStorageGetEvaluationJob(t *testing.T) {
 	if scoped == rs {
 		t.Fatal("WithContext must return a distinct RuntimeStorage")
 	}
+}
+
+// NewRuntimeStorageForTest exposes the same wrapper passed to RunEvaluationJob.
+func NewRuntimeStorageForTest(h *Handlers, ctx *executioncontext.ExecutionContext) abstractions.RuntimeStorage {
+	return h.createRuntimeStorage(ctx, ctx.Ctx)
 }

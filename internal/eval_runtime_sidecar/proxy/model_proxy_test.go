@@ -727,7 +727,7 @@ func TestResolveUpstreamURLInvalidFallsBackToDefault(t *testing.T) {
 	if got.String() != defaultTarget.String() {
 		t.Fatalf("got %q, want default %q", got, defaultTarget)
 	}
-	if !strings.Contains(logBuf.String(), "service URL in secret cache is invalid") {
+	if !strings.Contains(logBuf.String(), "Ignoring invalid role endpoint") || !strings.Contains(logBuf.String(), "fallback_to_default=true") {
 		t.Fatalf("logs = %q, want invalid URL warning", logBuf.String())
 	}
 }
@@ -785,4 +785,62 @@ func TestModelProxySATokenUnavailableOnHTTPS(t *testing.T) {
 	if !strings.Contains(logBuf.String(), "SA token injection skipped") {
 		t.Fatalf("logs = %q, want SA token unavailable warning", logBuf.String())
 	}
+}
+
+func TestModelProxyWithoutDefaultRequiresMatchingEndpoint(t *testing.T) {
+	requests := make(chan string, 4)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	secretDir := t.TempDir()
+	for key, value := range map[string]string{
+		"judge_url":      upstream.URL,
+		"judge_api-key":  "judge-key",
+		"grader_api-key": "grader-key",
+		"open_url":       upstream.URL,
+		"open_api-key":   "",
+		"api-key":        "primary-key",
+	} {
+		if err := os.WriteFile(filepath.Join(secretDir, key), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rp := NewModelReverseProxy(nil, upstream.Client(), slog.New(slog.NewTextHandler(io.Discard, nil)), secretDir, "")
+	for _, auth := range []string{"", "Bearer token:direct", "Bearer api-key:ref", "Bearer grader_api-key:ref"} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		req.Header.Set("Authorization", auth)
+		rec := httptest.NewRecorder()
+		rp.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("auth %q: expected 400, got %d", auth, rec.Code)
+		}
+	}
+	if len(requests) != 0 {
+		t.Fatal("an unmatched request reached the upstream")
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req.Header.Set("Authorization", "Bearer judge_api-key:ref")
+	rec := httptest.NewRecorder()
+	rp.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || len(requests) != 1 {
+		t.Fatalf("matching judge request returned %d, upstream calls: %d", rec.Code, len(requests))
+	}
+	if got := <-requests; got != "Bearer judge-key" {
+		t.Error("upstream did not receive the judge credential")
+	}
+	req = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req.Header.Set("Authorization", "Bearer open_api-key:ref")
+	rec = httptest.NewRecorder()
+	rp.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || len(requests) != 1 {
+		t.Fatalf("unauthenticated request returned %d, upstream calls: %d", rec.Code, len(requests))
+	}
+	if got := <-requests; got != "" {
+		t.Fatal("unauthenticated request forwarded an Authorization header")
+	}
+
 }

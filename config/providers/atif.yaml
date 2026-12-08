@@ -59,7 +59,12 @@ benchmarks:
     domains: [instruction_and_output_reliability]
     tasks: [error_analysis]
     modalities: [text]
-    evaluation_targets: [agent]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [agent]
+      test_data:
+        requirement: required
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - atif_overall_score
       - atif_trajectory_count
