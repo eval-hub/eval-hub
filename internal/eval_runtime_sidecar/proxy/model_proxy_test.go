@@ -1661,6 +1661,11 @@ func TestRetryRoundTripperPreservesResponseBodyAfterRoundTrip(t *testing.T) {
 
 	target, _ := url.Parse(upstream.URL)
 	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	// Mark the request primary-route so RoundTrip takes the retry path and
+	// the attempt-context/contextBodyCloser handling actually runs; without
+	// the key RoundTrip short-circuits to the inner transport and none of
+	// the code under test executes.
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
 	resp, err := transport.RoundTrip(req)
 	if err != nil {
 		t.Fatalf("RoundTrip: %v", err)
@@ -1680,6 +1685,43 @@ func TestRetryRoundTripperPreservesResponseBodyAfterRoundTrip(t *testing.T) {
 	}
 	if string(body) != `{"delta":"hello"}` {
 		t.Fatalf("body = %q, want %q", string(body), `{"delta":"hello"}`)
+	}
+}
+
+func TestRetryRoundTripperBodyReadBoundedByDeadline(t *testing.T) {
+	// A slow or stalled adapter upload must not block the handler past the
+	// model-client timeout — the bound the replaced client.Do path had via
+	// its request context. The pipe below never delivers data, so the
+	// buffering read would block forever without the deadline bound.
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: http.DefaultClient}, // never reached
+		maxAttempts: 3,
+		baseBackoff: time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 200 * time.Millisecond,
+		logger:      logger,
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, "http://upstream.example/v1/completions", pr)
+	req.ContentLength = -1 // unknown length: takes the buffering path
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+
+	start := time.Now()
+	_, err := transport.RoundTrip(req)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("expected the stalled body read to abort at the budget")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded from the bounded read, got: %v", err)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("stalled body read must abort at the budget (~200ms), took %v", elapsed)
 	}
 }
 
@@ -1719,9 +1761,13 @@ func TestRetryRoundTripperIncomingHeaderCannotSpoofPrimaryRoute(t *testing.T) {
 }
 
 func TestRetryRoundTripperForwardsKnownOversizedBodyWithoutRetry(t *testing.T) {
+	const input = `{"prompt":"a prompt long enough"}` // 30 bytes > maxBodyBits (16)
 	var requestCount int32
+	var receivedBody string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&requestCount, 1)
+		data, _ := io.ReadAll(r.Body)
+		receivedBody = string(data)
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer upstream.Close()
@@ -1739,9 +1785,9 @@ func TestRetryRoundTripperForwardsKnownOversizedBodyWithoutRetry(t *testing.T) {
 
 	target, _ := url.Parse(upstream.URL)
 
-	// ContentLength (30) exceeds maxBodyBits (16) — forwarded once without retry.
+	// ContentLength exceeds maxBodyBits — forwarded once without retry.
 	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions",
-		strings.NewReader(`{"prompt":"a prompt long enough"}`))
+		strings.NewReader(input))
 	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
 	resp, err := transport.RoundTrip(req)
 	if err != nil {
@@ -1751,12 +1797,20 @@ func TestRetryRoundTripperForwardsKnownOversizedBodyWithoutRetry(t *testing.T) {
 	if got := atomic.LoadInt32(&requestCount); got != 1 {
 		t.Fatalf("oversized body must not be retried, got %d attempts", got)
 	}
+	// The complete body must reach the upstream, not just the buffered prefix.
+	if receivedBody != input {
+		t.Fatalf("forwarded body = %q, want the complete input %q", receivedBody, input)
+	}
 }
 
 func TestRetryRoundTripperForwardsChunkedOversizedBodyWithoutRetry(t *testing.T) {
+	const input = `{"prompt":"a longer prompt that exceeds the cap"}` // > maxBodyBits (8)
 	var requestCount int32
+	var receivedBody string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&requestCount, 1)
+		data, _ := io.ReadAll(r.Body)
+		receivedBody = string(data)
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer upstream.Close()
@@ -1777,7 +1831,7 @@ func TestRetryRoundTripperForwardsChunkedOversizedBodyWithoutRetry(t *testing.T)
 	// Unknown length (chunked) body that exceeds maxBodyBits after reading.
 	// The body is reassembled with bodyReadCloser and forwarded once.
 	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions",
-		strings.NewReader(`{"prompt":"a longer prompt that exceeds the cap"}`))
+		strings.NewReader(input))
 	req.ContentLength = -1 // unknown length
 	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
 	resp, err := transport.RoundTrip(req)
@@ -1787,5 +1841,10 @@ func TestRetryRoundTripperForwardsChunkedOversizedBodyWithoutRetry(t *testing.T)
 	defer func() { _ = resp.Body.Close() }()
 	if got := atomic.LoadInt32(&requestCount); got != 1 {
 		t.Fatalf("oversized chunked body must not be retried, got %d attempts", got)
+	}
+	// The complete body must reach the upstream: the buffered prefix
+	// reassembled with the unread remainder of the stream.
+	if receivedBody != input {
+		t.Fatalf("forwarded body = %q, want the complete input %q", receivedBody, input)
 	}
 }

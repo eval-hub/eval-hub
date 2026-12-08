@@ -368,6 +368,32 @@ func (c *contextBodyCloser) Close() error {
 	return err
 }
 
+// readAllWithContext reads all of r but aborts when ctx is done. On abort
+// it closes body (when non-nil) to unblock the read goroutine. Without
+// this bound, a slow or stalled adapter upload would block the handler
+// past the model-client timeout — a bound the client.Do path replaced by
+// the retryRoundTripper did have via its request context.
+func readAllWithContext(ctx context.Context, r io.Reader, body io.Closer) ([]byte, error) {
+	type result struct {
+		data []byte
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		data, err := io.ReadAll(r)
+		ch <- result{data: data, err: err}
+	}()
+	select {
+	case res := <-ch:
+		return res.data, res.err
+	case <-ctx.Done():
+		if body != nil {
+			_ = body.Close() // unblock the read goroutine
+		}
+		return nil, ctx.Err()
+	}
+}
+
 func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Only retry requests the Rewrite function marked as primary-route (routed
 	// to the model.url endpoint) AND that are idempotent inference operations.
@@ -399,17 +425,26 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 
 	// Buffer the body for replay, bounded by maxBodyBytes. Requests above
 	// the cap are forwarded once without retry to avoid unbounded memory.
+	// The read itself is bounded by the effective deadline and request
+	// cancellation: a slow or stalled adapter upload must not block the
+	// handler past the model-client timeout — the bound the replaced
+	// client.Do path had via its request context.
 	var body []byte
 	if req.Body != nil && req.Body != http.NoBody {
 		if req.ContentLength > t.maxBodyBits {
 			// Known to exceed the cap — stream through without buffering.
 			return t.inner.RoundTrip(req)
 		}
+		readCtx, cancelRead := context.WithCancel(req.Context())
+		if !deadline.IsZero() {
+			readCtx, cancelRead = context.WithDeadline(req.Context(), deadline)
+		}
+		defer cancelRead()
 		// Read up to the cap plus one byte to detect overflow without
 		// loading the entire payload.
 		limited := io.LimitReader(req.Body, t.maxBodyBits+1)
 		var err error
-		body, err = io.ReadAll(limited)
+		body, err = readAllWithContext(readCtx, limited, req.Body)
 		if err != nil {
 			_ = req.Body.Close() // best-effort close of partially-read body
 			return nil, fmt.Errorf("retry: read request body: %w", err)
