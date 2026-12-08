@@ -1093,39 +1093,109 @@ func TestRetryRoundTripperNoRetryWhenDefaultTargetNil(t *testing.T) {
 	}
 }
 
+func TestRetryRoundTripperRoleRouteNotPrimaryWithRetryEnabled(t *testing.T) {
+	// Both the default target and the judge endpoint live on the same
+	// upstream host, with retries enabled: a role-routed request must make
+	// exactly one attempt on a transient response (Rewrite must not mark
+	// the resolved role target as primary-route), while a primary request
+	// to the same host must be retried. This detects incorrect primary
+	// marking that the nil-default-target test cannot, because a nil
+	// default prevents the constructor from installing the retry transport.
+	var judgeCount, primaryCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer judge-key" {
+			atomic.AddInt32(&judgeCount, 1)
+		} else {
+			atomic.AddInt32(&primaryCount, 1)
+		}
+		w.WriteHeader(http.StatusBadGateway) // transient
+	}))
+	defer upstream.Close()
+
+	// The judge endpoint shares the default target's host.
+	secretDir := t.TempDir()
+	for key, value := range map[string]string{
+		"judge_url":     upstream.URL,
+		"judge_api-key": "judge-key",
+	} {
+		if err := os.WriteFile(filepath.Join(secretDir, key), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	target, _ := url.Parse(upstream.URL)
+	proxy := NewModelReverseProxy(target, client, logger, secretDir, "", 3, time.Millisecond)
+
+	// Role-routed request: exactly one attempt despite retries enabled.
+	req := httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
+	req.Header.Set("Authorization", "Bearer judge_api-key:ref")
+	rw := httptest.NewRecorder()
+	proxy.ServeHTTP(rw, req)
+	if rw.Code != http.StatusBadGateway {
+		t.Fatalf("role request: expected 502, got %d: %s", rw.Code, rw.Body.String())
+	}
+	if got := atomic.LoadInt32(&judgeCount); got != 1 {
+		t.Fatalf("role-routed request must not be retried even with retries enabled, got %d judge attempts", got)
+	}
+
+	// Primary request to the same host: retried up to the limit.
+	req = httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
+	rw = httptest.NewRecorder()
+	proxy.ServeHTTP(rw, req)
+	if rw.Code != http.StatusBadGateway {
+		t.Fatalf("primary request: expected 502, got %d: %s", rw.Code, rw.Body.String())
+	}
+	if got := atomic.LoadInt32(&primaryCount); got != 4 {
+		t.Fatalf("primary request must be retried (1 initial + 3 retries), got %d attempts", got)
+	}
+}
+
 func TestParseRetryAfter(t *testing.T) {
 	cases := []struct {
 		name  string
 		value string
 		want  time.Duration
+		// approx allows a tolerance for the HTTP-date cases where parsing
+		// and time.Until introduce a small delay. Numeric delay-seconds
+		// forms are exact: a tolerance there could let an off-by-one
+		// around the honor cap (e.g. 60s becoming 61s) pass unnoticed.
+		approx bool
 	}{
-		{"empty", "", 0},
-		{"seconds", "30", 30 * time.Second},
-		{"zero seconds", "0", 0},
-		{"negative seconds", "-5", 0},
-		{"whitespace seconds", "  10  ", 10 * time.Second},
-		{"cap boundary", "60", 60 * time.Second},
-		{"just above cap saturates", "61", maxRetryAfterWait + time.Second},
-		{"large value saturates", "3600", maxRetryAfterWait + time.Second},
-		{"int64 max saturates without overflow", "9223372036854775807", maxRetryAfterWait + time.Second},
-		{"int64 max plus one saturates", "9223372036854775808", maxRetryAfterWait + time.Second},
-		{"far beyond int64 saturates", "99999999999999999999999999999999", maxRetryAfterWait + time.Second},
-		{"http date future", time.Now().Add(45 * time.Second).UTC().Format(http.TimeFormat), 45 * time.Second},
-		{"http date past", time.Now().Add(-10 * time.Second).UTC().Format(http.TimeFormat), 0},
-		{"garbage", "not-a-duration", 0},
+		{name: "empty", value: "", want: 0},
+		{name: "seconds", value: "30", want: 30 * time.Second},
+		{name: "zero seconds", value: "0", want: 0},
+		{name: "negative seconds", value: "-5", want: 0},
+		{name: "whitespace seconds", value: "  10  ", want: 10 * time.Second},
+		{name: "cap boundary", value: "60", want: 60 * time.Second},
+		{name: "just above cap saturates", value: "61", want: maxRetryAfterWait + time.Second},
+		{name: "large value saturates", value: "3600", want: maxRetryAfterWait + time.Second},
+		{name: "int64 max saturates without overflow", value: "9223372036854775807", want: maxRetryAfterWait + time.Second},
+		{name: "int64 max plus one saturates", value: "9223372036854775808", want: maxRetryAfterWait + time.Second},
+		{name: "far beyond int64 saturates", value: "99999999999999999999999999999999", want: maxRetryAfterWait + time.Second},
+		{name: "http date future", value: time.Now().Add(45 * time.Second).UTC().Format(http.TimeFormat), want: 45 * time.Second, approx: true},
+		{name: "http date past", value: time.Now().Add(-10 * time.Second).UTC().Format(http.TimeFormat), want: 0},
+		{name: "garbage", value: "not-a-duration", want: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := parseRetryAfter(tc.value)
-			// Allow a 2-second tolerance for the HTTP-date cases where
-			// parsing and time.Until introduce a small delay.
-			tolerance := 2 * time.Second
-			diff := got - tc.want
-			if diff < 0 {
-				diff = -diff
+			if tc.approx {
+				// Allow a 2-second tolerance for the HTTP-date cases where
+				// parsing and time.Until introduce a small delay.
+				tolerance := 2 * time.Second
+				diff := got - tc.want
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff > tolerance {
+					t.Fatalf("parseRetryAfter(%q) = %v, want ~%v (±%v)", tc.value, got, tc.want, tolerance)
+				}
+				return
 			}
-			if diff > tolerance {
-				t.Fatalf("parseRetryAfter(%q) = %v, want ~%v (±%v)", tc.value, got, tc.want, tolerance)
+			if got != tc.want {
+				t.Fatalf("parseRetryAfter(%q) = %v, want exactly %v", tc.value, got, tc.want)
 			}
 		})
 	}
@@ -1377,8 +1447,17 @@ func TestRetryRoundTripperWaitExceedsDeadlineReturnsResponse(t *testing.T) {
 
 func TestRetryRoundTripperContextCancellationDuringWait(t *testing.T) {
 	var requestCount int32
+	attempted := make(chan struct{}, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&requestCount, 1)
+		// Signal that the first upstream attempt completed: the retry
+		// loop is about to enter its 10s backoff wait, so cancelling now
+		// deterministically exercises the wait path instead of racing a
+		// fixed sleep against the first request.
+		select {
+		case attempted <- struct{}{}:
+		default:
+		}
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer upstream.Close()
@@ -1388,7 +1467,7 @@ func TestRetryRoundTripperContextCancellationDuringWait(t *testing.T) {
 	transport := &retryRoundTripper{
 		inner:       &roundTripperFromClient{client: client},
 		maxAttempts: 3,
-		baseBackoff: 10 * time.Second, // long wait — cancelled mid-wait
+		baseBackoff: 10 * time.Second, // long wait — cancelled once inside it
 		totalBudget: 0,                // no proxy budget
 		logger:      logger,
 	}
@@ -1396,14 +1475,19 @@ func TestRetryRoundTripperContextCancellationDuringWait(t *testing.T) {
 	target, _ := url.Parse(upstream.URL)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String()+"/v1/completions", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req = req.WithContext(context.WithValue(ctx, primaryRouteCtxKey{}, true))
 
+	// Cancel as soon as the first upstream attempt completes: the retry
+	// loop is then entering its 10s backoff wait, so the cancellation
+	// deterministically lands inside the wait instead of racing a fixed
+	// sleep against the first request.
 	go func() {
-		time.Sleep(50 * time.Millisecond)
+		<-attempted
 		cancel()
 	}()
 
@@ -1414,6 +1498,9 @@ func TestRetryRoundTripperContextCancellationDuringWait(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got: %v", err)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("expected exactly one upstream attempt before cancellation, got %d", got)
 	}
 }
 
@@ -1752,6 +1839,16 @@ func TestRetryRoundTripperBodyReadBoundedByDeadline(t *testing.T) {
 	req.ContentLength = -1 // unknown length: takes the buffering path
 	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
 
+	// Independent escape: if the deadline bound regresses, RoundTrip blocks
+	// on the pipe and the deferred pipe close never runs — the test would
+	// hang until the package timeout. The watchdog closes the pipe after
+	// the assertion window so the blocked read returns; the
+	// context.DeadlineExceeded assertion below still makes the watchdog
+	// unable to turn a regression into a pass (a watchdog-triggered return
+	// surfaces as a pipe error instead).
+	watchdog := time.AfterFunc(3*time.Second, func() { _ = pw.Close() })
+	defer watchdog.Stop()
+
 	start := time.Now()
 	_, err := transport.RoundTrip(req)
 	elapsed := time.Since(start)
@@ -1822,6 +1919,147 @@ func TestRetryRoundTripperOversizedChunkedForwardBoundedByDeadline(t *testing.T)
 	// deadline bound the fresh 5s client timeout would succeed at ~600ms.
 	if elapsed > 500*time.Millisecond {
 		t.Fatalf("over-cap forward must abort at the budget (~150ms), took %v", elapsed)
+	}
+}
+
+func TestRetryRoundTripperReturnsPreservedResponseWhenDrainConsumesWindow(t *testing.T) {
+	// When draining a transient response's body consumes the retry
+	// window, the original upstream response must be returned with its
+	// status, headers, and body instead of a synthetic 502: the drain
+	// preserves the body (bounded), and the next wait check finds no
+	// budget left. The 200ms backoff fits the budget when the headers
+	// arrive (~495ms remaining) but not after the 400ms drain (~95ms
+	// remaining), so the pre-drain check proceeds and the post-drain
+	// check returns the preserved response.
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requestCount, 1)
+		w.Header().Set("X-Upstream-Id", "first-429")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte("rate-limited"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		// The body finishes ~400ms after the headers: the drain consumes
+		// most of the 500ms budget, leaving less than the 200ms backoff.
+		time.Sleep(400 * time.Millisecond)
+		_, _ = w.Write([]byte("-slow-body"))
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: 200 * time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 500 * time.Millisecond,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("the preserved upstream response must be returned, got error: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected the preserved 429, got %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("X-Upstream-Id"); got != "first-429" {
+		t.Fatalf("preserved response must keep its headers, X-Upstream-Id = %q", got)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading the preserved body must work: %v", err)
+	}
+	if string(body) != "rate-limited-slow-body" {
+		t.Fatalf("preserved body = %q, want the complete upstream body", string(body))
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 1 {
+		t.Fatalf("expected exactly 1 attempt (no retry after the drain), got %d", got)
+	}
+}
+
+func TestRetryRoundTripperHTTPDateRetryAfterRecomputedAfterDrain(t *testing.T) {
+	// An HTTP-date Retry-After names an absolute retry time: the wait must
+	// be re-derived after the response body drains, so time spent draining
+	// is not counted twice. http.TimeFormat has whole-second resolution,
+	// so the effective delay jitters up to a second with the wall-clock
+	// phase — the margins below absorb that: the first response's body
+	// finishes ~2.5s after its headers with a retry date ~3s out. The
+	// recomputed wait (~0-0.5s) lands the retry at ~3s; a stale wait
+	// (2-3s recorded at header time) would land it at ~4.5s.
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&requestCount, 1) == 1 {
+			w.Header().Set("Retry-After", time.Now().Add(3*time.Second).UTC().Format(http.TimeFormat))
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("rate-limited"))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			time.Sleep(2500 * time.Millisecond)
+			_, _ = w.Write([]byte("-slow"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := upstream.Client()
+	transport := &retryRoundTripper{
+		inner:       &roundTripperFromClient{client: client},
+		maxAttempts: 3,
+		baseBackoff: 10 * time.Millisecond,
+		maxBodyBits: defaultMaxRetryBodyBytes,
+		totalBudget: 6 * time.Second,
+		logger:      logger,
+	}
+
+	target, _ := url.Parse(upstream.URL)
+	req, _ := http.NewRequest(http.MethodPost, target.String()+"/v1/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), primaryRouteCtxKey{}, true))
+
+	start := time.Now()
+	resp, err := transport.RoundTrip(req)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 after the honored retry, got %d", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 2 {
+		t.Fatalf("expected 2 attempts (429 then 200), got %d", got)
+	}
+	// Recomputed wait: drain ends ~2.5s, remaining ≤ ~0.5s, retry by ~3s.
+	// A stale wait would land the retry at ~4.5s or later.
+	if elapsed > 3500*time.Millisecond {
+		t.Fatalf("HTTP-date Retry-After must be recomputed after the drain, took %v", elapsed)
+	}
+}
+
+func TestParseRetryAfterTime(t *testing.T) {
+	at := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	if got := parseRetryAfterTime(at.Format(http.TimeFormat)); !got.Equal(at) {
+		t.Fatalf("parseRetryAfterTime(date) = %v, want %v", got, at)
+	}
+	// Delay-seconds and invalid forms carry no absolute time.
+	if got := parseRetryAfterTime("30"); !got.IsZero() {
+		t.Fatalf("parseRetryAfterTime(\"30\") = %v, want zero time", got)
+	}
+	if got := parseRetryAfterTime("not-a-date"); !got.IsZero() {
+		t.Fatalf("parseRetryAfterTime(garbage) = %v, want zero time", got)
+	}
+	if got := parseRetryAfterTime(""); !got.IsZero() {
+		t.Fatalf("parseRetryAfterTime(\"\") = %v, want zero time", got)
 	}
 }
 

@@ -560,8 +560,11 @@ func TestLocalModelProxy_StalledUploadAbortsAtReadDeadline(t *testing.T) {
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("expected 502 from the aborted upload, got %d", resp.StatusCode)
 	}
-	if elapsed > 2*time.Second {
-		t.Fatalf("the handler must respond at the ~300ms budget, took %v", elapsed)
+	// The handler must respond at the ~300ms budget. The 1s bound keeps
+	// ample margin for CI scheduling while still catching a read deadline
+	// materially longer than the configured budget (e.g. 1.5s).
+	if elapsed > time.Second {
+		t.Fatalf("the handler must respond at the ~300ms read deadline, took %v", elapsed)
 	}
 }
 

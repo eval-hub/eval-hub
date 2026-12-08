@@ -378,6 +378,19 @@ func isDecimalDigits(s string) bool {
 	return true
 }
 
+// parseRetryAfterTime returns the absolute time named by the HTTP-date form
+// of Retry-After, or the zero time for the delay-seconds and invalid forms.
+// Unlike a duration, an HTTP date stays meaningful as time passes: the
+// remaining interval shrinks while the response body drains, so the wait
+// computation re-derives it from the absolute time.
+func parseRetryAfterTime(value string) time.Time {
+	value = strings.TrimSpace(value)
+	if at, err := http.ParseTime(value); err == nil {
+		return at
+	}
+	return time.Time{}
+}
+
 // bodyReadCloser combines a buffered prefix with the remaining original body
 // stream and closes the original body on Close so connections are not leaked.
 type bodyReadCloser struct {
@@ -552,13 +565,50 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	var resp *http.Response
 	var err error
 	var lastRetryAfter time.Duration
+	// HTTP-date Retry-After values name an absolute retry time; the wait
+	// computation re-derives the remaining interval from it (see
+	// effectiveRetryAfter) so time spent draining the response body is not
+	// counted twice.
+	var lastRetryAfterAt time.Time
+	// preserved is the previous transient response with its drained body
+	// re-buffered, kept so the retry loop can return it when the drain
+	// consumes the remaining retry window: the adapter then sees the
+	// upstream 429/5xx with its status, headers, and body instead of a
+	// synthetic 502.
+	var preserved *http.Response
+
+	// effectiveRetryAfter returns the Retry-After wait to apply right now.
+	// The delay-seconds form is relative to the response's arrival and
+	// stays as recorded; the HTTP-date form is recomputed from the absolute
+	// time because the remaining interval shrinks while the previous
+	// response body drains.
+	effectiveRetryAfter := func() time.Duration {
+		if !lastRetryAfterAt.IsZero() {
+			if d := time.Until(lastRetryAfterAt); d > 0 {
+				return d
+			}
+			return 0
+		}
+		return lastRetryAfter
+	}
+
+	// closePreserved releases the preserved response when a newer one makes
+	// it obsolete. Its body may still hold the open original stream (the
+	// over-cap reassembly case), so it must be closed explicitly.
+	closePreserved := func() {
+		if preserved != nil {
+			_ = preserved.Body.Close()
+			preserved = nil
+		}
+	}
+
 	for attempt := 0; ; attempt++ {
 		if attempt > 0 {
 			wait := backoffForAttempt(t.baseBackoff, attempt)
 			// Honor Retry-After from the previous 429 response when it
 			// asks for a longer wait than the exponential schedule.
-			if lastRetryAfter > wait {
-				wait = lastRetryAfter
+			if ra := effectiveRetryAfter(); ra > wait {
+				wait = ra
 			}
 			// If the remaining deadline budget cannot accommodate the wait,
 			// return the same error as the post-wait deadline check.
@@ -570,11 +620,18 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 					"request_id", getOrCreateRequestID(req),
 					"wait", wait.String(),
 					"remaining", time.Until(deadline).String())
+				if preserved != nil {
+					// Draining the previous response consumed the retry
+					// window: return it with its preserved body rather
+					// than a synthetic 502.
+					return preserved, nil
+				}
 				return nil, context.DeadlineExceeded
 			}
 			select {
 			case <-time.After(wait):
 			case <-req.Context().Done():
+				closePreserved()
 				return nil, req.Context().Err()
 			}
 			t.logger.Warn("retrying transient upstream error",
@@ -598,10 +655,14 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 			remaining := time.Until(deadline)
 			if remaining <= 0 {
 				// The budget expired during the wait or the previous
-				// attempt's drain. The previous response body has
-				// already been consumed, so returning it would give the
-				// caller a closed body. Return an error instead; the
-				// reverse proxy synthesizes a 502.
+				// attempt's drain. When the drained response was
+				// preserved, return it with its status, headers, and body
+				// so the adapter sees the upstream 429/5xx instead of a
+				// synthetic 502; otherwise return the error and the
+				// reverse proxy synthesizes one.
+				if preserved != nil {
+					return preserved, nil
+				}
 				return nil, context.DeadlineExceeded
 			}
 			var attemptCtx context.Context
@@ -632,10 +693,14 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 			}
 		}
 		if err != nil || !isTransientUpstreamStatus(resp.StatusCode) {
+			closePreserved()
 			return resp, err
 		}
 		// Capture Retry-After before draining so the next wait can honor it.
+		// The HTTP-date form is also kept as an absolute time so the wait
+		// can be re-derived after the drain.
 		lastRetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
+		lastRetryAfterAt = parseRetryAfterTime(resp.Header.Get("Retry-After"))
 		if lastRetryAfter > maxRetryAfterWait {
 			// Upstream asks for a wait beyond what the proxy can honor —
 			// return the response so the adapter can handle it.
@@ -643,6 +708,7 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 				"request_id", getOrCreateRequestID(req),
 				"retry_after", lastRetryAfter.String(),
 				"budget", maxRetryAfterWait.String())
+			closePreserved()
 			return resp, nil
 		}
 		if attempt >= t.maxAttempts {
@@ -650,6 +716,7 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 				"request_id", getOrCreateRequestID(req),
 				"attempts", attempt+1,
 				"status", resp.StatusCode)
+			closePreserved()
 			return resp, nil
 		}
 		// Check whether the next retry delay fits within the effective
@@ -661,8 +728,8 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		// return the upstream response with its headers so the adapter
 		// sees the 429 instead of a context-cancellation error.
 		nextWait := backoffForAttempt(t.baseBackoff, attempt+1)
-		if lastRetryAfter > nextWait {
-			nextWait = lastRetryAfter
+		if ra := effectiveRetryAfter(); ra > nextWait {
+			nextWait = ra
 		}
 		if !deadline.IsZero() {
 			if remaining := time.Until(deadline); nextWait >= remaining {
@@ -670,14 +737,39 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 					"request_id", getOrCreateRequestID(req),
 					"retry_delay", nextWait.String(),
 					"remaining", remaining.String())
+				closePreserved()
 				return resp, nil
 			}
 		}
-		// Drain and close the response body before retrying so the
-		// underlying connection can be reused.
+		// Drain the response body before retrying so the underlying
+		// connection can be reused. The drained bytes are preserved —
+		// bounded by the replay cap, with anything beyond reassembled from
+		// the still-open stream — so that when the drain consumes the
+		// remaining retry window, the original upstream response can be
+		// returned to the adapter with its status, headers, and body
+		// instead of a synthetic 502.
+		closePreserved()
 		if resp.Body != nil {
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
+			limited := io.LimitReader(resp.Body, t.maxBodyBits+1)
+			drained, drainErr := io.ReadAll(limited)
+			if drainErr != nil {
+				_ = resp.Body.Close()
+				return nil, fmt.Errorf("retry: drain response body: %w", drainErr)
+			}
+			if len(drained) > int(t.maxBodyBits) {
+				// Exceeds the preserve cap: reassemble the buffered prefix
+				// with the unread remainder. The original body stays open
+				// (its connection is not reused), keeping the response
+				// fully returnable.
+				resp.Body = &bodyReadCloser{
+					reader:   io.MultiReader(bytes.NewReader(drained), resp.Body),
+					original: resp.Body,
+				}
+			} else {
+				_ = resp.Body.Close()
+				resp.Body = io.NopCloser(bytes.NewReader(drained))
+			}
+			preserved = resp
 		}
 	}
 }

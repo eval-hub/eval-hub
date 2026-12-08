@@ -79,14 +79,16 @@ func TestNewModelProxy_StartsWithoutDefaultURLWhenSecretIsMounted(t *testing.T) 
 }
 
 func TestNewModelProxy_ExplicitRetryConfigIsWired(t *testing.T) {
+	// An always-503 endpoint distinguishes the configured two-retry limit
+	// from the default three: the proxy must make exactly three attempts
+	// (one initial plus two configured retries) and return the 503. The
+	// elapsed time distinguishes the configured 1s base backoff (waits of
+	// 1s and 2s, ~3s total) from both the default (5s + 10s = 15s) and an
+	// ignored/zero backoff (~0s).
 	var requestCount int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := atomic.AddInt32(&requestCount, 1)
-		if n <= 2 {
-			w.WriteHeader(http.StatusServiceUnavailable) // transient
-			return
-		}
-		w.WriteHeader(http.StatusOK)
+		atomic.AddInt32(&requestCount, 1)
+		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer upstream.Close()
 
@@ -113,15 +115,26 @@ func TestNewModelProxy_ExplicitRetryConfigIsWired(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
 	rec := httptest.NewRecorder()
+	start := time.Now()
 	rp.ServeHTTP(rec, req)
+	elapsed := time.Since(start)
 
-	// 1 initial attempt + 2 retries (explicit retry_max_attempts: 2),
-	// each separated by the explicit 1s backoff.
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 after retries, got %d: %s", rec.Code, rec.Body.String())
+	// Exactly 1 initial attempt + 2 configured retries, then the 503 is
+	// returned to the adapter.
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 after retries exhausted, got %d: %s", rec.Code, rec.Body.String())
 	}
 	if got := atomic.LoadInt32(&requestCount); got != 3 {
-		t.Fatalf("expected 3 attempts (1 initial + 2 retries), got %d", got)
+		t.Fatalf("expected 3 attempts (1 initial + 2 configured retries), got %d", got)
+	}
+	// The configured 1s base produces waits of 1s and 2s (~3s total): well
+	// above an ignored or zero backoff, and well below the default
+	// 5s + 10s waits.
+	if elapsed < 2500*time.Millisecond {
+		t.Fatalf("configured 1s base backoff must produce 1s+2s waits, finished in %v", elapsed)
+	}
+	if elapsed > 4500*time.Millisecond {
+		t.Fatalf("waits must come from the configured 1s base, not the 5s default, took %v", elapsed)
 	}
 }
 
@@ -257,8 +270,11 @@ func TestNewModelProxy_StalledUploadAbortsAtReadDeadline(t *testing.T) {
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("expected 502 from the aborted upload, got %d", resp.StatusCode)
 	}
-	if elapsed > 2*time.Second {
-		t.Fatalf("the handler must respond at the ~300ms budget, took %v", elapsed)
+	// The handler must respond at the ~300ms budget. The 1s bound keeps
+	// ample margin for CI scheduling while still catching a read deadline
+	// materially longer than the configured budget (e.g. 1.5s).
+	if elapsed > time.Second {
+		t.Fatalf("the handler must respond at the ~300ms read deadline, took %v", elapsed)
 	}
 }
 
