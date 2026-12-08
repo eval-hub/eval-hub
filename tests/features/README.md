@@ -111,11 +111,11 @@ without them Ragas uses the evaluated model's endpoint and credential.
 ### ATIF scenario requirements
 
 The scenarios use `MODEL_URL`, `MODEL_NAME`, and `MODEL_AUTH_SECRET_REF`. The
-FVT requires `MODEL_AUTH_SECRET_REF` to be nonempty even when the model endpoint
-does not require authentication. They also require `MLFLOW_TRACKING_URI`. Test
-data is cloned from `eval-hub/eval-hub-contrib` at the pinned revision in the
-fixture; evaluation pods need GitHub access. Set `ATIF_TEST_DATA_GIT_REF` to
-override the revision.
+FVT requires `MODEL_AUTH_SECRET_REF` to name an existing Secret in the evaluation
+job's namespace, even when the model endpoint does not require authentication.
+They also require `MLFLOW_TRACKING_URI`. Test data is cloned from
+`eval-hub/eval-hub-contrib` at the pinned revision in the fixture; evaluation
+pods need GitHub access. Set `ATIF_TEST_DATA_GIT_REF` to override the revision.
 
 ### Local Server Mode (Default)
 
@@ -181,7 +181,10 @@ catalogs for runs against a model endpoint:
   seeded MLflow trace experiment. MTEB uses `MTEB_MODEL_NAME` when set, otherwise
   it defaults to `sentence-transformers/all-MiniLM-L6-v2`; the sample-limit
   scenario also verifies no-MLflow behavior, while the artifact scenario
-  (`@mlflow`) requires an available MLflow experiment.
+  (`@mlflow`) requires an available MLflow experiment. Both MTEB scenarios are
+  `@connected`: the adapter downloads the embedding model and task data from
+  Hugging Face at runtime, so evaluation pods need Hugging Face access or a
+  configured mirror.
 
 These selections do not change the provider catalogs. Individual catalog
 benchmarks can still be run through the opt-in [benchmark smoke suite](../benchmarks/README.md).

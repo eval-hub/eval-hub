@@ -885,6 +885,7 @@ Feature: Evaluation Jobs for Benchmark Providers
     When I send a DELETE request to "/api/v1/evaluations/jobs/{id}?hard_delete=true"
     Then the response code should be 204
 
+  @connected
   Scenario: Verifying results returned for Evaluation job - MTEB
     Given the service is running
     When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/evaluation_job_mteb_sample_limit.json"
@@ -910,6 +911,7 @@ Feature: Evaluation Jobs for Benchmark Providers
     When I send a DELETE request to "/api/v1/evaluations/jobs/{id}?hard_delete=true"
     Then the response code should be 204
 
+  @connected
   @mlflow
   Scenario: MTEB framework result files are uploaded to the benchmark MLflow run
     Given the service is running
