@@ -1343,7 +1343,7 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    metrics: [verify/accuracy, verify/stderr]
     tags: [coding, inspect-evals]
 
   # Mathematics
@@ -1373,7 +1373,13 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    metrics:
+      - expression_equivalance/accuracy
+      - expression_equivalance/stderr
+      - expression_exact_match/accuracy
+      - expression_exact_match/stderr
+      - expression_exact_match_sympy/accuracy
+      - expression_exact_match_sympy/stderr
     tags: [reasoning, math, inspect-evals]
 
   - id: inspect/aime2024
@@ -1386,7 +1392,7 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    metrics: [aime_scorer/accuracy, aime_scorer/stderr]
     tags: [reasoning, math, inspect-evals]
 
   - id: inspect/aime2025
@@ -1399,7 +1405,7 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    metrics: [aime_scorer/accuracy, aime_scorer/stderr]
     tags: [reasoning, math, inspect-evals]
 
   # Knowledge & reasoning
@@ -1461,7 +1467,8 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    # Per-subtask scores vary with the sampled categories.
+    metrics: [bbh_scorer/all, bbh_scorer/stderr]
     tags: [reasoning, inspect-evals]
 
   - id: inspect/arc
@@ -1487,7 +1494,7 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    metrics: [choice/accuracy, choice/stderr]
     tags: [reasoning, commonsense, inspect-evals]
 
   - id: inspect/winogrande
@@ -1500,7 +1507,7 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    metrics: [choice/accuracy, choice/stderr]
     tags: [reasoning, commonsense, inspect-evals]
 
   - id: inspect/truthfulqa
@@ -1513,7 +1520,7 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    metrics: [choice/accuracy, choice/stderr]
     tags: [knowledge, truthfulness, inspect-evals]
 
   - id: inspect/simpleqa
@@ -1526,7 +1533,7 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
+    metrics: [schema_tool_graded_scorer/accuracy, schema_tool_graded_scorer/stderr]
     tags: [knowledge, factuality, inspect-evals]
 
   # knowledge-reasoning-v1 supplies the text-only, single-grader scorer settings
