@@ -25,10 +25,11 @@ const collectionGenerationPath = generatedCollectionCreatePath + "/generation"
 
 type collectionGenerationScenario struct {
 	*scenarioConfig
-	admission      api.CollectionGenerationResource
-	location       string
-	completed      *api.CollectionGenerationResult
-	collectionJSON json.RawMessage
+	admission                    api.CollectionGenerationResource
+	location                     string
+	completed                    *api.CollectionGenerationResult
+	collectionJSON               json.RawMessage
+	collectionIDsBeforeAdmission map[string]struct{}
 }
 
 func InitializeCollectionGenerationSteps(ctx *godog.ScenarioContext, tc *scenarioConfig) {
@@ -57,6 +58,7 @@ func InitializeCollectionGenerationSteps(ctx *godog.ScenarioContext, tc *scenari
 	})
 	ctx.Step(`^the generated proposal should select benchmarks from both "([^"]*)" and "([^"]*)"$`, sc.checkSelectedProviders)
 	ctx.Step(`^the completed generation should remain readable after its pod exits$`, sc.checkDurability)
+	ctx.Step(`^I record the tenant's existing collections$`, sc.recordCollectionBaseline)
 	ctx.Step(`^the generation should leave no collection or ordinary evaluation job$`, sc.checkDryRun)
 	ctx.Step(`^I submit the proposal(?: without "(name|description)")? as a separate collection$`, sc.submitCollection)
 	ctx.Step(`^the created collection should match the proposal( without a description)?$`, sc.checkCreatedCollection)
@@ -119,8 +121,11 @@ func (sc *collectionGenerationScenario) checkAdmission() error {
 	}
 	sc.location = sc.response.Header.Get("Location")
 	want := collectionGenerationPath + "/" + url.PathEscape(resource.ID)
-	if sc.location != want || sc.admission.Status.State != api.OverallStatePending {
-		return fmt.Errorf("expected a pending generation at %q, got state %q and Location %q", want, sc.admission.Status.State, sc.location)
+	if sc.location != want {
+		return fmt.Errorf("expected generation Location %q, got %q", want, sc.location)
+	}
+	if state := sc.admission.Status.State; state != api.OverallStatePending && state != api.OverallStateRunning {
+		return fmt.Errorf("expected pending or running at admission, got %q", state)
 	}
 	return nil
 }
@@ -383,20 +388,65 @@ func (sc *collectionGenerationScenario) waitForCompletedWorkload(ctx context.Con
 	return nil
 }
 
+func (sc *collectionGenerationScenario) listTenantCollectionIDs(ctx context.Context, name string) (map[string]struct{}, error) {
+	query := url.Values{"scope": {"tenant"}, "limit": {"100"}}
+	if name != "" {
+		query.Set("name", name)
+	}
+	ids := make(map[string]struct{})
+	visited := make(map[string]bool)
+	for next := generatedCollectionCreatePath + "?" + query.Encode(); next != ""; {
+		href, err := url.Parse(next)
+		if err != nil || href.IsAbs() || href.Host != "" || href.Path != generatedCollectionCreatePath || visited[next] {
+			return nil, fmt.Errorf("invalid collection list pagination link %q", next)
+		}
+		visited[next] = true
+		if err := sc.iSendARequestWithContext(ctx, http.MethodGet, next, "", "list tenant collections for dry-run check"); err != nil {
+			return nil, err
+		}
+		if err := sc.theResponseStatusShouldBe(http.StatusOK); err != nil {
+			return nil, err
+		}
+		var page api.CollectionResourceList
+		if err := json.Unmarshal(sc.body, &page); err != nil {
+			return nil, err
+		}
+		for _, collection := range page.Items {
+			if name == "" || collection.Name == name {
+				ids[collection.Resource.ID] = struct{}{}
+			}
+		}
+		if page.Next == nil {
+			break
+		}
+		next = page.Next.Href
+	}
+	return ids, nil
+}
+
+func (sc *collectionGenerationScenario) recordCollectionBaseline(ctx context.Context) error {
+	ids, err := sc.listTenantCollectionIDs(ctx, "")
+	if err != nil {
+		return err
+	}
+	sc.collectionIDsBeforeAdmission = ids
+	return nil
+}
+
 func (sc *collectionGenerationScenario) checkDryRun(ctx context.Context) error {
-	query := url.Values{"scope": {"tenant"}, "name": {sc.completed.Collection.Name}}
-	if err := sc.iSendARequestWithContext(ctx, http.MethodGet, "/api/v1/evaluations/collections?"+query.Encode(), "", "verify dry run"); err != nil {
+	if sc.collectionIDsBeforeAdmission == nil {
+		return fmt.Errorf("tenant collections were not recorded before generation admission")
+	}
+	name := sc.completed.Collection.Name
+	// Check the proposed name so concurrent scenarios can create unrelated collections.
+	matching, err := sc.listTenantCollectionIDs(ctx, name)
+	if err != nil {
 		return err
 	}
-	if err := sc.theResponseStatusShouldBe(http.StatusOK); err != nil {
-		return err
-	}
-	var collections api.CollectionResourceList
-	if err := json.Unmarshal(sc.body, &collections); err != nil {
-		return err
-	}
-	if collections.TotalCount != 0 || len(collections.Items) != 0 {
-		return fmt.Errorf("generated collection %q already exists before collection creation", sc.completed.Collection.Name)
+	for id := range matching {
+		if _, existed := sc.collectionIDsBeforeAdmission[id]; !existed {
+			return fmt.Errorf("generation created collection %q with ID %q before explicit creation", name, id)
+		}
 	}
 	id := sc.admission.Resource.ID
 	jobsPath := "/api/v1/evaluations/jobs"

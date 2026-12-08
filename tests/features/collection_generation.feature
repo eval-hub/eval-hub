@@ -35,6 +35,7 @@ Feature: Collection generation
 
     @positive
     Scenario: Generate with default options and create the proposal separately
+      Given I record the tenant's existing collections
       When I submit a collection generation request with:
         """
         {"evaluation_goal":"  Assess grade-school math reasoning  "}
