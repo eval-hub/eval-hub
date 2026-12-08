@@ -41,6 +41,20 @@ const (
 	envGitSubPath = "TEST_DATA_GIT_SUBPATH"
 
 	defaultTimeout = 10 * time.Minute
+
+	// S3 test-data download tuning (RHAI-139166). The AWS transfer manager
+	// buffers one slice of PartSizeBytes per in-flight async write (its writer
+	// queue holds up to 64 jobs) plus one per download worker (Concurrency), so
+	// peak init-container memory is roughly (64 + Concurrency) * PartSizeBytes.
+	// The SDK defaults (8 MiB part size, 5 workers) allow a ~552 MiB peak that
+	// OOMKills the init container's 512Mi limit while staging ~1 GB offline
+	// bundles. Pinning a 1 MiB part size with 2 workers bounds the peak at
+	// ~66 MiB regardless of bundle size, so the 512Mi limit can stage any test
+	// data up to the test-data volume size. PartSizeBytes is only the S3 range
+	// size for downloads (the 5 MiB minimum applies to uploads), so a small
+	// value is valid here.
+	s3DownloadPartSizeBytes = 1 << 20 // 1 MiB download range / write slice
+	s3DownloadConcurrency   = 2       // parallel range downloads
 )
 
 func resolveInitTimeout() (time.Duration, error) {
@@ -94,6 +108,19 @@ func run() error {
 	return d.runS3()
 }
 
+// s3TransferManagerOptions keeps the staging download bounded to the
+// s3Download* memory budget (see the constants above and RHAI-139166).
+func s3TransferManagerOptions(o *transfermanager.Options) {
+	o.PartSizeBytes = s3DownloadPartSizeBytes
+	o.Concurrency = s3DownloadConcurrency
+}
+
+// newS3TransferManager builds the transfer manager used to stage test data with
+// the bounded-memory options above.
+func newS3TransferManager(client *s3.Client) *transfermanager.Client {
+	return transfermanager.New(client, s3TransferManagerOptions)
+}
+
 // runS3 downloads test data from S3 into destDir.
 func (d downloader) runS3() error {
 	bucket := strings.TrimSpace(d.source.S3.Bucket)
@@ -138,7 +165,7 @@ func (d downloader) runS3() error {
 			options.UsePathStyle = true
 		}
 	})
-	tm := transfermanager.New(client)
+	tm := newS3TransferManager(client)
 
 	if err := os.MkdirAll(d.destDir, 0o750); err != nil {
 		return fmt.Errorf("create dest dir: %w", err)
