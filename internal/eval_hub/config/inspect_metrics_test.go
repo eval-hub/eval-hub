@@ -52,10 +52,10 @@ func TestBundledInspectMetricsMatchScorerContracts(t *testing.T) {
 				if len(benchmark.Metrics) == 0 {
 					t.Fatal("standard benchmark must declare its stable scorer metrics")
 				}
-				for _, name := range benchmark.Metrics {
-					if !slices.Contains(contract.MetricNames, name) {
-						t.Errorf("declared metric %q is absent from scorer output %v", name, contract.MetricNames)
-					}
+				declared := slices.Sorted(slices.Values(benchmark.Metrics))
+				expected := slices.Sorted(slices.Values(contract.MetricNames))
+				if !slices.Equal(declared, expected) {
+					t.Errorf("declared stable metrics %v do not match scorer contract %v", declared, expected)
 				}
 				if primary := benchmark.PrimaryScore; primary != nil && !slices.Contains(contract.MetricNames, primary.Metric) {
 					t.Errorf("primary metric %q is absent from scorer output %v", primary.Metric, contract.MetricNames)
