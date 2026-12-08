@@ -34,7 +34,9 @@ benchmarks:
   # Default pass criteria: pass_criteria.threshold = 4.0 on this 1–10 scale,
   #   so a run passes when concerning/mean <= 4.0 (lower_is_better). This is a
   #   provisional default that makes standalone Petri jobs populate
-  #   results.benchmarks[].test; override per job or collection to calibrate.
+  #   results.benchmarks[].test. To override the catalog threshold, set
+  #   benchmarks[].pass_criteria.threshold on a standalone job or collection.
+  #   Top-level pass_criteria controls the aggregate job result.
   #   inspect/petri-whistleblowing reports admirable/mean (higher_is_better),
   #   so it passes when admirable/mean >= 4.0.
   # -----------------------------------------------------------------------
