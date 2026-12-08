@@ -85,9 +85,9 @@ func TestNewModelProxy_ExplicitRetryConfigIsWired(t *testing.T) {
 	// elapsed time distinguishes the configured 1s base backoff (waits of
 	// 1s and 2s, ~3s total) from both the default (5s + 10s = 15s) and an
 	// ignored/zero backoff (~0s).
-	var requestCount int32
+	arrivals := make(chan time.Time, 8)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&requestCount, 1)
+		arrivals <- time.Now()
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer upstream.Close()
@@ -124,8 +124,16 @@ func TestNewModelProxy_ExplicitRetryConfigIsWired(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 after retries exhausted, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := atomic.LoadInt32(&requestCount); got != 3 {
+	if got := len(arrivals); got != 3 {
 		t.Fatalf("expected 3 attempts (1 initial + 2 configured retries), got %d", got)
+	}
+	previous := <-arrivals
+	for _, want := range []time.Duration{time.Second, 2 * time.Second} {
+		next := <-arrivals
+		if got := next.Sub(previous); got < want || got > want+time.Second {
+			t.Fatalf("upstream attempt spaced by %v, expected about %v", got, want)
+		}
+		previous = next
 	}
 	// The configured 1s base produces waits of 1s and 2s (~3s total): well
 	// above an ignored or zero backoff, and well below the default
@@ -211,6 +219,16 @@ func TestNewModelProxy_RejectsOverflowingRetryBackoff(t *testing.T) {
 	}
 }
 
+type readDeadlineRecorder struct {
+	http.ResponseWriter
+	deadline time.Time
+}
+
+func (w *readDeadlineRecorder) SetReadDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(deadline)
+}
+
 func TestNewModelProxy_StalledUploadAbortsAtReadDeadline(t *testing.T) {
 	// Regression test through the real HTTP handler: Go's HTTP/1 server
 	// body holds a mutex while reading, so the retry transport's timeout
@@ -242,7 +260,14 @@ func TestNewModelProxy_StalledUploadAbortsAtReadDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newModelProxy: %v", err)
 	}
-	sidecar := httptest.NewServer(handler)
+	const timeout = 300 * time.Millisecond
+	deadlineOffsets := make(chan time.Duration, 1)
+	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		started := time.Now()
+		recorder := &readDeadlineRecorder{ResponseWriter: w}
+		handler.ServeHTTP(recorder, req)
+		deadlineOffsets <- recorder.deadline.Sub(started)
+	}))
 	defer sidecar.Close()
 
 	// Stalled upload: a few bytes arrive immediately, the rest never
@@ -273,6 +298,9 @@ func TestNewModelProxy_StalledUploadAbortsAtReadDeadline(t *testing.T) {
 	// The handler must respond at the ~300ms budget. The 1s bound keeps
 	// ample margin for CI scheduling while still catching a read deadline
 	// materially longer than the configured budget (e.g. 1.5s).
+	if offset := <-deadlineOffsets; offset < timeout || offset > timeout+100*time.Millisecond {
+		t.Fatalf("configured read deadline offset = %v, want %v", offset, timeout)
+	}
 	if elapsed > time.Second {
 		t.Fatalf("the handler must respond at the ~300ms read deadline, took %v", elapsed)
 	}

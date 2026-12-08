@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/shared"
 	"github.com/google/uuid"
 )
 
@@ -105,12 +106,16 @@ func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *s
 		// sidecar server sets no request deadline, so this is the only
 		// bound on how long the retry loop can wait before returning
 		// the upstream response to the adapter.
+		budget := client.Timeout
+		if budget <= 0 {
+			budget = shared.DefaultModelHTTPTimeout
+		}
 		transport = &retryRoundTripper{
 			inner:       transport,
 			maxAttempts: retryMaxAttempts,
 			baseBackoff: retryBaseBackoff,
 			maxBodyBits: defaultMaxRetryBodyBytes,
-			totalBudget: client.Timeout,
+			totalBudget: budget,
 			logger:      logger,
 		}
 	}
@@ -535,7 +540,7 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	if req.Body != nil && req.Body != http.NoBody {
 		if req.ContentLength > t.maxBodyBits {
 			// Known to exceed the cap — stream through without buffering.
-			return t.inner.RoundTrip(req)
+			return t.forwardOnce(req, deadline)
 		}
 		readCtx, cancelRead := context.WithCancel(req.Context())
 		if !deadline.IsZero() {
