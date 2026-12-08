@@ -1118,9 +1118,19 @@ func resolveEvalHubServiceIP(cfg *jobConfig) string {
 	return lookupIPv4(u.Hostname())
 }
 
-// thisPodIPv4 returns the IPv4 of the current pod. POD_IP (downward API) wins;
-// otherwise parse the kubelet-managed /etc/hosts entry for this hostname.
-func thisPodIPv4() string {
+// Resolution seams. Both lookups read machine-dependent state — thisPodIPv4
+// falls back to this host's own /etc/hosts entry, and lookupIPv4 asks the local
+// resolver — so their answers differ between a laptop, a CI runner and a pod.
+// Tests pin the seam instead of asserting whatever the machine reports;
+// production always uses the *Default implementations.
+var (
+	thisPodIPv4 = thisPodIPv4Default
+	lookupIPv4  = lookupIPv4Default
+)
+
+// thisPodIPv4Default returns the IPv4 of the current pod. POD_IP (downward API)
+// wins; otherwise parse the kubelet-managed /etc/hosts entry for this hostname.
+func thisPodIPv4Default() string {
 	if ip := ipv4String(os.Getenv("POD_IP")); ip != "" {
 		return ip
 	}
@@ -1187,7 +1197,7 @@ func resolveModelServiceHostAlias(modelURL string) (host, ip string) {
 // degraded CoreDNS cannot stall the job-create loop for the full resolver wait.
 const lookupIPv4Timeout = 2 * time.Second
 
-func lookupIPv4(host string) string {
+func lookupIPv4Default(host string) string {
 	host = strings.TrimSpace(host)
 	if host == "" {
 		return ""

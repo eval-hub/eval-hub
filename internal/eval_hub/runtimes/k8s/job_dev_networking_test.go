@@ -103,6 +103,26 @@ func TestBuildJobHostAliases(t *testing.T) {
 	})
 }
 
+// stubThisPodIPv4 pins the pod-IP seam for one test and restores it afterwards.
+// thisPodIPv4() falls back to /etc/hosts, so a machine (or CI runner) that maps
+// its own hostname would otherwise decide which branch runs.
+func stubThisPodIPv4(t *testing.T, ip string) {
+	t.Helper()
+	previous := thisPodIPv4
+	thisPodIPv4 = func() string { return ip }
+	t.Cleanup(func() { thisPodIPv4 = previous })
+}
+
+// stubLookupIPv4 pins the DNS seam for one test and restores it afterwards.
+// lookupIPv4() asks the local resolver, which only answers for names the
+// machine's /etc/hosts or DNS server knows about.
+func stubLookupIPv4(t *testing.T, ip string) {
+	t.Helper()
+	previous := lookupIPv4
+	lookupIPv4 = func(string) string { return ip }
+	t.Cleanup(func() { lookupIPv4 = previous })
+}
+
 // TestCreateBenchmarkResourcesSkipsNetworkPolicyInDevMode covers the
 // EVALHUB_DISABLE_JOB_NETWORK_POLICY branch: Kind/dev must still create the Job
 // (with callback HostAliases) but no per-execution NetworkPolicy.
@@ -110,7 +130,9 @@ func TestCreateBenchmarkResourcesSkipsNetworkPolicyInDevMode(t *testing.T) {
 	t.Setenv(envDisableJobNetworkPolicy, "true")
 	t.Setenv(evalHubInstanceNameEnv, "evalhub")
 	t.Setenv("EVALHUB_SERVICE_HOST", "10.96.0.50")
-	t.Setenv("POD_IP", "")
+	// Dev mode prefers this pod's IP over the ClusterIP, so pin the pod-IP
+	// resolver empty to assert the SERVICE_HOST fallback deterministically.
+	stubThisPodIPv4(t, "")
 
 	providerID := "provider-1"
 	evaluation := sampleEvaluation(providerID)
@@ -145,10 +167,14 @@ func TestCreateBenchmarkResourcesSkipsNetworkPolicyInDevMode(t *testing.T) {
 }
 
 // TestResolveEvalHubServiceIPGuards covers the fallback chain: no config, no
-// instance name, no SERVICE_HOST, empty/invalid evalHubURL, and the DNS lookup.
+// instance name, no SERVICE_HOST, empty/invalid evalHubURL, and the hostname lookup.
 func TestResolveEvalHubServiceIPGuards(t *testing.T) {
 	t.Setenv(envDisableJobNetworkPolicy, "")
 	t.Setenv("EVALHUB_SERVICE_HOST", "")
+	// Pin both seams: thisPodIPv4() reads this host's /etc/hosts entry and
+	// lookupIPv4() asks the local resolver, so neither answer is portable.
+	stubThisPodIPv4(t, "")
+	stubLookupIPv4(t, "10.99.0.9")
 
 	if got := resolveEvalHubServiceIP(nil); got != "" {
 		t.Fatalf("nil cfg = %q, want empty", got)
@@ -164,19 +190,22 @@ func TestResolveEvalHubServiceIPGuards(t *testing.T) {
 	if got := resolveEvalHubServiceIP(cfg); got != "" {
 		t.Fatalf("unparseable evalHubURL = %q, want empty", got)
 	}
-	cfg.evalHubURL = "https://localhost:8080"
-	if got := resolveEvalHubServiceIP(cfg); got != "127.0.0.1" {
-		t.Fatalf("DNS fallback = %q, want 127.0.0.1", got)
+	cfg.evalHubURL = "https://evalhub.example:8080"
+	if got := resolveEvalHubServiceIP(cfg); got != "10.99.0.9" {
+		t.Fatalf("evalHubURL hostname lookup = %q, want the resolved 10.99.0.9", got)
 	}
 }
 
-// TestLookupIPv4ResolvesName covers the resolver path (not just literal IPs).
+// TestLookupIPv4ResolvesName covers the real resolver path (not just literal
+// IPs) through lookupIPv4Default. Whether "localhost" answers depends on the
+// machine's /etc/hosts, systemd-resolved or the runner image, so the negative
+// case is the hard assertion and a resolved "localhost" must be 127.0.0.1.
 func TestLookupIPv4ResolvesName(t *testing.T) {
-	if got := lookupIPv4("localhost"); got != "127.0.0.1" {
-		t.Skipf("lookupIPv4(localhost) = %q; resolver unavailable in this environment", got)
+	if got := lookupIPv4Default("localhost"); got != "" && got != "127.0.0.1" {
+		t.Fatalf("lookupIPv4Default(localhost) = %q, want 127.0.0.1 or empty", got)
 	}
-	if got := lookupIPv4("no-such-host.invalid"); got != "" {
-		t.Fatalf("lookupIPv4(no-such-host.invalid) = %q, want empty", got)
+	if got := lookupIPv4Default("no-such-host.invalid"); got != "" {
+		t.Fatalf("lookupIPv4Default(no-such-host.invalid) = %q, want empty", got)
 	}
 }
 

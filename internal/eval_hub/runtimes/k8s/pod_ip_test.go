@@ -6,23 +6,26 @@ import (
 
 func TestThisPodIPv4FromPOD_IPEnv(t *testing.T) {
 	t.Setenv("POD_IP", "10.244.0.42")
-	if got := thisPodIPv4(); got != "10.244.0.42" {
-		t.Fatalf("thisPodIPv4() = %q, want 10.244.0.42", got)
+	if got := thisPodIPv4Default(); got != "10.244.0.42" {
+		t.Fatalf("thisPodIPv4Default() = %q, want 10.244.0.42", got)
 	}
 }
 
 func TestResolveModelServiceHostAliasOnlyInCluster(t *testing.T) {
-	host, ip := resolveModelServiceHostAlias("https://llm.apps.example.com/v1")
-	if host != "" || ip != "" {
+	// External endpoints are never pinned, even when they do resolve.
+	stubLookupIPv4(t, "203.0.113.7")
+	if host, ip := resolveModelServiceHostAlias("https://llm.apps.example.com/v1"); host != "" || ip != "" {
 		t.Fatalf("external model URL should not pin HostAlias, got host=%q ip=%q", host, ip)
 	}
-	// Without cluster DNS the in-cluster lookup yields no IP, so both sides stay empty.
-	host, ip = resolveModelServiceHostAlias("https://model.tenant.svc.cluster.local:8080/v1")
-	if host != "" || ip != "" {
-		// Only assert shape when local CoreDNS happens to resolve the name.
-		if host != "model.tenant.svc.cluster.local" || ip == "" {
-			t.Fatalf("unexpected HostAlias pin host=%q ip=%q", host, ip)
-		}
+	stubLookupIPv4(t, "10.244.0.7")
+	host, ip := resolveModelServiceHostAlias("https://model.tenant.svc.cluster.local:8080/v1")
+	if host != "model.tenant.svc.cluster.local" || ip != "10.244.0.7" {
+		t.Fatalf("in-cluster model URL pin = (%q, %q), want (model.tenant.svc.cluster.local, 10.244.0.7)", host, ip)
+	}
+	// An unresolvable in-cluster name pins nothing rather than a half-built alias.
+	stubLookupIPv4(t, "")
+	if host, ip := resolveModelServiceHostAlias("https://model.tenant.svc.cluster.local:8080/v1"); host != "" || ip != "" {
+		t.Fatalf("unresolvable in-cluster model URL pin = (%q, %q), want empty", host, ip)
 	}
 }
 
@@ -39,14 +42,14 @@ func TestJobDevDNSConfigGated(t *testing.T) {
 }
 
 func TestLookupIPv4PassthroughAndEmpty(t *testing.T) {
-	if got := lookupIPv4("10.96.0.1"); got != "10.96.0.1" {
-		t.Fatalf("lookupIPv4(literal) = %q, want 10.96.0.1", got)
+	if got := lookupIPv4Default("10.96.0.1"); got != "10.96.0.1" {
+		t.Fatalf("lookupIPv4Default(literal) = %q, want 10.96.0.1", got)
 	}
-	if got := lookupIPv4(""); got != "" {
-		t.Fatalf("lookupIPv4(empty) = %q, want empty", got)
+	if got := lookupIPv4Default(""); got != "" {
+		t.Fatalf("lookupIPv4Default(empty) = %q, want empty", got)
 	}
-	if got := lookupIPv4("::1"); got != "" {
-		t.Fatalf("lookupIPv4(::1) = %q, want empty", got)
+	if got := lookupIPv4Default("::1"); got != "" {
+		t.Fatalf("lookupIPv4Default(::1) = %q, want empty", got)
 	}
 }
 
@@ -72,13 +75,10 @@ func TestResolveEvalHubServiceIPPrefersClusterIPByDefault(t *testing.T) {
 
 func TestResolveEvalHubServiceIPFallsBackToServiceHost(t *testing.T) {
 	t.Setenv("EVALHUB_DISABLE_JOB_NETWORK_POLICY", "true")
-	t.Setenv("POD_IP", "")
 	t.Setenv("EVALHUB_SERVICE_HOST", "10.96.0.50")
-	// If this machine's /etc/hosts maps os.Hostname() to an IP, thisPodIPv4
-	// wins; skip rather than flake.
-	if ip := thisPodIPv4(); ip != "" {
-		t.Skipf("thisPodIPv4()=%s from local /etc/hosts; cannot assert SERVICE_HOST fallback", ip)
-	}
+	// Pin the pod-IP resolver empty instead of skipping: thisPodIPv4() would
+	// otherwise report whatever /etc/hosts says about this machine's hostname.
+	stubThisPodIPv4(t, "")
 	cfg := &jobConfig{evalHubInstanceName: "evalhub"}
 	if got := resolveEvalHubServiceIP(cfg); got != "10.96.0.50" {
 		t.Fatalf("resolveEvalHubServiceIP() = %q, want SERVICE_HOST 10.96.0.50", got)
