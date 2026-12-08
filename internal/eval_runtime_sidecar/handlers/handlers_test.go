@@ -198,6 +198,70 @@ func TestNewModelProxy_RejectsOverflowingRetryBackoff(t *testing.T) {
 	}
 }
 
+func TestNewModelProxy_StalledUploadAbortsAtReadDeadline(t *testing.T) {
+	// Regression test through the real HTTP handler: Go's HTTP/1 server
+	// body holds a mutex while reading, so the retry transport's timeout
+	// path cannot unblock a stalled upload by closing the body (Close
+	// waits for the same mutex). The server-side read deadline set by
+	// newModelProxy makes the blocked read return at the budget, so the
+	// handler responds instead of hanging. The io.Pipe-based transport
+	// tests cannot catch this because a pipe Close unblocks its reader.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	retries := 3
+	backoff := 1
+	cfg := &config.Config{
+		Sidecar: &config.SidecarConfig{
+			Model: &config.SidecarModelConfig{
+				URL:                 upstream.URL,
+				InsecureSkipVerify:  true,
+				AuthSecretMountPath: t.TempDir(),
+				HTTPTimeout:         300 * time.Millisecond,
+				RetryMaxAttempts:    &retries,
+				RetryBackoffSeconds: &backoff,
+			},
+		},
+	}
+	handler, err := newModelProxy(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("newModelProxy: %v", err)
+	}
+	sidecar := httptest.NewServer(handler)
+	defer sidecar.Close()
+
+	// Stalled upload: a few bytes arrive immediately, the rest never
+	// does within the test window. io.Pipe writes block until read, so
+	// all writes happen in a goroutine.
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = pw.Write([]byte(`{"prompt":"hello"`))
+		time.Sleep(5 * time.Second) // far beyond the 300ms budget
+		_ = pw.Close()
+	}()
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	start := time.Now()
+	resp, err := client.Post(sidecar.URL+"/v1/completions", "application/json", pr)
+	elapsed := time.Since(start)
+	_ = pw.Close()
+
+	if err != nil {
+		t.Fatalf("the handler must respond at the read deadline instead of hanging, got client error after %v: %v", elapsed, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	// The stalled upload aborts at the budget; the reverse proxy
+	// synthesizes a 502 for the failed forward.
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 from the aborted upload, got %d", resp.StatusCode)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("the handler must respond at the ~300ms budget, took %v", elapsed)
+	}
+}
+
 func TestNew(t *testing.T) {
 	logger := slog.Default()
 

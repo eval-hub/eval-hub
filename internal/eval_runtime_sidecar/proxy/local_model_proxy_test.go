@@ -511,6 +511,60 @@ func TestJobInfoCacheRejectsOverflowingRetryBackoff(t *testing.T) {
 	}
 }
 
+func TestLocalModelProxy_StalledUploadAbortsAtReadDeadline(t *testing.T) {
+	// Regression test through the real HTTP handler: the server-side read
+	// deadline set by the local proxy handler lets the retry transport's
+	// timeout path unblock a stalled upload (a real HTTP/1 server body
+	// cannot be unblocked by Close alone, which waits for the read mutex).
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	jobsDir := t.TempDir()
+	writeJobInfo(t, jobsDir, "job-stall", `{
+		"model": {
+			"url": "`+upstream.URL+`",
+			"http_timeout": 300000000,
+			"retry_max_attempts": 3,
+			"retry_backoff_seconds": 1
+		}
+	}`)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cache := NewJobInfoCache(jobsDir, DefaultJobCacheTTL, logger)
+	p := NewLocalModelReverseProxy(cache, logger)
+	sidecar := httptest.NewServer(p)
+	defer sidecar.Close()
+
+	// Stalled upload: a few bytes arrive immediately, the rest never does
+	// within the test window. io.Pipe writes block until read, so all
+	// writes happen in a goroutine.
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = pw.Write([]byte(`{"prompt":"hello"`))
+		time.Sleep(5 * time.Second) // far beyond the 300ms budget
+		_ = pw.Close()
+	}()
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	start := time.Now()
+	resp, err := client.Post(sidecar.URL+"/model/job-stall/v1/completions", "application/json", pr)
+	elapsed := time.Since(start)
+	_ = pw.Close()
+
+	if err != nil {
+		t.Fatalf("the handler must respond at the read deadline instead of hanging, got client error after %v: %v", elapsed, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 from the aborted upload, got %d", resp.StatusCode)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("the handler must respond at the ~300ms budget, took %v", elapsed)
+	}
+}
+
 func TestLocalModelProxy_HTTPSWithoutCACertFails(t *testing.T) {
 	t.Parallel()
 

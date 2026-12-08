@@ -9,6 +9,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // ParseLocalModelPath extracts the job-id and remaining path from a /model/<job-id>/<path>
@@ -120,6 +121,16 @@ func NewLocalModelReverseProxy(cache *JobInfoCache, logger *slog.Logger) http.Ha
 			jobID:     jobID,
 			client:    jobClient,
 		})
+		// Set a server-side read deadline before the per-job retry
+		// transport starts buffering the request body. Go's HTTP/1 server
+		// body holds a mutex while reading, so the transport's timeout
+		// path cannot unblock a stalled upload by closing the body — Close
+		// waits for the same mutex. The deadline makes the blocked read
+		// return at the job's HTTP timeout (the same value bounds the
+		// retry loop), releasing the mutex so the timeout branch proceeds.
+		if _, ok := jobClient.Transport.(*retryRoundTripper); ok && jobClient.Timeout > 0 {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(jobClient.Timeout))
+		}
 		// Every /model/<job-id> request targets the job's primary model URL,
 		// so mark it primary-route. The per-job retry transport (built from
 		// the job's retry settings) reads this unexported key to decide
