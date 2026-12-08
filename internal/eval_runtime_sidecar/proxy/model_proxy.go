@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -406,6 +407,10 @@ func (b *bodyReadCloser) Close() error               { return b.original.Close()
 // returns when response headers arrive; the reverse proxy still needs the
 // context to read the body, so cancelling immediately would truncate
 // successful responses, especially streamed completions.
+type responseReadError struct{ err error }
+
+func (r responseReadError) Read([]byte) (int, error) { return 0, r.err }
+
 type contextBodyCloser struct {
 	io.ReadCloser
 	cancel context.CancelFunc
@@ -550,16 +555,30 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 			// Exceeds the cap — reassemble what was read with the remaining
 			// stream and forward once without retry. The bodyReadCloser
 			// ensures the original body is closed after the single forward.
-			req.Body = &bodyReadCloser{
+			forwardReq := req.WithContext(req.Context())
+			forwardReq.Body = &bodyReadCloser{
 				reader:   io.MultiReader(bytes.NewReader(body), req.Body),
 				original: req.Body,
 			}
 			t.logger.Warn("request body exceeds retry buffer, forwarding without retry",
 				"size_bytes", len(body), "limit_bytes", t.maxBodyBits,
 				"request_id", getOrCreateRequestID(req))
-			return t.forwardOnce(req, deadline)
+			return t.forwardOnce(forwardReq, deadline)
 		}
 		_ = req.Body.Close() // best-effort close of fully-read body
+	}
+
+	// Stored completions can create durable upstream state. Forward these
+	// once, along with bodies whose storage setting we cannot determine.
+	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/chat/completions") && len(body) > 0 {
+		var options struct {
+			Store bool `json:"store"`
+		}
+		if json.Unmarshal(body, &options) != nil || options.Store {
+			forwardReq := req.WithContext(req.Context())
+			forwardReq.Body = io.NopCloser(bytes.NewReader(body))
+			return t.forwardOnce(forwardReq, deadline)
+		}
 	}
 
 	var resp *http.Response
@@ -640,11 +659,6 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 				"of", t.maxAttempts,
 				"wait", wait.String())
 		}
-		// Replay the buffered body for every attempt.
-		if body != nil {
-			req.Body = io.NopCloser(bytes.NewReader(body))
-		}
-
 		// Apply the remaining budget to this attempt so the total time
 		// (all attempts plus waits) stays within the documented limit.
 		// Without this, a retry that starts late in the budget could
@@ -673,6 +687,12 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 			attemptReq = req.WithContext(attemptCtx)
 		}
 
+		if body != nil {
+			if attemptReq == req {
+				attemptReq = req.WithContext(req.Context())
+			}
+			attemptReq.Body = io.NopCloser(bytes.NewReader(body))
+		}
 		resp, err = t.inner.RoundTrip(attemptReq)
 		// Do NOT cancel the attempt context here: RoundTrip returns when
 		// response headers arrive, and the reverse proxy still needs the
@@ -754,7 +774,8 @@ func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 			drained, drainErr := io.ReadAll(limited)
 			if drainErr != nil {
 				_ = resp.Body.Close()
-				return nil, fmt.Errorf("retry: drain response body: %w", drainErr)
+				resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(drained), responseReadError{drainErr}))
+				return resp, nil
 			}
 			if len(drained) > int(t.maxBodyBits) {
 				// Exceeds the preserve cap: reassemble the buffered prefix

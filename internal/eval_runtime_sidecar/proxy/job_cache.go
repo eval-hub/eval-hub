@@ -32,6 +32,7 @@ const (
 type jobCacheEntry struct {
 	target     *url.URL
 	httpClient *http.Client
+	transport  http.RoundTripper
 	cleanAfter time.Time
 }
 
@@ -69,10 +70,18 @@ func NewJobInfoCache(jobsDir string, ttl time.Duration, logger *slog.Logger) *Jo
 // Loads from the filesystem on cache miss. Cached entries are served
 // indefinitely; cleanAfter is only a hint for future passive sweep.
 func (c *JobInfoCache) Get(jobID string) (*url.URL, *http.Client, error) {
+	entry, err := c.getEntry(jobID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return entry.target, entry.httpClient, nil
+}
+
+func (c *JobInfoCache) getEntry(jobID string) (*jobCacheEntry, error) {
 	c.mu.RLock()
 	if entry, ok := c.entries[jobID]; ok {
 		c.mu.RUnlock()
-		return entry.target, entry.httpClient, nil
+		return entry, nil
 	}
 	c.mu.RUnlock()
 
@@ -80,17 +89,17 @@ func (c *JobInfoCache) Get(jobID string) (*url.URL, *http.Client, error) {
 	defer c.mu.Unlock()
 
 	if entry, ok := c.entries[jobID]; ok {
-		return entry.target, entry.httpClient, nil
+		return entry, nil
 	}
 
 	entry, err := c.loadEntry(jobID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	entry.cleanAfter = c.now().Add(c.ttl)
 	c.entries[jobID] = entry
 	c.logger.Info("Loaded job info into cache", "job_id", jobID, "target", entry.target.String())
-	return entry.target, entry.httpClient, nil
+	return entry, nil
 }
 
 func (c *JobInfoCache) loadEntry(jobID string) (*jobCacheEntry, error) {
@@ -176,9 +185,10 @@ func (c *JobInfoCache) loadEntry(jobID string) (*jobCacheEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid model retry config for %q: %w", jobID, err)
 	}
+	var transport http.RoundTripper = &roundTripperFromClient{client: httpClient}
 	if retryAttempts > 0 {
-		httpClient.Transport = &retryRoundTripper{
-			inner:       httpClient.Transport,
+		transport = &retryRoundTripper{
+			inner:       transport,
 			maxAttempts: retryAttempts,
 			baseBackoff: retryBackoff,
 			maxBodyBits: defaultMaxRetryBodyBytes,
@@ -190,6 +200,7 @@ func (c *JobInfoCache) loadEntry(jobID string) (*jobCacheEntry, error) {
 	return &jobCacheEntry{
 		target:     target,
 		httpClient: httpClient,
+		transport:  transport,
 	}, nil
 }
 

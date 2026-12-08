@@ -353,13 +353,13 @@ func TestLocalModelProxyRetriesTransientModelErrors(t *testing.T) {
 	// 2 retries with a 1s base backoff, not the defaults (3 / 5s). The
 	// upstream succeeds on the third call under either setting, so the
 	// behavioral assertions alone cannot detect ignored overrides.
-	_, client, err := cache.Get("job-retry")
+	entry, err := cache.getEntry("job-retry")
 	if err != nil {
 		t.Fatalf("cache.Get: %v", err)
 	}
-	rt, ok := client.Transport.(*retryRoundTripper)
+	rt, ok := entry.transport.(*retryRoundTripper)
 	if !ok {
-		t.Fatalf("transport = %T, want *retryRoundTripper", client.Transport)
+		t.Fatalf("transport = %T, want *retryRoundTripper", entry.transport)
 	}
 	if rt.maxAttempts != 2 {
 		t.Fatalf("maxAttempts = %d, want 2 (explicit override)", rt.maxAttempts)
@@ -425,13 +425,13 @@ func TestLocalModelProxyDefaultRetryWhenUnset(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cache := NewJobInfoCache(jobsDir, DefaultJobCacheTTL, logger)
 
-	_, client, err := cache.Get("job-default-retry")
+	entry, err := cache.getEntry("job-default-retry")
 	if err != nil {
 		t.Fatalf("cache.Get: %v", err)
 	}
-	rt, ok := client.Transport.(*retryRoundTripper)
+	rt, ok := entry.transport.(*retryRoundTripper)
 	if !ok {
-		t.Fatalf("transport = %T, want *retryRoundTripper (default retry on)", client.Transport)
+		t.Fatalf("transport = %T, want *retryRoundTripper (default retry on)", entry.transport)
 	}
 	if rt.maxAttempts != 3 {
 		t.Fatalf("maxAttempts = %d, want 3 (default)", rt.maxAttempts)
@@ -591,5 +591,32 @@ func TestLocalModelProxy_HTTPSWithoutCACertFails(t *testing.T) {
 
 	if rw.Code != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502 (HTTPS without matching CA cert should fail)", rw.Code)
+	}
+}
+
+func TestLocalModelProxySharesRetryCountAcrossRedirect(t *testing.T) {
+	var initial, redirected atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirected" {
+			redirected.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if initial.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		http.Redirect(w, r, "/redirected", http.StatusFound)
+	}))
+	defer upstream.Close()
+
+	jobsDir := t.TempDir()
+	writeJobInfo(t, jobsDir, "job-redirect", `{"model":{"url":"`+upstream.URL+`","retry_max_attempts":1,"retry_backoff_seconds":0}}`)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	handler := NewLocalModelReverseProxy(NewJobInfoCache(jobsDir, DefaultJobCacheTTL, logger), logger)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/model/job-redirect/v1/models", nil))
+	if response.Code != http.StatusServiceUnavailable || initial.Load() != 2 || redirected.Load() != 1 {
+		t.Fatalf("status = %d, initial calls = %d, redirected calls = %d", response.Code, initial.Load(), redirected.Load())
 	}
 }

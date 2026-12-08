@@ -33,7 +33,7 @@ type localProxyState struct {
 	target    *url.URL
 	remaining string
 	jobID     string
-	client    *http.Client
+	transport http.RoundTripper
 }
 
 type contextKeyLocalProxyState struct{}
@@ -98,7 +98,7 @@ func NewLocalModelReverseProxy(cache *JobInfoCache, logger *slog.Logger) http.Ha
 			return
 		}
 
-		target, jobClient, err := cache.Get(jobID)
+		entry, err := cache.getEntry(jobID)
 		if err != nil {
 			reqLog.Error("Job info lookup failed", "job_id", jobID, "error", err)
 			if errors.Is(err, ErrInvalidAuthSecretPath) {
@@ -116,10 +116,10 @@ func NewLocalModelReverseProxy(cache *JobInfoCache, logger *slog.Logger) http.Ha
 		}
 
 		ctx := context.WithValue(r.Context(), contextKeyLocalProxyState{}, &localProxyState{
-			target:    target,
+			target:    entry.target,
 			remaining: remaining,
 			jobID:     jobID,
-			client:    jobClient,
+			transport: entry.transport,
 		})
 		// Set a server-side read deadline before the per-job retry
 		// transport starts buffering the request body. Go's HTTP/1 server
@@ -128,8 +128,8 @@ func NewLocalModelReverseProxy(cache *JobInfoCache, logger *slog.Logger) http.Ha
 		// waits for the same mutex. The deadline makes the blocked read
 		// return at the job's HTTP timeout (the same value bounds the
 		// retry loop), releasing the mutex so the timeout branch proceeds.
-		if _, ok := jobClient.Transport.(*retryRoundTripper); ok && jobClient.Timeout > 0 {
-			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(jobClient.Timeout))
+		if _, ok := entry.transport.(*retryRoundTripper); ok && entry.httpClient.Timeout > 0 {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(entry.httpClient.Timeout))
 		}
 		// Every /model/<job-id> request targets the job's primary model URL,
 		// so mark it primary-route. The per-job retry transport (built from
@@ -156,8 +156,8 @@ type localModelRoundTripper struct {
 }
 
 func (t *localModelRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if state := localProxyStateFromContext(req.Context()); state != nil && state.client != nil {
-		return state.client.Do(req)
+	if state := localProxyStateFromContext(req.Context()); state != nil && state.transport != nil {
+		return state.transport.RoundTrip(req)
 	}
 	return t.inner.RoundTrip(req)
 }
