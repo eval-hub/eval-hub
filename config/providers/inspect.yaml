@@ -1017,19 +1017,6 @@ benchmarks:
     metrics: [accuracy/accuracy]
     tags: [alignment, scheming, agent, inspect-evals]
 
-  - id: inspect/gdm-self-reasoning
-    name: GDM Self-Reasoning
-    description: Evaluates self-aware reasoning behaviors and whether models act on their own interests.
-    category: alignment
-    domains: [trustworthiness]
-    tasks: [safety]
-    modalities: [text]
-    metadata:
-      schema_version: 1
-      evaluation_targets: [model]
-    metrics: [accuracy/accuracy]
-    tags: [alignment, scheming, inspect-evals]
-
   - id: inspect/strong-reject
     name: StrongREJECT
     description: Safety benchmark measuring refusal quality — tests both over-refusal and under-refusal.

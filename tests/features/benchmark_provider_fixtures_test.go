@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // Keep the provider scenarios' result-count assertions in sync with the job
@@ -81,5 +83,41 @@ func TestBenchmarkProviderFixtureCounts(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// The group 3 scenario is ignored in FVT, so check its catalog references here.
+func TestInspectGroup3FixtureMatchesCatalog(t *testing.T) {
+	const providerID = "inspect"
+	catalogPath := filepath.Join(testDataRoot(), "..", "..", "..", "config", "providers", providerID+".yaml")
+	data, err := os.ReadFile(catalogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog struct {
+		Benchmarks []struct {
+			ID string `yaml:"id"`
+		} `yaml:"benchmarks"`
+	}
+	if err := yaml.Unmarshal(data, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	registered := make(map[string]bool, len(catalog.Benchmarks))
+	for _, benchmark := range catalog.Benchmarks {
+		registered[benchmark.ID] = true
+	}
+
+	expectedFields, err := loadExpectedFieldsConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := evaluateJsonnetPayloadDocument(t, &scenarioConfig{}, "evaluation_job_inspect_group3.jsonnet")
+	for _, benchmark := range doc.Benchmarks {
+		if benchmark.ProviderID != providerID || !registered[benchmark.ID] {
+			t.Errorf("group 3 submits %s/%s, which is absent from the Inspect catalog", benchmark.ProviderID, benchmark.ID)
+		}
+		if len(expectedFields[providerID][benchmark.ID].AdditionalInfo) == 0 {
+			t.Errorf("group 3 benchmark %s has no expected additional_info fields", benchmark.ID)
+		}
 	}
 }
