@@ -45,8 +45,7 @@ func newModelProxy(config *config.Config, logger *slog.Logger) (http.Handler, er
 	// validated before conversion so a value whose seconds→Duration
 	// conversion would overflow time.Duration is rejected instead of
 	// wrapping negative and being misread as an immediate retry.
-	retryMaxAttempts := mc.RetryMaxAttemptsValue()
-	retryBackoff, err := mc.RetryBackoffDuration()
+	retryMaxAttempts, retryBackoff, err := mc.ModelRetrySettings()
 	if err != nil {
 		return nil, fmt.Errorf("invalid sidecar model retry config: %w", err)
 	}

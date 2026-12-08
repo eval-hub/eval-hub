@@ -23,6 +23,8 @@ import (
 // but does not use the required file:/// URI scheme.
 var ErrInvalidAuthSecretPath = errors.New("invalid auth_secret_mount_path")
 
+var errInvalidModelRetryConfig = errors.New("invalid model retry config")
+
 const (
 	DefaultJobCacheTTL           = 2 * time.Hour
 	DefaultJobCacheSweepInterval = 90 * time.Minute
@@ -180,10 +182,9 @@ func (c *JobInfoCache) loadEntry(jobID string) (*jobCacheEntry, error) {
 	// only replays idempotent inference requests. The budget is the job
 	// HTTP client's timeout, the same value the non-local path derives
 	// from the client.
-	retryAttempts := info.Model.RetryMaxAttemptsValue()
-	retryBackoff, err := info.Model.RetryBackoffDuration()
+	retryAttempts, retryBackoff, err := info.Model.ModelRetrySettings()
 	if err != nil {
-		return nil, fmt.Errorf("invalid model retry config for %q: %w", jobID, err)
+		return nil, fmt.Errorf("%w: %w", errInvalidModelRetryConfig, err)
 	}
 	var transport http.RoundTripper = &roundTripperFromClient{client: httpClient}
 	if retryAttempts > 0 {

@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -394,5 +395,21 @@ func TestSidecarForJobPodIncludesOTEL(t *testing.T) {
 	}
 	if !json.Valid(data) {
 		t.Fatalf("invalid JSON: %s", data)
+	}
+}
+
+func TestSidecarForJobPodRejectsInvalidModelRetrySettings(t *testing.T) {
+	invalid := -1
+	for field, model := range map[string]*config.SidecarModelConfig{
+		"retry_max_attempts":    {RetryMaxAttempts: &invalid},
+		"retry_backoff_seconds": {RetryBackoffSeconds: &invalid},
+	} {
+		t.Run(field, func(t *testing.T) {
+			cfg := &config.Config{Sidecar: &config.SidecarConfig{Model: model}}
+			export, err := sidecarForJobPod(cfg, &jobConfig{modelTargetURL: "http://model.example/v1"})
+			if export != nil || err == nil || !strings.Contains(err.Error(), field) {
+				t.Fatalf("expected error naming %s, got config %v and error %v", field, export, err)
+			}
+		})
 	}
 }

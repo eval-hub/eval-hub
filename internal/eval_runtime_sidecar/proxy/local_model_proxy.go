@@ -106,6 +106,8 @@ func NewLocalModelReverseProxy(cache *JobInfoCache, logger *slog.Logger) http.Ha
 					"error":  "invalid auth_secret_mount_path: missing file:/// prefix",
 					"job_id": jobID,
 				})
+			} else if errors.Is(err, errInvalidModelRetryConfig) {
+				writeJSONError(w, reqID, http.StatusInternalServerError, map[string]string{"error": err.Error(), "job_id": jobID})
 			} else {
 				writeJSONError(w, reqID, http.StatusNotFound, map[string]string{
 					"error":  "unknown job-id",

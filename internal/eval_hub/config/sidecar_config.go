@@ -223,3 +223,13 @@ type ResourceRequirementDef struct {
 	CPU    string `mapstructure:"cpu,omitempty" json:"cpu,omitempty"`
 	Memory string `mapstructure:"memory,omitempty" json:"memory,omitempty"`
 }
+
+// ModelRetrySettings resolves and validates the retry settings together.
+func (m *SidecarModelConfig) ModelRetrySettings() (int, time.Duration, error) {
+	attempts := m.RetryMaxAttemptsValue()
+	if attempts < 0 {
+		return 0, 0, fmt.Errorf("retry_max_attempts must not be negative, got %d", attempts)
+	}
+	backoff, err := m.RetryBackoffDuration()
+	return attempts, backoff, err
+}

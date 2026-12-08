@@ -204,8 +204,6 @@ func (r *LocalRuntime) RunEvaluationJob(
 	// on the shared evaluation pointer.
 	jobID := evaluation.Resource.ID
 
-	r.tracker.registerJob(jobID)
-
 	callbackURL := r.callbackURL
 	if r.sidecarEnabled() {
 		if evaluation.Model != nil && evaluation.Model.Auth != nil && evaluation.Model.Auth.SecretRef != "" {
@@ -225,6 +223,7 @@ func (r *LocalRuntime) RunEvaluationJob(
 		callbackURL = &r.sidecarBaseURL
 	}
 
+	r.tracker.registerJob(jobID)
 	for i, bench := range benchmarks {
 		go func() {
 			_, span := startBenchmarkSpan(r.ctx, bench, i)
@@ -513,6 +512,9 @@ func (r *LocalRuntime) writeSidecarJobInfo(evaluation *api.EvaluationJobResource
 		}
 	}
 
+	if _, _, err := modelConfig.ModelRetrySettings(); err != nil {
+		return fmt.Errorf("invalid sidecar model retry config: %w", err)
+	}
 	info := &shared.SidecarJobInfo{Model: modelConfig}
 	infoPath, err := shared.WriteSidecarJobInfo(localJobsBaseDir, evaluation.Resource.ID, info)
 	if err != nil {

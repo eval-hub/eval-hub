@@ -1,6 +1,8 @@
 package k8s
 
 import (
+	"fmt"
+
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/shared"
 	"github.com/eval-hub/eval-hub/internal/otel"
@@ -84,6 +86,9 @@ func sidecarForJobPod(cfg *config.Config, jc *jobConfig) (*config.SidecarConfig,
 		export.OTEL = otelCfg
 	}
 
+	if _, _, err := export.Model.ModelRetrySettings(); err != nil {
+		return nil, fmt.Errorf("invalid sidecar model retry config: %w", err)
+	}
 	return export, nil
 }
 

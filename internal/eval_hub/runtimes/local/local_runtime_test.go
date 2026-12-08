@@ -1945,3 +1945,26 @@ func TestRunEvaluationJobOTELEnvironment(t *testing.T) {
 func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _, _ *api.OCIArtifactReference) error {
 	return nil
 }
+
+func TestWriteSidecarJobInfoRejectsInvalidModelRetrySettings(t *testing.T) {
+	invalid := -1
+	for field, model := range map[string]*config.SidecarModelConfig{
+		"retry_max_attempts":    {RetryMaxAttempts: &invalid},
+		"retry_backoff_seconds": {RetryBackoffSeconds: &invalid},
+	} {
+		t.Run(field, func(t *testing.T) {
+			r := &LocalRuntime{sidecarModelDefaults: model}
+			job := sampleEvaluation("provider-1")
+			job.Resource.ID = "job-invalid-" + field
+			cleanupDir(t, job.Resource.ID)
+			err := r.writeSidecarJobInfo(job)
+			if err == nil || !strings.Contains(err.Error(), field) {
+				t.Fatalf("expected error naming %s, got %v", field, err)
+			}
+			_, err = os.Stat(filepath.Join(localJobsBaseDir, job.Resource.ID, shared.SidecarJobInfoFileName))
+			if !os.IsNotExist(err) {
+				t.Fatalf("expected no sidecar job configuration, got %v", err)
+			}
+		})
+	}
+}
