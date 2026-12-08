@@ -139,6 +139,24 @@ catalogs for runs against a model endpoint:
   smoke run bounded.
 - GuideLLM uses `throughput` and `quick_perf_test`; the broader scheduling and
   performance profiles are excluded from this baseline run.
+- DataBench uses `databench_lite` with a single example for result and artifact
+  checks. Its test-block assertion is temporarily disabled because the provider
+  has no agreed `pass_criteria.threshold` yet (RHAI-138328).
+- Inspect result coverage runs groups 4 and 5. Group 4 includes HumanEval,
+  MBPP, GSM8K, MATH, AIME 2024/2025, MMLU-Pro, BBH, and ARC; it omits SWE-Bench
+  because the adapter image lacks its optional dependency, and MMLU/GPQA because
+  Inspect cannot resolve those tasks. Group 5 includes HellaSwag, Winogrande,
+  TruthfulQA, SimpleQA, BFCL, and a custom ARC-Easy task; it omits HLE/GAIA
+  because their datasets are gated and AgentDojo/TheAgentCompany because their
+  optional dependencies are unavailable. Petri groups 1/2 and Bloom group 3
+  remain ignored because they need at least 12,289 tokens, above the current
+  12,288-token endpoint limit. DocVQA remains ignored until a vision endpoint
+  is configured. The test-block assertions for groups 4/5 are temporarily
+  disabled while standard Inspect pass criteria are missing (RHAI-138376).
+- RULER uses 13 cases split across three groups: NIAH single-noise/essay/UUID/
+  multikey; NIAH needle-background/multikey-UUID/multivalue/multiquery; and
+  variable-tracking/common-words/frequency-words/QA-SQuAD/QA-HotpotQA. Each uses
+  a 4,096-token context and one sample to keep these runs bounded.
 - LightEval uses two groups of generative tasks. The LiteLLM endpoint backend
   does not implement loglikelihood, and the affected TruthfulQA generation
   formatter requires fields absent from its dataset. The baseline also omits
@@ -148,6 +166,10 @@ catalogs for runs against a model endpoint:
   `careqa_open_perplexity` and `tinyTruthfulQA`, which require additional
   packages, and the affected HumanEval/MBPP tasks that require code execution
   opt-in or are unavailable in the adapter.
+- CLEAR artifact scenarios are ignored until the target environment supplies a
+  seeded MLflow trace experiment. MTEB scenarios remain intentionally ignored
+  while the provider and embedding-model blocker tracked by RHOAIENG-97760
+  remains; they are placeholders, not runnable coverage.
 
 These selections do not change the provider catalogs. Individual catalog
 benchmarks can still be run through the opt-in [benchmark smoke suite](../benchmarks/README.md).

@@ -23,7 +23,12 @@ benchmarks:
     domains: [instruction_and_output_reliability]
     tasks: [error_analysis]
     modalities: [text]
-    evaluation_targets: [agent]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [agent]
+      test_data:
+        requirement: optional_with_alternatives
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - total_interactions
       - total_issues

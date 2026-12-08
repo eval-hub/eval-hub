@@ -90,26 +90,21 @@ func (h *Handlers) runtimeName() string {
 }
 
 func (s *runtimeStorage) UpdateEvaluationJob(id string, runStatus *api.StatusEvent) error {
-	var previousState api.OverallState
-	job, jobErr := s.scopedStorage().GetEvaluationJob(id)
-	if jobErr == nil && job != nil && job.Status != nil {
-		previousState = job.Status.State
-	}
-
 	err := s.validate.Struct(runStatus)
 	if err != nil {
 		s.logger.Info("Failed to validate evaluation job status from the runtime", "job_id", id, "error", err)
 		return err
 	}
-	err = s.scopedStorage().UpdateEvaluationJob(id, runStatus)
+	storage := s.scopedStorage()
+	outcome, err := storage.UpdateEvaluationJobWithOutcome(id, runStatus)
 	if err != nil {
 		s.logger.Info("Failed to update evaluation job in storage", "job_id", id, "error", err)
 		return err
 	}
 
-	s.handlers.onEvaluationJobUpdated(s.ctx, s.scopedStorage(), func(readCtx context.Context) (*api.EvaluationJobResource, error) {
-		return s.scopedStorage().WithContext(readCtx).GetEvaluationJob(id)
-	}, previousState, s.logger)
+	s.handlers.onEvaluationJobUpdated(s.ctx, storage, func(readCtx context.Context) (*api.EvaluationJobResource, error) {
+		return storage.WithContext(readCtx).GetEvaluationJob(id)
+	}, outcome, s.logger)
 	return nil
 }
 
@@ -231,6 +226,11 @@ func (h *Handlers) HandleCreateEvaluation(ctx *executioncontext.ExecutionContext
 // createEvaluationJob validates, persists, and launches an already decoded job.
 // HTTP decoding and response formatting belong to the calling API handler.
 func (h *Handlers) createEvaluationJob(ctx *executioncontext.ExecutionContext, evaluation *api.EvaluationJobConfig) (*api.EvaluationJobResource, error) {
+	// Only caller-supplied evaluation exports are bundle prefixes. Post-processing
+	// reuses exports.oci for input access and must preserve its literal/stored tag.
+	if err := validation.ValidateEvaluationOCITag(evaluation); err != nil {
+		return nil, err
+	}
 	id := common.GUID()
 	collection, benchmarks, err := h.prepareEvaluationJob(ctx, evaluation, id)
 	if err != nil {
@@ -732,16 +732,11 @@ func (h *Handlers) HandleUpdateEvaluation(ctx *executioncontext.ExecutionContext
 		ctx.Logger.Debug("Updating evaluation job", "id", evaluationJobID, "state", "missing")
 	}
 
-	var previousState api.OverallState
-
 	_ = h.withSpan(
 		ctx,
 		func(runtimeCtx context.Context) error {
 			scoped := storage.WithContext(runtimeCtx)
 			job, jobErr := scoped.GetEvaluationJob(evaluationJobID)
-			if jobErr == nil && job != nil && job.Status != nil {
-				previousState = job.Status.State
-			}
 			if event := status.BenchmarkStatusEvent; event != nil && event.Status == api.StateRunning && event.StartedAt == "" &&
 				jobErr == nil && job != nil && workloads.TypeForJob(&job.EvaluationJobConfig) != workloads.CollectionGeneration {
 				// Generation progress timestamps are managed by storage and must not be
@@ -756,8 +751,8 @@ func (h *Handlers) HandleUpdateEvaluation(ctx *executioncontext.ExecutionContext
 				h.rewriteSidecarURLsInBenchmarkStatus(status.BenchmarkStatusEvent, job, ctx.Logger)
 			}
 
-			// Extract and clear JobMeta before passing the event to UpdateEvaluationJob.
-			// SHA persistence must happen only after validateBenchmarkExists (inside UpdateEvaluationJob)
+			// Extract and clear JobMeta before passing the event to storage.
+			// SHA persistence must happen only after validateBenchmarkExists
 			// confirms the benchmark belongs to this job — otherwise a forged SHA on an event with a
 			// wrong provider_id/id would persist even though the status update is then rejected.
 			var resolvedSHA string
@@ -766,7 +761,7 @@ func (h *Handlers) HandleUpdateEvaluation(ctx *executioncontext.ExecutionContext
 				status.BenchmarkStatusEvent.JobMeta = nil // metadata, not benchmark state
 			}
 
-			err = scoped.UpdateEvaluationJob(evaluationJobID, status)
+			outcome, err := scoped.UpdateEvaluationJobWithOutcome(evaluationJobID, status)
 			if err != nil {
 				w.Error(err, ctx.RequestID)
 				return err
@@ -787,7 +782,7 @@ func (h *Handlers) HandleUpdateEvaluation(ctx *executioncontext.ExecutionContext
 
 			h.onEvaluationJobUpdated(runtimeCtx, scoped, func(readCtx context.Context) (*api.EvaluationJobResource, error) {
 				return scoped.WithContext(readCtx).GetEvaluationJob(evaluationJobID)
-			}, previousState, ctx.Logger)
+			}, outcome, ctx.Logger)
 			w.WriteJSON(nil, 204)
 			return nil
 		},
@@ -823,7 +818,6 @@ func (h *Handlers) HandleCancelEvaluation(ctx *executioncontext.ExecutionContext
 	// Snapshot the job, then signal cancel/delete in storage BEFORE K8s cleanup so
 	// create loops on every replica observe the change and stop creating Jobs.
 	var jobSnapshot *api.EvaluationJobResource
-	var previousState api.OverallState
 	alreadyCancelled := false
 	err = h.withSpan(
 		ctx,
@@ -834,10 +828,6 @@ func (h *Handlers) HandleCancelEvaluation(ctx *executioncontext.ExecutionContext
 				return getErr
 			}
 			jobSnapshot = job
-			if job != nil && job.Status != nil {
-				previousState = job.Status.State
-				alreadyCancelled = previousState == api.OverallStateCancelled
-			}
 			if hardDelete {
 				if delErr := scopedContext.DeleteEvaluationJob(evaluationJobID); delErr != nil {
 					ctx.Logger.Info("Failed to delete evaluation job", "error", delErr.Error(), "id", evaluationJobID)
@@ -845,24 +835,30 @@ func (h *Handlers) HandleCancelEvaluation(ctx *executioncontext.ExecutionContext
 				}
 				return nil
 			}
-			if alreadyCancelled {
+			if job != nil && job.Status != nil && job.Status.State == api.OverallStateCancelled {
+				alreadyCancelled = true
 				return nil
 			}
-			if cancelErr := scopedContext.UpdateEvaluationJobStatus(evaluationJobID, api.OverallStateCancelled, api.WithMessageOrigin(&api.MessageInfo{
+			outcome, cancelErr := scopedContext.UpdateEvaluationJobStatusWithOutcome(evaluationJobID, api.OverallStateCancelled, api.WithMessageOrigin(&api.MessageInfo{
 				Message:     "Evaluation job cancelled",
 				MessageCode: constants.MessageCodeEvaluationJobCancelled,
-			}, api.MessageOriginServer)); cancelErr != nil {
+			}, api.MessageOriginServer))
+			if cancelErr != nil {
 				ctx.Logger.Info("Failed to cancel evaluation job", "error", cancelErr.Error(), "id", evaluationJobID)
 				return cancelErr
 			}
-			tenant := ctx.Tenant.String()
+			alreadyCancelled = outcome.PreviousState == api.OverallStateCancelled
+			if !outcome.BecameTerminal() {
+				return nil
+			}
+			tenant := outcome.Tenant.String()
 			metrics.RecordEvaluationJobCancelled(ctx.Ctx, tenant)
-			if job != nil && !previousState.IsTerminalState() {
+			if job != nil {
 				cID := jobCollectionID(&job.EvaluationJobConfig)
 				pids := jobProviderIDs(nil, &job.EvaluationJobConfig)
-				recordEvaluationJobTerminalTransition(ctx.Ctx, previousState, api.OverallStateCancelled, pids, cID, job.Resource.CreatedAt, tenant)
+				recordEvaluationJobTerminalTransition(ctx.Ctx, outcome.PreviousState, outcome.NewState, pids, cID, job.Resource.CreatedAt, tenant)
 			} else {
-				metrics.RecordEvaluationJobTerminalState(ctx.Ctx, previousState, api.OverallStateCancelled, tenant)
+				metrics.RecordEvaluationJobTerminalState(ctx.Ctx, outcome.PreviousState, outcome.NewState, tenant)
 			}
 			return nil
 		},
@@ -892,7 +888,7 @@ func (h *Handlers) HandleCancelEvaluation(ctx *executioncontext.ExecutionContext
 		)
 	} else if h.runtime != nil {
 		if alreadyCancelled {
-			ctx.Logger.Info(fmt.Sprintf("Evaluation job has status %s so not deleting runtime resources", previousState), "id", evaluationJobID)
+			ctx.Logger.Info("Evaluation job is already cancelled, skipping runtime cleanup", "id", evaluationJobID)
 		} else {
 			ctx.Logger.Info("Evaluation job status not found so not deleting runtime resources", "id", evaluationJobID)
 		}

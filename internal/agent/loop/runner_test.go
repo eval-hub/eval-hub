@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -85,6 +86,45 @@ func newTestRegistry(t *testing.T, handler ToolHandler) *Registry {
 
 func testInput() Input {
 	return Input{Model: "catalog-model", SystemPrompt: "You are a catalog assistant.", UserPrompt: "Find matching benchmarks.", Budget: testBudget()}
+}
+
+func TestBudgetNoticeIncludesRemainingTimeAndFinalizationGuidance(t *testing.T) {
+	notice := budgetNotice(3, 2, 5, 10_000, 45*time.Second)
+	for _, want := range []string{
+		"approximately 45 seconds remain",
+		"When 30 seconds or less remain",
+		"stop searching",
+		"do not start another tool call",
+		"immediately return the best valid proposal",
+		"state unresolved requirements",
+	} {
+		if !strings.Contains(notice, want) {
+			t.Errorf("budgetNotice() = %q, want it to contain %q", notice, want)
+		}
+	}
+}
+
+func TestRunnerRefreshesTimeAfterPublishingProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		model := &fakeModel{responses: []ModelResponse{finalResponse(`{"selected_benchmarks":[]}`)}}
+		cfg := DefaultConfig()
+		cfg.Progress = func(event ProgressEvent) {
+			if event.Kind == EventModelCallStarted {
+				time.Sleep(35 * time.Second)
+			}
+		}
+		registry := newTestRegistry(t, func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			return nil, errors.New("unexpected tool call")
+		})
+		runner := newTestRunner(t, model, registry, cfg)
+		if _, err := runner.Run(t.Context(), testInput()); err != nil {
+			t.Fatal(err)
+		}
+		notice := model.requests[0].Messages[1].Content
+		if !strings.Contains(notice, "approximately 25 seconds remain") {
+			t.Fatalf("budget notice omitted time spent publishing progress: %q", notice)
+		}
+	})
 }
 
 func TestRunnerCompletesWithoutToolsAndAccountsMissingUsage(t *testing.T) {
@@ -225,7 +265,7 @@ func TestRunnerReservesMinimumFinalResponseBeforeDispatch(t *testing.T) {
 	config := DefaultConfig()
 	config.MaxToolResultBytes = 1
 	input := testInput()
-	model := modelFunc(func(_ context.Context, request ModelRequest) (ModelResponse, error) {
+	model := modelFunc(func(ctx context.Context, request ModelRequest) (ModelResponse, error) {
 		response := callResponse(validCall("call-1", "list_catalog"))
 		messages := append(cloneMessages(request.Messages), response.Message)
 		minimumFinal, err := minimumFinalResponseTokens()
@@ -233,9 +273,11 @@ func TestRunnerReservesMinimumFinalResponseBeforeDispatch(t *testing.T) {
 			return ModelResponse{}, err
 		}
 
-		// Find the stable remaining budget because its decimal representation is
-		// included in the next-turn budget notice and therefore in the estimate.
+		// Find the stable remaining budget because its changing decimal value is
+		// included in the next-turn notice and therefore in the estimate. Keep the
+		// wall-clock value fixed while solving for the token-budget value.
 		remainingTokens := int64(0)
+		remainingTime := remainingDuration(ctx)
 		stable := false
 		for range 20 {
 			projectedMessages := cloneMessages(messages)
@@ -244,6 +286,7 @@ func TestRunnerReservesMinimumFinalResponseBeforeDispatch(t *testing.T) {
 				input.Budget.MaxIterations-1,
 				input.Budget.MaxToolCalls-1,
 				remainingTokens,
+				remainingTime,
 			)
 			projectedPrompt, fits := promptTokenEstimateAfterToolResults(
 				projectedMessages, request.Tools, response.Message.ToolCalls, config.MaxToolResultBytes, math.MaxInt64,
@@ -511,6 +554,65 @@ func TestRunnerHidesToolErrorsAndBoundsProgress(t *testing.T) {
 		if len(event.Summary) > config.MaxActionSummaryBytes || strings.Contains(event.Summary, "secret-token") || strings.Contains(event.Summary, "raw user prompt") {
 			t.Fatalf("unsafe progress event: %+v", event)
 		}
+	}
+	modelCompletions, toolCompletions := 0, 0
+	for _, event := range events {
+		if event.Kind != EventModelCallCompleted && event.Kind != EventToolCallCompleted {
+			continue
+		}
+		if event.StartedAt.IsZero() || event.Duration < 0 || event.At.Before(event.StartedAt) {
+			t.Fatalf("completed operation is missing valid timing: %+v", event)
+		}
+		switch event.Kind {
+		case EventModelCallCompleted:
+			modelCompletions++
+		case EventToolCallCompleted:
+			toolCompletions++
+		}
+	}
+	if modelCompletions != 2 || toolCompletions != 1 {
+		t.Fatalf("completion timing events = model %d, tool %d; want 2 and 1", modelCompletions, toolCompletions)
+	}
+}
+
+func TestRunnerMeasuresModelAndToolExecutionDuration(t *testing.T) {
+	var events []ProgressEvent
+	config := DefaultConfig()
+	config.Progress = func(event ProgressEvent) { events = append(events, event) }
+	calls := 0
+	model := modelFunc(func(context.Context, ModelRequest) (ModelResponse, error) {
+		calls++
+		time.Sleep(5 * time.Millisecond)
+		if calls == 1 {
+			return callResponse(validCall("call-1", "list_catalog")), nil
+		}
+		return finalResponse("complete"), nil
+	})
+	registry := newTestRegistry(t, func(context.Context, json.RawMessage) (json.RawMessage, error) {
+		time.Sleep(5 * time.Millisecond)
+		return json.RawMessage(`null`), nil
+	})
+	runner := newTestRunner(t, model, registry, config)
+	if _, err := runner.Run(context.Background(), testInput()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	modelCompletions, toolCompletions := 0, 0
+	for _, event := range events {
+		if event.Kind == EventModelCallCompleted {
+			modelCompletions++
+			if event.Duration < 5*time.Millisecond {
+				t.Errorf("model operation duration = %s, want at least 5ms", event.Duration)
+			}
+		}
+		if event.Kind == EventToolCallCompleted {
+			toolCompletions++
+			if event.Duration < 5*time.Millisecond {
+				t.Errorf("tool operation duration = %s, want at least 5ms", event.Duration)
+			}
+		}
+	}
+	if modelCompletions != 2 || toolCompletions != 1 {
+		t.Fatalf("completion timing events = model %d, tool %d; want 2 and 1", modelCompletions, toolCompletions)
 	}
 }
 
@@ -898,6 +1000,93 @@ func TestRunnerHandlesModelErrorsAndRetryCancellation(t *testing.T) {
 	})
 }
 
+func TestRunnerReviewsFinalResponses(t *testing.T) {
+	const retryPrompt = "Return a corrected answer."
+	reviewErr := errors.New("proposal was rejected")
+	for _, tc := range []struct {
+		name       string
+		correction string
+		reviewErr  error
+		wantErr    error
+		wantFinal  string
+		wantCalls  int
+	}{
+		{name: "accept final response", wantFinal: "first draft", wantCalls: 1},
+		{name: "correct then accept", correction: retryPrompt, wantFinal: "corrected answer", wantCalls: 2},
+		{name: "propagate review failure", reviewErr: reviewErr, wantErr: reviewErr, wantCalls: 1},
+		{name: "reject correction exceeding history limit", correction: strings.Repeat("x", 2_000), wantErr: ErrInvalidModelResponse, wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := testInput()
+			config := DefaultConfig()
+			config.MaxHistoryBytes = 2_000
+			model := &fakeModel{responses: []ModelResponse{finalResponse("first draft"), finalResponse("corrected answer")}}
+			var reviewed []string
+			input.ReviewFinal = func(_ context.Context, draft string) (string, error) {
+				reviewed = append(reviewed, draft)
+				if draft == "first draft" {
+					return tc.correction, tc.reviewErr
+				}
+				return "", nil
+			}
+			registry := newTestRegistry(t, func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				t.Fatal("final review should not call tools")
+				return nil, nil
+			})
+			result, err := newTestRunner(t, model, registry, config).Run(context.Background(), input)
+			if !errors.Is(err, tc.wantErr) || result.Final != tc.wantFinal {
+				t.Fatalf("Run() = %+v, %v, want final %q and error %v", result, err, tc.wantFinal, tc.wantErr)
+			}
+			if len(model.requests) != tc.wantCalls || len(reviewed) != tc.wantCalls {
+				t.Fatalf("model calls = %d, reviews = %v, want %d of each", len(model.requests), reviewed, tc.wantCalls)
+			}
+			if tc.wantCalls == 2 {
+				messages := model.requests[1].Messages
+				if got := messages[len(messages)-1]; got.Role != RoleUser || got.Content != retryPrompt || result.ModelCalls != 2 {
+					t.Fatalf("correction was not passed to the model or charged to the budget: %+v, %+v", got, result)
+				}
+			}
+		})
+	}
+}
+
+func TestRunnerRejectsDraftWhenContextEndsDuringFinalReview(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		cancelParent bool
+		want         error
+	}{
+		{name: "budget deadline", want: ErrBudgetExceeded},
+		{name: "caller cancellation", cancelParent: true, want: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			model := &fakeModel{responses: []ModelResponse{finalResponse("draft")}}
+			registry := newTestRegistry(t, func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				t.Fatal("final review should not call tools")
+				return nil, nil
+			})
+			input := testInput()
+			input.Budget.MaxDuration = 250 * time.Millisecond
+			reviewed := false
+			input.ReviewFinal = func(ctx context.Context, _ string) (string, error) {
+				reviewed = true
+				if tc.cancelParent {
+					cancel()
+				}
+				<-ctx.Done()
+				return "", nil
+			}
+
+			result, err := newTestRunner(t, model, registry, DefaultConfig()).Run(parent, input)
+			if !reviewed || result.Final != "" || !errors.Is(err, tc.want) {
+				t.Fatalf("Run() = %+v, %v, reviewed = %t, want no draft and %v", result, err, reviewed, tc.want)
+			}
+		})
+	}
+}
+
 func TestRunnerEnforcesHistoryLimitsAfterResponseAndTool(t *testing.T) {
 	t.Run("assistant response", func(t *testing.T) {
 		config := DefaultConfig()
@@ -912,7 +1101,7 @@ func TestRunnerEnforcesHistoryLimitsAfterResponseAndTool(t *testing.T) {
 		input := testInput()
 		messages := []Message{
 			{Role: RoleSystem, Content: input.SystemPrompt},
-			{Role: RoleSystem, Content: budgetNotice(input.Budget.MaxModelCalls, input.Budget.MaxIterations, input.Budget.MaxToolCalls, input.Budget.MaxTotalTokens)},
+			{Role: RoleSystem, Content: budgetNotice(input.Budget.MaxModelCalls, input.Budget.MaxIterations, input.Budget.MaxToolCalls, input.Budget.MaxTotalTokens, time.Minute)},
 			{Role: RoleUser, Content: input.UserPrompt},
 		}
 		assistant := callResponse(validCall("call-1", "list_catalog")).Message

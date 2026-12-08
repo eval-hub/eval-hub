@@ -270,33 +270,28 @@ func TestHTTPProtocolCompatibility(t *testing.T) {
 
 func TestLegacySSEProtocolCompatibility(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	cfg := &config.Config{
 		Transport: config.TransportHTTPSSE,
 		AuthType:  config.AuthTypeNone,
 		Host:      "127.0.0.1",
-		Port:      freePort(t),
 	}
-	errCh := make(chan error, 1)
-	go func() { errCh <- Run(ctx, cfg, &ServerInfo{Build: "legacy-test"}, discardLogger) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-errCh:
-			if err != nil {
-				t.Errorf("legacy SSE shutdown: %v", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("legacy SSE did not stop")
-		}
-	})
-	waitForPort(t, cfg.Host, cfg.Port, 3*time.Second)
+	port, _ := serveOnFreePort(t, cfg, &ServerInfo{Build: "legacy-test"}, discardLogger)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "legacy-test", Version: "1"}, nil)
-	cs, err := client.Connect(ctx, &mcp.SSEClientTransport{Endpoint: fmt.Sprintf("http://127.0.0.1:%d/", cfg.Port)}, &mcp.ClientSessionOptions{ProtocolVersion: "2024-11-05"})
+	cs, err := client.Connect(ctx, &mcp.SSEClientTransport{
+		Endpoint: fmt.Sprintf("http://127.0.0.1:%d/", port),
+		// No client timeout: the context above bounds the session, and the
+		// transport must not hold a pooled connection that would stall the
+		// server's shutdown. See newTestTransport.
+		HTTPClient: &http.Client{Transport: newTestTransport(t)},
+	}, &mcp.ClientSessionOptions{ProtocolVersion: "2024-11-05"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Closed before the server shuts down in cleanup, so its open event stream
+	// cannot hold up http.Server.Shutdown.
 	defer func() { _ = cs.Close() }()
 	if got := cs.InitializeResult().ProtocolVersion; got != "2024-11-05" {
 		t.Fatalf("legacy protocol = %q, want 2024-11-05", got)

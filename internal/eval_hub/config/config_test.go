@@ -2,11 +2,82 @@ package config_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 )
+
+func TestSidecarModelRetryBackoffDuration(t *testing.T) {
+	cases := []struct {
+		name    string
+		model   *config.SidecarModelConfig
+		want    time.Duration
+		wantErr bool
+	}{
+		{"nil model defaults", nil, 5 * time.Second, false},
+		{"unset field defaults", &config.SidecarModelConfig{}, 5 * time.Second, false},
+		{"explicit zero is immediate", &config.SidecarModelConfig{RetryBackoffSeconds: ptr(0)}, 0, false},
+		{"ordinary positive", &config.SidecarModelConfig{RetryBackoffSeconds: ptr(10)}, 10 * time.Second, false},
+		{"negative rejected", &config.SidecarModelConfig{RetryBackoffSeconds: ptr(-1)}, 0, true},
+		{
+			// 10_000_000_000 seconds fits int on 64-bit targets, but
+			// seconds * time.Second overflows time.Duration to a
+			// negative value — it must be rejected, not wrapped.
+			"overflow-large rejected",
+			&config.SidecarModelConfig{RetryBackoffSeconds: ptr(10_000_000_000)},
+			0,
+			true,
+		},
+		{
+			"maximum accepted",
+			&config.SidecarModelConfig{RetryBackoffSeconds: ptr(int(config.MaxRetryBackoffSeconds))},
+			time.Duration(config.MaxRetryBackoffSeconds) * time.Second,
+			false,
+		},
+		{
+			"above maximum rejected",
+			&config.SidecarModelConfig{RetryBackoffSeconds: ptr(int(config.MaxRetryBackoffSeconds) + 1)},
+			0,
+			true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.model.RetryBackoffDuration()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("RetryBackoffDuration() = %v, want an error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("RetryBackoffDuration() error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("RetryBackoffDuration() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSidecarModelRetryMaxAttemptsValue(t *testing.T) {
+	if got := (*config.SidecarModelConfig)(nil).RetryMaxAttemptsValue(); got != 3 {
+		t.Fatalf("nil model attempts = %d, want 3 (default)", got)
+	}
+	if got := (&config.SidecarModelConfig{}).RetryMaxAttemptsValue(); got != 3 {
+		t.Fatalf("unset attempts = %d, want 3 (default)", got)
+	}
+	if got := (&config.SidecarModelConfig{RetryMaxAttempts: ptr(0)}).RetryMaxAttemptsValue(); got != 0 {
+		t.Fatalf("explicit zero attempts = %d, want 0 (disabled)", got)
+	}
+	if got := (&config.SidecarModelConfig{RetryMaxAttempts: ptr(7)}).RetryMaxAttemptsValue(); got != 7 {
+		t.Fatalf("explicit attempts = %d, want 7", got)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
 
 func TestMLFlowConfigEffectiveTrackingURI(t *testing.T) {
 	tests := []struct {
@@ -368,6 +439,16 @@ func TestServiceConfig_HTTP(t *testing.T) {
 		}
 		if err := (&config.ServiceConfig{Init: config.ServiceInitConfig{TestDataTimeout: -1}}).ValidateHTTPConfig(); err == nil {
 			t.Error("negative init.test_data_timeout: want error")
+		}
+		if err := (&config.ServiceConfig{Init: config.ServiceInitConfig{TestDataSizeLimit: "20Gi"}}).ValidateHTTPConfig(); err != nil {
+			t.Errorf("valid init.test_data_size_limit: %v", err)
+		}
+		for _, invalid := range []string{"20GB", "banana", "0", "-5Gi"} {
+			cfg := &config.ServiceConfig{Init: config.ServiceInitConfig{TestDataSizeLimit: invalid}}
+			err := cfg.ValidateHTTPConfig()
+			if err == nil || !strings.Contains(err.Error(), "test_data_size_limit") {
+				t.Errorf("invalid init.test_data_size_limit %q: want error naming the key, got: %v", invalid, err)
+			}
 		}
 	})
 }

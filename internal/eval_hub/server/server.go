@@ -14,10 +14,12 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/constants"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/evalcards"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/executioncontext"
+	generationservice "github.com/eval-hub/eval-hub/internal/eval_hub/generation/service"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/handlers"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/httpwrappers"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/mlflow"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/oci"
 	"github.com/eval-hub/eval-hub/internal/servingtls"
 	"github.com/eval-hub/eval-hub/pkg/mlflowclient"
 	"github.com/go-playground/validator/v10"
@@ -28,17 +30,19 @@ import (
 )
 
 type Server struct {
-	httpServer      *http.Server
-	port            int
-	logger          *slog.Logger
-	serviceConfig   *config.Config
-	storage         abstractions.Storage
-	validate        *validator.Validate
-	runtime         abstractions.Runtime
-	mlflowClient    *mlflowclient.Client
-	mlflowWorkspace *mlflow.WorkspaceSupport
-	resultsExporter evalcards.ResultsExporter
-	ociCleanup      func()
+	httpServer             *http.Server
+	port                   int
+	logger                 *slog.Logger
+	serviceConfig          *config.Config
+	storage                abstractions.Storage
+	validate               *validator.Validate
+	runtime                abstractions.Runtime
+	mlflowClient           *mlflowclient.Client
+	mlflowWorkspace        *mlflow.WorkspaceSupport
+	resultsExporter        evalcards.ResultsExporter
+	bundlePublisherFactory oci.BundlePublisherFactory
+	ociCleanup             func()
+	generation             *generationservice.Service
 }
 
 func (s *Server) isOTELEnabled() bool {
@@ -88,25 +92,29 @@ func NewServer(logger *slog.Logger,
 		return nil, fmt.Errorf("validator is required for the server")
 	}
 
-	ociFactory, ociCleanup := newOCIPublisherFactory(logger, serviceConfig)
+	ociEvalCardFactory, ociBundleFactory, ociCleanup := newOCIPublisherFactories(logger, serviceConfig)
 	resultsExporter := evalcards.NewManager(logger, evalcards.ManagerConfig{
 		MLFlowClient:           mlflowClient,
 		MLFlowWorkspaceSupport: mlflowWorkspace,
-		OCIPublisherFactory:    ociFactory,
+		OCIPublisherFactory:    ociEvalCardFactory,
 		OCIPushTimeout:         serviceConfig.EffectiveOCIPushTimeout(),
 	})
 
+	// Admission stays unavailable until guardrail integration supplies a readiness check.
+	generation := generationservice.NewService(storage, runtime, serviceConfig.Generation, logger)
 	return &Server{
-		port:            serviceConfig.Service.Port,
-		logger:          logger,
-		serviceConfig:   serviceConfig,
-		storage:         storage,
-		validate:        validate,
-		runtime:         runtime,
-		mlflowClient:    mlflowClient,
-		mlflowWorkspace: mlflowWorkspace,
-		resultsExporter: resultsExporter,
-		ociCleanup:      ociCleanup,
+		port:                   serviceConfig.Service.Port,
+		logger:                 logger,
+		serviceConfig:          serviceConfig,
+		storage:                storage,
+		validate:               validate,
+		runtime:                runtime,
+		mlflowClient:           mlflowClient,
+		mlflowWorkspace:        mlflowWorkspace,
+		resultsExporter:        resultsExporter,
+		bundlePublisherFactory: ociBundleFactory,
+		ociCleanup:             ociCleanup,
+		generation:             generation,
 	}, nil
 }
 
@@ -204,7 +212,7 @@ func (s *Server) handleFunc(router *http.ServeMux, pattern string, handler func(
 }
 
 func spanNameFormatter(operation string, r *http.Request) string {
-	if route, ok := collectionSubresourceRoute(r.Method, r.URL.Path); ok {
+	if route, ok := collectionSubresourceRoute(r.URL.Path); ok {
 		operation = route
 	}
 	return fmt.Sprintf("%s %s", r.Method, operation)
@@ -428,7 +436,7 @@ func (s *Server) setupCollectionRoutes(h *handlers.Handlers, router *http.ServeM
 	})
 }
 
-func (s *Server) setupCollectionGenerationRoutes(h *handlers.Handlers, router *http.ServeMux) {
+func (s *Server) setupCollectionGenerationRoutes(h *handlers.CollectionGenerationHandlers, router *http.ServeMux) {
 	s.handleFunc(router, "/api/v1/evaluations/collections/generation", func(w http.ResponseWriter, r *http.Request) {
 		ctx := s.newExecutionContext(r)
 		resp := NewRespWrapper(w, ctx)
@@ -450,7 +458,7 @@ func (s *Server) setupCollectionGenerationRoutes(h *handlers.Handlers, router *h
 // resource requests from one pattern. Their path shapes overlap at
 // /collections/generation/clones, so registering them separately makes ServeMux
 // reject the route table as ambiguous.
-func (s *Server) setupCollectionSubresourceRoutes(h *handlers.Handlers, router *http.ServeMux) {
+func (s *Server) setupCollectionSubresourceRoutes(h *handlers.Handlers, generation *handlers.CollectionGenerationHandlers, router *http.ServeMux) {
 	pattern := collectionSubresourceRoutePattern
 	s.handleFunc(router, pattern, func(w http.ResponseWriter, r *http.Request) {
 		ctx := s.newExecutionContext(r)
@@ -466,18 +474,18 @@ func (s *Server) setupCollectionSubresourceRoutes(h *handlers.Handlers, router *
 		}
 		switch r.Method {
 		case http.MethodPost:
-			if subresourceID == "clones" {
-				h.HandleCloneCollection(ctx, req, resp)
-				return
-			}
 			if collectionID == "generation" {
 				methodNotAllowed()
+				return
+			}
+			if subresourceID == "clones" {
+				h.HandleCloneCollection(ctx, req, resp)
 				return
 			}
 			http.NotFound(w, r)
 		case http.MethodGet:
 			if collectionID == "generation" {
-				h.HandleGetCollectionGeneration(ctx, req, resp)
+				generation.HandleGetCollectionGeneration(ctx, req, resp)
 				return
 			}
 			if subresourceID == "clones" {
@@ -487,7 +495,7 @@ func (s *Server) setupCollectionSubresourceRoutes(h *handlers.Handlers, router *
 			http.NotFound(w, r)
 		case http.MethodDelete:
 			if collectionID == "generation" {
-				h.HandleDeleteCollectionGeneration(ctx, req, resp)
+				generation.HandleDeleteCollectionGeneration(ctx, req, resp)
 				return
 			}
 			if subresourceID == "clones" {
@@ -593,7 +601,8 @@ func (s *Server) canContinueRequest(ctx *executioncontext.ExecutionContext, resp
 
 func (s *Server) setupRoutes() (http.Handler, error) {
 	router := http.NewServeMux()
-	h := handlers.New(s.storage, s.validate, s.runtime, s.mlflowClient, s.mlflowWorkspace, s.serviceConfig, s.resultsExporter)
+	h := handlers.New(s.storage, s.validate, s.runtime, s.mlflowClient, s.mlflowWorkspace, s.serviceConfig, s.resultsExporter, s.bundlePublisherFactory)
+	generation := handlers.NewCollectionGenerationHandlers(s.generation)
 
 	// Health
 	s.setupHealthRoutes(h, router)
@@ -609,8 +618,8 @@ func (s *Server) setupRoutes() (http.Handler, error) {
 	// Collections endpoints
 	s.setupCollectionsRoutes(h, router)
 	s.setupCollectionRoutes(h, router)
-	s.setupCollectionGenerationRoutes(h, router)
-	s.setupCollectionSubresourceRoutes(h, router)
+	s.setupCollectionGenerationRoutes(generation, router)
+	s.setupCollectionSubresourceRoutes(h, generation, router)
 
 	// Providers endpoints
 	s.setupProvidersRoutes(h, router)

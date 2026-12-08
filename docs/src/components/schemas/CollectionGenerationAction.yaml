@@ -1,22 +1,31 @@
 type: object
 title: CollectionGenerationAction
-description: Bounded, redacted summary of a runner action; never a raw tool result or prompt.
+description: >-
+  Bounded, redacted timing record for one model request, tool call, or fixed
+  generation action. It contains no prompt, tool arguments, tool results, or
+  model-generated prose.
 required:
   - name
   - outcome
-  - summary
+  - started_at
+  - duration_ms
 properties:
   name:
     type: string
     minLength: 1
     maxLength: 64
-    description: Fixed action/tool name.
+    description: >-
+      Fixed model, tool, or workflow action name. Every model request is a
+      separate model_call record, including retries.
   outcome:
     type: string
     enum: [success, error]
-  summary:
+  started_at:
     type: string
-    minLength: 1
-    maxLength: 300
-    description: Sanitized short summary without credentials or arbitrary model text.
+    format: date-time
+    description: UTC start time recorded by the generation runner.
+  duration_ms:
+    type: integer
+    minimum: 0
+    description: Elapsed action time in milliseconds, measured by the generation runner.
 additionalProperties: false

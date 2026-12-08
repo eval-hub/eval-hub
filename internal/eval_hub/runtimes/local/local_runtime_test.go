@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -65,6 +66,14 @@ func (f *fakeStorage) UpdateEvaluationJob(id string, runStatus *api.StatusEvent)
 		}
 	}
 	return f.updateErr
+}
+
+func (f *fakeStorage) UpdateEvaluationJobWithOutcome(_ string, _ *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected benchmark update with outcome")
+}
+
+func (f *fakeStorage) UpdateEvaluationJobStatusWithOutcome(_ string, _ api.OverallState, _ *api.MessageInfo) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected job status update with outcome")
 }
 
 func (f *fakeStorage) Ping(_ time.Duration) error                             { return nil }
@@ -490,6 +499,10 @@ func TestRunEvaluationJobMLFlowTrackingURIEnvironment(t *testing.T) {
 func TestRunEvaluationJobWritesJobSpec(t *testing.T) {
 	providerID := "provider-1"
 	evaluation := sampleEvaluation(providerID)
+	evaluation.Exports = &api.EvaluationExports{OCI: &api.EvaluationExportsOCI{Coordinates: api.OCICoordinates{
+		OCIHost: "http://localhost:5001", OCIRepository: "team/results", OCITag: "release",
+		Annotations: map[string]string{"purpose": "test"},
+	}}}
 	dirName := localJobDir("job-1", 0, providerID, "bench-1")
 	sentinelPath := filepath.Join(dirName, "done")
 	providers := sampleLocalProviders(providerID, fmt.Sprintf("touch %s", sentinelPath))
@@ -544,6 +557,14 @@ func TestRunEvaluationJobWritesJobSpec(t *testing.T) {
 	}
 	if spec.Model.Name != "model-1" {
 		t.Fatalf("expected Model.Name %q, got %q", "model-1", spec.Model.Name)
+	}
+
+	if strings.Contains(string(data), "oci_tag") || evaluation.Exports.OCI.Coordinates.OCITag != "release" {
+		t.Fatalf("adapter tag override or mutated stored prefix: %s", data)
+	}
+	coords := spec.Exports.OCI.Coordinates
+	if coords.OCIHost != "http://localhost:5001" || coords.OCIRepository != "team/results" || coords.Annotations["purpose"] != "test" {
+		t.Fatalf("adapter coordinates changed: %+v", coords)
 	}
 }
 
@@ -1201,6 +1222,56 @@ func TestRunEvaluationJobWithSidecarWritesSidecarJobInfo(t *testing.T) {
 	}
 	if info.Model.HTTPTimeout != shared.DefaultModelHTTPTimeout {
 		t.Fatalf("expected timeout %v, got %v", shared.DefaultModelHTTPTimeout, info.Model.HTTPTimeout)
+	}
+}
+
+func TestWriteSidecarJobInfoPreservesModelRetrySettings(t *testing.T) {
+	disabled := 0
+	backoff := 10
+	cfg := &config.Config{
+		Service: &config.ServiceConfig{Port: 8080},
+		Sidecar: &config.SidecarConfig{
+			LocalMode: true,
+			BaseURL:   "http://localhost:8082",
+			Model: &config.SidecarModelConfig{
+				RetryMaxAttempts:    &disabled,
+				RetryBackoffSeconds: &backoff,
+			},
+		},
+	}
+	rt, err := NewLocalRuntime(discardLogger(), cfg)
+	if err != nil {
+		t.Fatalf("NewLocalRuntime: %v", err)
+	}
+	lr, ok := rt.(*LocalRuntime)
+	if !ok {
+		t.Fatalf("expected *LocalRuntime, got %T", rt)
+	}
+
+	evaluation := sampleEvaluation("provider-1")
+	evaluation.Resource.ID = "job-retry-settings"
+	cleanupDir(t, evaluation.Resource.ID)
+
+	if err := lr.writeSidecarJobInfo(evaluation); err != nil {
+		t.Fatalf("writeSidecarJobInfo: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(localJobsBaseDir, evaluation.Resource.ID, shared.SidecarJobInfoFileName))
+	if err != nil {
+		t.Fatalf("expected sidecar-job-info.json to exist, got %v", err)
+	}
+	var info shared.SidecarJobInfo
+	if err := json.Unmarshal(data, &info); err != nil {
+		t.Fatalf("expected valid JSON, got %v", err)
+	}
+	if info.Model == nil {
+		t.Fatal("expected model config, got nil")
+	}
+	if info.Model.RetryMaxAttempts == nil || *info.Model.RetryMaxAttempts != 0 {
+		t.Fatalf("RetryMaxAttempts = %v, want explicit 0 (retry disabled)", info.Model.RetryMaxAttempts)
+	}
+	if info.Model.RetryBackoffSeconds == nil || *info.Model.RetryBackoffSeconds != 10 {
+		t.Fatalf("RetryBackoffSeconds = %v, want 10", info.Model.RetryBackoffSeconds)
 	}
 }
 
@@ -1871,6 +1942,29 @@ func TestRunEvaluationJobOTELEnvironment(t *testing.T) {
 	}
 }
 
-func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _ *api.OCIArtifactReference) error {
+func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _, _ *api.OCIArtifactReference) error {
 	return nil
+}
+
+func TestWriteSidecarJobInfoRejectsInvalidModelRetrySettings(t *testing.T) {
+	invalid := -1
+	for field, model := range map[string]*config.SidecarModelConfig{
+		"retry_max_attempts":    {RetryMaxAttempts: &invalid},
+		"retry_backoff_seconds": {RetryBackoffSeconds: &invalid},
+	} {
+		t.Run(field, func(t *testing.T) {
+			r := &LocalRuntime{sidecarModelDefaults: model}
+			job := sampleEvaluation("provider-1")
+			job.Resource.ID = "job-invalid-" + field
+			cleanupDir(t, job.Resource.ID)
+			err := r.writeSidecarJobInfo(job)
+			if err == nil || !strings.Contains(err.Error(), field) {
+				t.Fatalf("expected error naming %s, got %v", field, err)
+			}
+			_, err = os.Stat(filepath.Join(localJobsBaseDir, job.Resource.ID, shared.SidecarJobInfoFileName))
+			if !os.IsNotExist(err) {
+				t.Fatalf("expected no sidecar job configuration, got %v", err)
+			}
+		})
+	}
 }

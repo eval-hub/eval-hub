@@ -67,7 +67,21 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [rag, grounding_discipline]
     modalities: [text]
-    evaluation_targets: [rag_system]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [rag_system]
+      model_roles:
+        - role: target
+          required: true
+        - role: judge
+          default: target
+          capabilities: [chat_completions, structured_output]
+        - role: embedding
+          default: target
+          capabilities: [embeddings]
+      test_data:
+        requirement: required
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - answer_relevancy
       - context_precision
@@ -90,7 +104,21 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [rag, grounding_discipline]
     modalities: [text]
-    evaluation_targets: [rag_system]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [rag_system]
+      model_roles:
+        - role: target
+          required: true
+        - role: judge
+          default: target
+          capabilities: [chat_completions, structured_output]
+        - role: embedding
+          default: target
+          capabilities: [embeddings]
+      test_data:
+        requirement: required
+        accepted_types: [data_set, pre_recorded_data]
     metrics:
       - answer_relevancy
       - context_precision
