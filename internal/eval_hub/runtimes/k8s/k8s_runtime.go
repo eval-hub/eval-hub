@@ -1142,6 +1142,13 @@ func thisPodIPv4Default() string {
 	if err != nil {
 		return ""
 	}
+	return podIPv4FromHostsFile(data, hostname)
+}
+
+// podIPv4FromHostsFile returns the IPv4 that hosts file content maps to name, or
+// "" when no IPv4 entry names it. Kept separate from the /etc/hosts read so the
+// parsing rules are testable from a fixture instead of this machine's file.
+func podIPv4FromHostsFile(data []byte, name string) string {
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -1155,8 +1162,8 @@ func thisPodIPv4Default() string {
 		if ip == "" {
 			continue
 		}
-		for _, name := range fields[1:] {
-			if name == hostname {
+		for _, alias := range fields[1:] {
+			if alias == name {
 				return ip
 			}
 		}

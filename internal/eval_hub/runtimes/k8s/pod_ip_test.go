@@ -11,6 +11,37 @@ func TestThisPodIPv4FromPOD_IPEnv(t *testing.T) {
 	}
 }
 
+// TestPodIPv4FromHostsFile covers the /etc/hosts parsing thisPodIPv4Default
+// falls back to, from a fixture so nothing depends on this machine's hosts file.
+func TestPodIPv4FromHostsFile(t *testing.T) {
+	hosts := []byte(`# kubelet-managed /etc/hosts
+127.0.0.1	localhost localhost.localdomain
+10.244.0.42	pod-0 tenant-a.pod-0
+::1	ipv6-only
+not-an-ip	pod-0
+10.244.0.43
+
+`)
+	if got := podIPv4FromHostsFile(hosts, "pod-0"); got != "10.244.0.42" {
+		t.Fatalf("first name on a line = %q, want 10.244.0.42", got)
+	}
+	if got := podIPv4FromHostsFile(hosts, "tenant-a.pod-0"); got != "10.244.0.42" {
+		t.Fatalf("second name on a line = %q, want 10.244.0.42", got)
+	}
+	if got := podIPv4FromHostsFile(hosts, "localhost"); got != "127.0.0.1" {
+		t.Fatalf("localhost = %q, want 127.0.0.1", got)
+	}
+	if got := podIPv4FromHostsFile(hosts, "ipv6-only"); got != "" {
+		t.Fatalf("IPv6-only entry = %q, want empty", got)
+	}
+	if got := podIPv4FromHostsFile(hosts, "missing"); got != "" {
+		t.Fatalf("unknown name = %q, want empty", got)
+	}
+	if got := podIPv4FromHostsFile(nil, "pod-0"); got != "" {
+		t.Fatalf("empty hosts file = %q, want empty", got)
+	}
+}
+
 func TestResolveModelServiceHostAliasOnlyInCluster(t *testing.T) {
 	// External endpoints are never pinned, even when they do resolve.
 	stubLookupIPv4(t, "203.0.113.7")
