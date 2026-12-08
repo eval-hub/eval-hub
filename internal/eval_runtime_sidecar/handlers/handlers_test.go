@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_runtime_sidecar/proxy"
@@ -73,6 +75,234 @@ func TestNewModelProxy_StartsWithoutDefaultURLWhenSecretIsMounted(t *testing.T) 
 	rp.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected judge response 204, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNewModelProxy_ExplicitRetryConfigIsWired(t *testing.T) {
+	// An always-503 endpoint distinguishes the configured two-retry limit
+	// from the default three: the proxy must make exactly three attempts
+	// (one initial plus two configured retries) and return the 503. The
+	// elapsed time distinguishes the configured 1s base backoff (waits of
+	// 1s and 2s, ~3s total) from both the default (5s + 10s = 15s) and an
+	// ignored/zero backoff (~0s).
+	arrivals := make(chan time.Time, 8)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrivals <- time.Now()
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer upstream.Close()
+
+	retries := 2
+	backoff := 1 // second; explicit value wins over the default 5
+	cfg := &config.Config{
+		Sidecar: &config.SidecarConfig{
+			Model: &config.SidecarModelConfig{
+				URL:                 upstream.URL,
+				InsecureSkipVerify:  true,
+				AuthSecretMountPath: t.TempDir(),
+				RetryMaxAttempts:    &retries,
+				RetryBackoffSeconds: &backoff,
+			},
+		},
+	}
+	rp, err := newModelProxy(cfg, slog.Default())
+	if err != nil {
+		t.Fatalf("newModelProxy: %v", err)
+	}
+	if rp == nil {
+		t.Fatal("expected non-nil model proxy")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	rp.ServeHTTP(rec, req)
+	elapsed := time.Since(start)
+
+	// Exactly 1 initial attempt + 2 configured retries, then the 503 is
+	// returned to the adapter.
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 after retries exhausted, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := len(arrivals); got != 3 {
+		t.Fatalf("expected 3 attempts (1 initial + 2 configured retries), got %d", got)
+	}
+	previous := <-arrivals
+	for _, want := range []time.Duration{time.Second, 2 * time.Second} {
+		next := <-arrivals
+		if got := next.Sub(previous); got < want || got > want+time.Second {
+			t.Fatalf("upstream attempt spaced by %v, expected about %v", got, want)
+		}
+		previous = next
+	}
+	// The configured 1s base produces waits of 1s and 2s (~3s total): well
+	// above an ignored or zero backoff, and well below the default
+	// 5s + 10s waits.
+	if elapsed < 2500*time.Millisecond {
+		t.Fatalf("configured 1s base backoff must produce 1s+2s waits, finished in %v", elapsed)
+	}
+	if elapsed > 4500*time.Millisecond {
+		t.Fatalf("waits must come from the configured 1s base, not the 5s default, took %v", elapsed)
+	}
+}
+
+func TestNewModelProxy_ExplicitZeroBackoffRetriesImmediately(t *testing.T) {
+	var requestCount int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&requestCount, 1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable) // transient
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	// An explicit retry_backoff_seconds of 0 means immediate retries — the
+	// same rule the local sidecar path (job_cache loadEntry) applies.
+	retries := 2
+	backoff := 0
+	cfg := &config.Config{
+		Sidecar: &config.SidecarConfig{
+			Model: &config.SidecarModelConfig{
+				URL:                 upstream.URL,
+				InsecureSkipVerify:  true,
+				AuthSecretMountPath: t.TempDir(),
+				RetryMaxAttempts:    &retries,
+				RetryBackoffSeconds: &backoff,
+			},
+		},
+	}
+	rp, err := newModelProxy(cfg, slog.Default())
+	if err != nil {
+		t.Fatalf("newModelProxy: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	rp.ServeHTTP(rec, req)
+	elapsed := time.Since(start)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 after retries, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := atomic.LoadInt32(&requestCount); got != 3 {
+		t.Fatalf("expected 3 attempts (1 initial + 2 retries), got %d", got)
+	}
+	// With a zero backoff the retries are immediate — the 5s default must
+	// not apply.
+	if elapsed > time.Second {
+		t.Fatalf("explicit zero backoff must retry immediately, took %v", elapsed)
+	}
+}
+
+func TestNewModelProxy_RejectsOverflowingRetryBackoff(t *testing.T) {
+	// 10_000_000_000 seconds fits int on 64-bit targets, but the
+	// seconds→Duration conversion would overflow time.Duration to a
+	// negative value, which the retry loop would misread as an immediate
+	// retry. The proxy constructor must reject it.
+	overflow := 10_000_000_000
+	cfg := &config.Config{
+		Sidecar: &config.SidecarConfig{
+			Model: &config.SidecarModelConfig{
+				URL:                 "http://model.example:8080",
+				InsecureSkipVerify:  true,
+				AuthSecretMountPath: t.TempDir(),
+				RetryBackoffSeconds: &overflow,
+			},
+		},
+	}
+	if _, err := newModelProxy(cfg, slog.Default()); err == nil {
+		t.Fatal("expected an error for a retry_backoff_seconds that overflows time.Duration")
+	} else if !strings.Contains(err.Error(), "retry_backoff_seconds") {
+		t.Fatalf("error should name the field, got: %v", err)
+	}
+}
+
+type readDeadlineRecorder struct {
+	http.ResponseWriter
+	deadline time.Time
+}
+
+func (w *readDeadlineRecorder) SetReadDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(deadline)
+}
+
+func TestNewModelProxy_StalledUploadAbortsAtReadDeadline(t *testing.T) {
+	// Regression test through the real HTTP handler: Go's HTTP/1 server
+	// body holds a mutex while reading, so the retry transport's timeout
+	// path cannot unblock a stalled upload by closing the body (Close
+	// waits for the same mutex). The server-side read deadline set by
+	// newModelProxy makes the blocked read return at the budget, so the
+	// handler responds instead of hanging. The io.Pipe-based transport
+	// tests cannot catch this because a pipe Close unblocks its reader.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	retries := 3
+	backoff := 1
+	cfg := &config.Config{
+		Sidecar: &config.SidecarConfig{
+			Model: &config.SidecarModelConfig{
+				URL:                 upstream.URL,
+				InsecureSkipVerify:  true,
+				AuthSecretMountPath: t.TempDir(),
+				HTTPTimeout:         300 * time.Millisecond,
+				RetryMaxAttempts:    &retries,
+				RetryBackoffSeconds: &backoff,
+			},
+		},
+	}
+	handler, err := newModelProxy(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("newModelProxy: %v", err)
+	}
+	const timeout = 300 * time.Millisecond
+	deadlineOffsets := make(chan time.Duration, 1)
+	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		started := time.Now()
+		recorder := &readDeadlineRecorder{ResponseWriter: w}
+		handler.ServeHTTP(recorder, req)
+		deadlineOffsets <- recorder.deadline.Sub(started)
+	}))
+	defer sidecar.Close()
+
+	// Stalled upload: a few bytes arrive immediately, the rest never
+	// does within the test window. io.Pipe writes block until read, so
+	// all writes happen in a goroutine.
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = pw.Write([]byte(`{"prompt":"hello"`))
+		time.Sleep(5 * time.Second) // far beyond the 300ms budget
+		_ = pw.Close()
+	}()
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	start := time.Now()
+	resp, err := client.Post(sidecar.URL+"/v1/completions", "application/json", pr)
+	elapsed := time.Since(start)
+	_ = pw.Close()
+
+	if err != nil {
+		t.Fatalf("the handler must respond at the read deadline instead of hanging, got client error after %v: %v", elapsed, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	// The stalled upload aborts at the budget; the reverse proxy
+	// synthesizes a 502 for the failed forward.
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 from the aborted upload, got %d", resp.StatusCode)
+	}
+	// The handler must respond at the ~300ms budget. The 1s bound keeps
+	// ample margin for CI scheduling while still catching a read deadline
+	// materially longer than the configured budget (e.g. 1.5s).
+	if offset := <-deadlineOffsets; offset < timeout || offset > timeout+100*time.Millisecond {
+		t.Fatalf("configured read deadline offset = %v, want %v", offset, timeout)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("the handler must respond at the ~300ms read deadline, took %v", elapsed)
 	}
 }
 

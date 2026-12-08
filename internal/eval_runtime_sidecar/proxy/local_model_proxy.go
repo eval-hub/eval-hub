@@ -9,6 +9,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // ParseLocalModelPath extracts the job-id and remaining path from a /model/<job-id>/<path>
@@ -32,7 +33,7 @@ type localProxyState struct {
 	target    *url.URL
 	remaining string
 	jobID     string
-	client    *http.Client
+	transport http.RoundTripper
 }
 
 type contextKeyLocalProxyState struct{}
@@ -47,6 +48,12 @@ func localProxyStateFromContext(ctx context.Context) *localProxyState {
 // is forwarded to the upstream model URL from the job's sidecar-job-info.json,
 // with the /model/<job-id> prefix stripped from the path.
 // Each job gets its own HTTP client with TLS configured from the job's secret cache.
+//
+// The per-job client also applies the job's retry settings (retry_max_attempts /
+// retry_backoff_seconds from sidecar-job-info.json, defaulting to 3 attempts with
+// a 5s base backoff): every /model/<job-id> request targets the job's primary
+// model URL and is marked primary-route, and the retry transport only replays
+// idempotent inference requests.
 //
 // Path and job-ID validation happen in the outer handler, which has access to the
 // ResponseWriter and can return errors directly. Only valid requests reach the
@@ -91,7 +98,7 @@ func NewLocalModelReverseProxy(cache *JobInfoCache, logger *slog.Logger) http.Ha
 			return
 		}
 
-		target, jobClient, err := cache.Get(jobID)
+		entry, err := cache.getEntry(jobID)
 		if err != nil {
 			reqLog.Error("Job info lookup failed", "job_id", jobID, "error", err)
 			if errors.Is(err, ErrInvalidAuthSecretPath) {
@@ -99,6 +106,8 @@ func NewLocalModelReverseProxy(cache *JobInfoCache, logger *slog.Logger) http.Ha
 					"error":  "invalid auth_secret_mount_path: missing file:/// prefix",
 					"job_id": jobID,
 				})
+			} else if errors.Is(err, errInvalidModelRetryConfig) {
+				writeJSONError(w, reqID, http.StatusInternalServerError, map[string]string{"error": err.Error(), "job_id": jobID})
 			} else {
 				writeJSONError(w, reqID, http.StatusNotFound, map[string]string{
 					"error":  "unknown job-id",
@@ -109,11 +118,27 @@ func NewLocalModelReverseProxy(cache *JobInfoCache, logger *slog.Logger) http.Ha
 		}
 
 		ctx := context.WithValue(r.Context(), contextKeyLocalProxyState{}, &localProxyState{
-			target:    target,
+			target:    entry.target,
 			remaining: remaining,
 			jobID:     jobID,
-			client:    jobClient,
+			transport: entry.transport,
 		})
+		// Set a server-side read deadline before the per-job retry
+		// transport starts buffering the request body. Go's HTTP/1 server
+		// body holds a mutex while reading, so the transport's timeout
+		// path cannot unblock a stalled upload by closing the body — Close
+		// waits for the same mutex. The deadline makes the blocked read
+		// return at the job's HTTP timeout (the same value bounds the
+		// retry loop), releasing the mutex so the timeout branch proceeds.
+		if _, ok := entry.transport.(*retryRoundTripper); ok && entry.httpClient.Timeout > 0 {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(entry.httpClient.Timeout))
+		}
+		// Every /model/<job-id> request targets the job's primary model URL,
+		// so mark it primary-route. The per-job retry transport (built from
+		// the job's retry settings) reads this unexported key to decide
+		// eligibility, and its idempotent-inference check still excludes
+		// non-replayable requests.
+		ctx = context.WithValue(ctx, primaryRouteCtxKey{}, true)
 		rp.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -133,8 +158,8 @@ type localModelRoundTripper struct {
 }
 
 func (t *localModelRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if state := localProxyStateFromContext(req.Context()); state != nil && state.client != nil {
-		return state.client.Do(req)
+	if state := localProxyStateFromContext(req.Context()); state != nil && state.transport != nil {
+		return state.transport.RoundTrip(req)
 	}
 	return t.inner.RoundTrip(req)
 }
