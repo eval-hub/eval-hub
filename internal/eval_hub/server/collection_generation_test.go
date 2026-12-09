@@ -31,6 +31,7 @@ import (
 
 const generationRoute = "/api/v1/evaluations/collections/generation"
 const evaluationRoute = "/api/v1/evaluations/jobs"
+const generationFixtureBenchmarkURL = "https://catalog.example.invalid/inspect/safety"
 const validGenerationRequest = `{
   "evaluation_goal":"  Evaluate text model safety  ",
   "collection_name":"  Safety checks  ",
@@ -86,8 +87,11 @@ func generationRESTServer(t *testing.T, image string, runtime *generationRESTTes
 		"inspect": {
 			Resource: api.Resource{ID: "inspect", Owner: "system"},
 			ProviderConfig: api.ProviderConfig{
-				Name:       "Inspect",
-				Benchmarks: []api.BenchmarkResource{{ID: "safety", Name: "Safety", Domains: []string{"trustworthiness"}}},
+				Name: "Inspect",
+				Benchmarks: []api.BenchmarkResource{{
+					ID: "safety", Name: "Safety", URL: generationFixtureBenchmarkURL,
+					Domains: []string{"trustworthiness"}, Metrics: []string{"accuracy"},
+				}},
 			},
 		},
 	}
@@ -314,12 +318,16 @@ func generationStatusEvent(status api.State) *api.StatusEvent {
 
 func completedGenerationEvent(t *testing.T, request api.CollectionGenerationRequest, withRequirements bool) (*api.StatusEvent, api.CollectionGenerationResult) {
 	t.Helper()
+	threshold := float32(0.75)
 	collection := api.CollectionConfig{
 		Name: request.CollectionName, Description: request.CollectionDescription,
 		Domains: []string{"trustworthiness"},
 		Benchmarks: []api.CollectionBenchmarkConfig{{
 			Ref: api.Ref{ID: "safety"}, ProviderID: "inspect",
-			Parameters: map[string]any{"judge_model": "", "num_examples": float64(10)},
+			Weight:       2,
+			PrimaryScore: &api.PrimaryScore{Metric: "accuracy"},
+			PassCriteria: &api.PassCriteria{Threshold: &threshold},
+			Parameters:   map[string]any{"judge_model": "", "num_examples": float64(10)},
 		}},
 	}
 	serialized, err := yaml.Marshal(collection)
@@ -407,9 +415,11 @@ func TestCollectionGenerationLifecycle(t *testing.T) {
 			}
 			sendGenerationEvent(t, runtime, runningEvent)
 			running := decodeGeneration(t, generationRequest(handler, http.MethodGet, location, "", "team-a", "user-b"), 200)
-			if running.Status.State != api.OverallStateRunning || running.Status.Progress == nil ||
-				running.Status.Progress.Phase != "catalog_discovery" || running.Status.Progress.LastCompletedAction == nil ||
-				running.Status.Progress.LastCompletedAction.Name != "search_benchmarks" || running.Result != nil {
+			progress := running.Status.Progress
+			if running.Status.State != api.OverallStateRunning || progress == nil ||
+				progress.Phase != "catalog_discovery" || progress.UpdatedAt.IsZero() ||
+				progress.LastCompletedAction == nil || progress.LastCompletedAction.Name != "search_benchmarks" ||
+				!progress.LastCompletedAction.CompletedAt.Equal(progress.UpdatedAt) || running.Result != nil {
 				t.Fatalf("unexpected running result: %+v", running)
 			}
 
@@ -439,8 +449,14 @@ func TestCollectionGenerationLifecycle(t *testing.T) {
 			if err := json.Unmarshal(collectionResponse.Body.Bytes(), &collection); err != nil || collection.Resource.ID == "" {
 				t.Fatalf("postable collection failed: %s", collectionResponse.Body.String())
 			}
-			clonePath := "/api/v1/evaluations/collections/" + collection.Resource.ID + "/clones"
-			requireGenerationStatus(t, generationRequestInTenant(handler, http.MethodPost, clonePath, `{"name":"Copy of safety checks"}`), 201)
+			wantBenchmark := expected.Collection.Benchmarks[0]
+			wantBenchmark.URL = generationFixtureBenchmarkURL
+			wantBenchmarks := []api.CollectionBenchmarkConfig{wantBenchmark}
+			if !reflect.DeepEqual(collection.Benchmarks, wantBenchmarks) {
+				t.Fatalf("collection POST changed proposal benchmarks: %s", collectionResponse.Body.String())
+			}
+			collectionPath := "/api/v1/evaluations/collections/" + collection.Resource.ID
+			requireGenerationStatus(t, generationRequestInTenant(handler, http.MethodPost, collectionPath+"/clones", `{"name":"Copy of safety checks"}`), 201)
 
 			deleted := generationRequest(handler, http.MethodDelete, location, "", "team-a", "user-b")
 			requireGenerationStatus(t, deleted, 204)
@@ -450,7 +466,12 @@ func TestCollectionGenerationLifecycle(t *testing.T) {
 			for _, method := range []string{http.MethodGet, http.MethodDelete} {
 				requireGenerationError(t, generationRequestInTenant(handler, method, location, ""), 404, "resource_not_found")
 			}
-			requireGenerationStatus(t, generationRequestInTenant(handler, http.MethodGet, "/api/v1/evaluations/collections/"+collection.Resource.ID, ""), 200)
+			readBack := generationRequestInTenant(handler, http.MethodGet, collectionPath, "")
+			requireGenerationStatus(t, readBack, 200)
+			var saved api.CollectionResource
+			if err := json.Unmarshal(readBack.Body.Bytes(), &saved); err != nil || !reflect.DeepEqual(saved.Benchmarks, wantBenchmarks) {
+				t.Fatalf("collection GET changed proposal benchmarks: %s, decode: %v", readBack.Body.String(), err)
+			}
 		})
 	}
 }
@@ -478,13 +499,20 @@ func TestCollectionGenerationFailuresAndCleanupRetry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			const privateDetail = "private worker failure detail"
+			workerFailure := failure
+			workerFailure.Message = privateDetail
 			event := generationStatusEvent(api.StateFailed)
-			event.BenchmarkStatusEvent.AdditionalInfo = map[string]any{"collection_generation_error": failure}
+			event.BenchmarkStatusEvent.AdditionalInfo = map[string]any{"collection_generation_error": workerFailure}
 			sendGenerationEvent(t, runtime, event)
-			resource := decodeGeneration(t, generationRequestInTenant(handler, http.MethodGet, location, ""), 200)
-			if resource.Status.State != api.OverallStateFailed || resource.Result != nil ||
-				resource.Status.Error == nil || *resource.Status.Error != failure {
-				t.Fatalf("unexpected terminal failure: %+v", resource)
+			for range 2 {
+				poll := generationRequestInTenant(handler, http.MethodGet, location, "")
+				resource := decodeGeneration(t, poll, 200)
+				if resource.Status.State != api.OverallStateFailed || resource.Result != nil ||
+					resource.Status.Error == nil || *resource.Status.Error != failure ||
+					strings.Contains(poll.Body.String(), privateDetail) {
+					t.Fatalf("unexpected terminal failure: %s", poll.Body.String())
+				}
 			}
 			requireGenerationStatus(t, generationRequestInTenant(handler, http.MethodDelete, location, ""), 204)
 		})

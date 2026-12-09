@@ -262,10 +262,27 @@ func (tc *scenarioConfig) iSendARequestToWithBody(method, path, body string) err
 }
 
 func (tc *scenarioConfig) iSendARequestImpl(method, path, body, caller string) error {
+	return tc.iSendARequestWithContext(context.Background(), method, path, body, caller)
+}
+
+func (tc *scenarioConfig) iSendARequestWithContext(ctx context.Context, method, path, body, caller string) error {
 	endpoint, err := tc.getEndpoint(path)
 	if err != nil {
 		return err
 	}
+	entity, err := tc.getRequestBody(body)
+	if err != nil {
+		return err
+	}
+	if caller != "" {
+		tc.logDebug("Sending %s request to %s by %s with body %s\n", method, endpoint, caller, body)
+	} else {
+		tc.logDebug("Sending %s request to %s with body %s\n", method, endpoint, body)
+	}
+	return tc.sendScenarioRequest(ctx, method, endpoint, entity, isMetricsScrapePath(path))
+}
+
+func (tc *scenarioConfig) sendScenarioRequest(ctx context.Context, method, endpoint string, entity io.Reader, scrapeMetrics bool) error {
 	tc.lastURL = endpoint
 	tc.lastMethod = method
 	// Ensure the per-request transaction ID is always cleared, even when
@@ -277,29 +294,17 @@ func (tc *scenarioConfig) iSendARequestImpl(method, path, body, caller string) e
 	}()
 
 	// Buffer the request body so it can be replayed on transport retries.
-	// getRequestBody returns a strings.Reader over the substituted/file-expanded body.
-	// Use hasBody to preserve the original nil vs empty distinction: io.ReadAll
-	// on an empty reader can return nil, which would collapse to \"no body\"
-	// and diverge from strings.NewReader(\"\") with ContentLength 0.
+	// getRequestBody returns a reader over the substituted/file-expanded body.
+	// Use hasBody to preserve the original nil vs empty distinction.
 	var bodyBytes []byte
 	var hasBody bool
-	if body != "" {
-		entity, err := tc.getRequestBody(body)
+	if entity != nil {
+		hasBody = true
+		var err error
+		bodyBytes, err = io.ReadAll(entity)
 		if err != nil {
 			return err
 		}
-		if entity != nil {
-			hasBody = true
-			bodyBytes, err = io.ReadAll(entity)
-			if err != nil {
-				return err
-			}
-		}
-	}
-	if caller != "" {
-		tc.logDebug("Sending %s request to %s by %s with body %s\n", method, endpoint, caller, body)
-	} else {
-		tc.logDebug("Sending %s request to %s with body %s\n", method, endpoint, body)
 	}
 
 	// Only idempotent methods are safe to retry on transport failures without
@@ -312,7 +317,6 @@ func (tc *scenarioConfig) iSendARequestImpl(method, path, body, caller string) e
 	if !testhelpers.IsIdempotentMethod(method) {
 		maxRetries = 0
 	}
-	scrapeMetrics := isMetricsScrapePath(path)
 
 	// Use the single shared retry helper so every retry is clearly logged.
 	// The helper handles backoff, transport-error and 5xx retry, and logs
@@ -324,10 +328,10 @@ func (tc *scenarioConfig) iSendARequestImpl(method, path, body, caller string) e
 			if hasBody {
 				reqBody = bytes.NewReader(bodyBytes)
 			}
-			req, err := http.NewRequest(method, endpoint, reqBody)
-			if err != nil {
-				tc.logDebug("Failed to create request: %v\n", err)
-				return nil, err
+			req, rerr := http.NewRequestWithContext(ctx, method, endpoint, reqBody)
+			if rerr != nil {
+				tc.logDebug("Failed to create request: %v\n", rerr)
+				return nil, rerr
 			}
 			if !scrapeMetrics {
 				if authToken := os.Getenv("AUTH_TOKEN"); authToken != "" {
@@ -338,7 +342,11 @@ func (tc *scenarioConfig) iSendARequestImpl(method, path, body, caller string) e
 				}
 			}
 			for k, v := range tc.reqHeaders {
-				req.Header.Set(k, v)
+				if k == "Authorization" && v == "" {
+					req.Header.Del(k)
+				} else {
+					req.Header.Set(k, v)
+				}
 			}
 			return req, nil
 		},
@@ -354,7 +362,7 @@ func (tc *scenarioConfig) iSendARequestImpl(method, path, body, caller string) e
 	}
 
 	tc.response = resp
-	// Read and close immediately; no defer inside loop.
+	// Read and close immediately; no defer inside retry loop.
 	bodyOut, readErr := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if readErr != nil {
@@ -363,13 +371,13 @@ func (tc *scenarioConfig) iSendARequestImpl(method, path, body, caller string) e
 	tc.body = bodyOut
 
 	if len(tc.body) > 0 && len(tc.body) < 1024*5 {
-		tc.logDebug("Response status %d for %s %s with body %s\n", resp.StatusCode, method, endpoint, string(tc.body))
+		tc.logDebug("Response status %d for %s %s with body %s\n", tc.response.StatusCode, method, endpoint, string(tc.body))
 	} else {
-		tc.logDebug("Response status %d for %s %s\n", resp.StatusCode, method, endpoint)
+		tc.logDebug("Response status %d for %s %s\n", tc.response.StatusCode, method, endpoint)
 	}
 
 	// capture resource id for create (evaluation job or collection)
-	if method == http.MethodPost && (resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusCreated) {
+	if method == http.MethodPost && (tc.response.StatusCode == http.StatusAccepted || tc.response.StatusCode == http.StatusCreated) {
 		_, assetName, _, err := tc.getAssetDetails(endpoint)
 		if err != nil {
 			return err
@@ -401,7 +409,8 @@ func (tc *scenarioConfig) iSendARequestImpl(method, path, body, caller string) e
 			if err != nil {
 				return tc.logError(fmt.Errorf("failed to parse endpoint %s: %w", endpoint, err))
 			}
-			if parsedURL.Query().Get("hard_delete") == "true" {
+			if parsedURL.Query().Get("hard_delete") == "true" ||
+				(assetName == collectionGenerationAsset && tc.response.StatusCode == http.StatusNoContent) {
 				tc.removeAsset(assetName, id)
 			}
 		}
@@ -487,6 +496,8 @@ func (tc *scenarioConfig) assetCleanup(ctx context.Context, sc *godog.Scenario, 
 			hardDelete = true
 		case "collections":
 			url = "evaluations/collections"
+		case collectionGenerationAsset:
+			url = "evaluations/collections/generation"
 		case "providers":
 			url = "evaluations/providers"
 		}
@@ -500,6 +511,12 @@ func (tc *scenarioConfig) assetCleanup(ctx context.Context, sc *godog.Scenario, 
 			err := tc.iSendARequestImpl("DELETE", path, "", "asset cleanup")
 			if err != nil {
 				return ctx, tc.logError(fmt.Errorf("failed to delete asset %s with id '%s': %w", assetName, id, err))
+			}
+			if assetName == collectionGenerationAsset {
+				if code := tc.response.StatusCode; code != http.StatusNoContent && code != http.StatusNotFound {
+					return ctx, tc.logError(fmt.Errorf("failed to clean up generation %q: HTTP %d", id, code))
+				}
+				continue
 			}
 			err = tc.theResponseStatusShouldBe(204)
 			if err != nil {
