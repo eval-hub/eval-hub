@@ -1,0 +1,93 @@
+---
+config:
+  look: classic
+  flowchart:
+    wrappingWidth: 380
+    nodeSpacing: 30
+    rankSpacing: 55
+---
+flowchart TB
+    U["Client / SDK"] --> API
+    subgraph EH["Exists in EvalHub today"]
+        API["EvalHub API server<br/>tenant and owner scoping<br/>validation, storage"]
+        RT["Existing runtime<br/>local and Kubernetes Job<br/>sidecar and init container"]
+        API -->|ordinary benchmark| RT
+    end
+    API -->|sandbox required| DISPATCH
+    subgraph NE["New: EvalHub and TrustyAI Service Operator"]
+        DISPATCH["Sandbox dispatch<br/>and preflight<br/>per-benchmark backend<br/>schema extension"]
+        CRD["SandboxedEvaluation CRD<br/>and TrustyAI reconciler<br/>lifecycle intent,<br/>status and finalizer"]
+        DISPATCH -->|persist intent, create CR| CRD
+    end
+    subgraph AD["Instance adapter namespace: new per-job adapters"]
+        BR["Compatibility broker<br/>one per job<br/>Kubernetes subset to<br/>OpenShell operations<br/>job-scoped capability"]
+        REL["Integration relay<br/>one per job<br/>callbacks, MLflow,<br/>OCI, credentials"]
+    end
+    CRD -.->|creates and deletes them| AD
+    subgraph NP["New: platform module, or EvalHub-owned gateway option"]
+        PROV["Platform sandbox service<br/>provisioning API<br/>workspaces, templates,<br/>bindings, membership"]
+        INT["Fail-closed interceptor<br/>profile and policy on<br/>every operation"]
+        ADM["Admission and guardrail<br/>controller<br/>namespace, quota, Kueue"]
+        SWEEP["Lifecycle controller<br/>and TTL sweeper<br/>expiry, orphan records"]
+        PROV -->|workspace and bindings| GW
+        SWEEP -->|expire and reconcile| GW
+    end
+    subgraph PR["Provided by OpenShell v0.1.10 and platform deps"]
+        GW["OpenShell gateway<br/>and Kubernetes driver<br/>workspace RBAC,<br/>templates, providers"]
+        ASC["Agent Sandbox CRDs<br/>and controller<br/>platform dependency"]
+        SUP["OpenShell supervisors<br/>policy and credential<br/>mediation"]
+    end
+    GW -->|authorize every call| INT
+    INT -->|admit or deny| ADM
+    ADM -->|admitted Sandbox| ASC
+    BR -->|primary, child and<br/>streaming operations| GW
+    subgraph SB["Static sandbox namespace, shared mode"]
+        SBX["Primary and child<br/>job sandboxes<br/>evaluated code"]
+        GUARD["Namespace guardrails<br/>SCC / PSA, quota,<br/>storage, NetworkPolicy"]
+        SUP <-->|sandbox protocol| SBX
+        SBX --- GUARD
+    end
+    ASC -->|supervisor Pod| SUP
+    ASC -->|workload Pod| SBX
+    ADM -.->|attested once, enforced per sandbox| GUARD
+    SBX -->|job-authenticated calls| BR
+    SBX -->|scoped results| REL
+    SUP -->|approved endpoints| EXT["Model, judge and<br/>data endpoints"]
+    REL --> STORE[("Tenant results /<br/>MLflow / OCI,<br/>EvalHub callbacks")]
+    CLASS["ADR 0003 adversarial cyber class:<br/>separate class gateway and<br/>one run namespace per job.<br/>Phase 2 delivery, dispatched<br/>only after Phase 3 Kata.<br/>Not shown here."]
+    DISPATCH -.->|class benchmark, refused<br/>until the class contract is qualified| CLASS
+    subgraph LG["Legend"]
+        L1["Exists in EvalHub today"]
+        L2["Provided as-is, no development"]
+        L3["New: EvalHub and TrustyAI"]
+        L4["New: platform module"]
+        L5["Evaluated code"]
+        L6["External endpoint"]
+    end
+    classDef existing fill:#e6f4ea,stroke:#2e7d32,color:#1b3d22
+    classDef provided fill:#e8eef4,stroke:#3d586b,color:#132c3b
+    classDef newEvalHub fill:#efe6fb,stroke:#6b3fa0,color:#33204d
+    classDef newPlatform fill:#fff3df,stroke:#8d6429,color:#453213
+    classDef code fill:#fdeeee,stroke:#a33b3b,stroke-dasharray:4 3,color:#4a1c1c
+    classDef external fill:#f5f5f5,stroke:#7a7a7a,color:#333333
+    classDef annotation fill:#ffffff,stroke:#8a8a8a,stroke-dasharray:4 3,color:#333333
+    class API,RT existing
+    class GW,ASC,SUP provided
+    class DISPATCH,CRD,BR,REL newEvalHub
+    class PROV,INT,ADM,SWEEP,GUARD newPlatform
+    class SBX code
+    class U,EXT,STORE external
+    class CLASS annotation
+    class L1 existing
+    class L2 provided
+    class L3 newEvalHub
+    class L4 newPlatform
+    class L5 code
+    class L6 external
+    style EH fill:#f7fbf8,stroke:#2e7d32,color:#1b3d22
+    style NE fill:#faf7fe,stroke:#6b3fa0,color:#33204d
+    style AD fill:#faf7fe,stroke:#6b3fa0,color:#33204d
+    style NP fill:#fffbf5,stroke:#8d6429,color:#453213
+    style PR fill:#f4f8fb,stroke:#3d586b,color:#132c3b
+    style SB fill:#fbfbfb,stroke:#6b6b6b,color:#333333
+    style LG fill:#ffffff,stroke:#8a8a8a,color:#333333

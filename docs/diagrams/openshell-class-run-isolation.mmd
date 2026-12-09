@@ -1,3 +1,7 @@
+---
+config:
+  look: classic
+---
 flowchart TB
     U["Client / SDK"] --> API["EvalHub API + tenant authorization<br/>class resolved from trusted onboarding metadata<br/>reject any class job with more than one benchmark entry<br/>refuse a class benchmark with AdversarialIsolationUnavailable until the class contract is qualified"]
     API -->|class benchmark only| REC["SandboxedEvaluation + TrustyAI reconciler<br/>lives in the instance adapter namespace"]

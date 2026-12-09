@@ -1,3 +1,7 @@
+---
+config:
+  look: classic
+---
 flowchart TB
     U["Client / SDK"] --> API["EvalHub API + tenant authorization<br/>trusted provider / benchmark dispatch"]
     API -->|ordinary benchmark| JOB["Existing Kubernetes Job + sidecar<br/>tenant namespace, no sandbox compute"]
