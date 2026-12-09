@@ -317,6 +317,13 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 		p["workers"] = 1
 		f["unbounded"] = true
 		f["notes"] = "Adapter ignores num_examples and uses packaged dataset eval_limit values; requires BENCHMARK_ALLOW_UNBOUNDED=1. Install the benchmark's NeMo config and required guardrail models. A short smoke run cannot be guaranteed without upstream sample-limit support."
+	case "pyrit":
+		p["scenario"] = "garak.encoding"
+		p["techniques"] = []string{"base64"}
+		p["max_objectives"] = 1
+		p["max_concurrency"] = 1
+		f["timeout"] = "15m"
+		f["notes"] = "Kind-aligned smoke: garak.encoding + base64 with max_objectives=1 and max_concurrency=1. Avoids foundry dataset HTTPS pulls; optional attacker/scorer role keys in MODEL_AUTH_SECRET_REF."
 	default:
 		return nil, fmt.Errorf("provider %q needs a reviewed minimal workload profile", provider)
 	}
