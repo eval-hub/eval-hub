@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "provenance": {
+    "issue": "RHAI-138368",
+    "catalog_revision": "c4b3b5de0f3becc1a8a2142d1ac042949d3f435e",
+    "adapter_image": "quay.io/evalhub/community-inspect@sha256:9a37615d9e00af199e98474e1ce8bcd61efd3bd5037b135d7b6909d836bb1e2f",
+    "environment": "Local kind; mock target/grader; num_examples=1. Names matched at SDK, completed-event and API boundaries.",
+    "scope": "Stable scorer keys only. BBH per-subtask keys depend on selected samples and are excluded. No metric values or model-quality claims."
+  },
+  "benchmarks": [
+    {
+      "provider_id": "inspect",
+      "benchmark_id": "inspect/mbpp",
+      "metric_names": [
+        "verify/accuracy",
+        "verify/stderr"
+      ]
+    },
+    {
+      "provider_id": "inspect",
+      "benchmark_id": "inspect/bbh",
+      "metric_names": [
+        "bbh_scorer/all",
+        "bbh_scorer/stderr"
+      ]
+    },
+    {
+      "provider_id": "inspect",
+      "benchmark_id": "inspect/math",
+      "metric_names": [
+        "expression_equivalance/accuracy",
+        "expression_equivalance/stderr",
+        "expression_exact_match/accuracy",
+        "expression_exact_match/stderr",
+        "expression_exact_match_sympy/accuracy",
+        "expression_exact_match_sympy/stderr"
+      ]
+    },
+    {
+      "provider_id": "inspect",
+      "benchmark_id": "inspect/mmlu-pro",
+      "metric_names": [
+        "choice/accuracy",
+        "choice/stderr"
+      ]
+    },
+    {
+      "provider_id": "inspect",
+      "benchmark_id": "inspect/aime2024",
+      "metric_names": [
+        "aime_scorer/accuracy",
+        "aime_scorer/stderr"
+      ]
+    },
+    {
+      "provider_id": "inspect",
+      "benchmark_id": "inspect/aime2025",
+      "metric_names": [
+        "aime_scorer/accuracy",
+        "aime_scorer/stderr"
+      ]
+    },
+    {
+      "provider_id": "inspect",
+      "benchmark_id": "inspect/hellaswag",
+      "metric_names": [
+        "choice/accuracy",
+        "choice/stderr"
+      ]
+    },
+    {
+      "provider_id": "inspect",
+      "benchmark_id": "inspect/winogrande",
+      "metric_names": [
+        "choice/accuracy",
+        "choice/stderr"
+      ]
+    },
+    {
+      "provider_id": "inspect",
+      "benchmark_id": "inspect/truthfulqa",
+      "metric_names": [
+        "choice/accuracy",
+        "choice/stderr"
+      ]
+    },
+    {
+      "provider_id": "inspect",
+      "benchmark_id": "inspect/simpleqa",
+      "metric_names": [
+        "schema_tool_graded_scorer/accuracy",
+        "schema_tool_graded_scorer/stderr"
+      ]
+    }
+  ]
+}
