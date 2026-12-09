@@ -217,13 +217,29 @@ func (tc *testContext) cleanup(ctx context.Context) error {
 		if jobID == "" {
 			continue
 		}
-		req, err := http.NewRequestWithContext(ctx, "DELETE", tc.baseURL+"/api/v1/evaluations/jobs/"+jobID+"?hard_delete=true", nil)
-		if err == nil {
-			tc.applyAPIHeaders(req)
-			resp, reqErr := tc.client.Do(req)
-			if reqErr == nil && resp != nil {
-				_ = resp.Body.Close()
-			}
+		endpoint := tc.baseURL + "/api/v1/evaluations/jobs/" + jobID + "?hard_delete=true"
+		maxRetries, retryDelay := testhelpers.FVTRetryConfig()
+		resp, err := testhelpers.DoWithRetry(
+			tc.client,
+			func() (*http.Request, error) {
+				req, rerr := http.NewRequestWithContext(ctx, "DELETE", endpoint, nil)
+				if rerr != nil {
+					return nil, rerr
+				}
+				tc.applyAPIHeaders(req)
+				return req, nil
+			},
+			maxRetries, retryDelay,
+			func(code int) bool { return code >= 500 },
+			func(f string, a ...any) { fmt.Printf(f, a...) },
+			func(f string, a ...any) { fmt.Printf(f, a...) },
+		)
+		if err != nil {
+			fmt.Printf("WARN: cleanup DELETE %s final error (will not fail test): %v\n", endpoint, err)
+			continue
+		}
+		if resp != nil {
+			_ = resp.Body.Close()
 		}
 	}
 

@@ -1,6 +1,7 @@
 package features
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/server"
+	"github.com/eval-hub/eval-hub/internal/testhelpers"
 	pkgapi "github.com/eval-hub/eval-hub/pkg/api"
 	"github.com/google/uuid"
 
@@ -266,60 +268,108 @@ func (tc *scenarioConfig) iSendARequestImpl(method, path, body, caller string) e
 	}
 	tc.lastURL = endpoint
 	tc.lastMethod = method
-	entity, err := tc.getRequestBody(body)
-	if err != nil {
-		return err
+	// Ensure the per-request transaction ID is always cleared, even when
+	// DoWithRetry exhausts retries and returns a transport error. The retry
+	// loop reuses the same header across attempts, so cleanup must happen
+	// after the final attempt, not per retry.
+	defer func() {
+		_ = tc.iUnsetHeader(server.TransactionIDHeader)
+	}()
+
+	// Buffer the request body so it can be replayed on transport retries.
+	// getRequestBody returns a strings.Reader over the substituted/file-expanded body.
+	// Use hasBody to preserve the original nil vs empty distinction: io.ReadAll
+	// on an empty reader can return nil, which would collapse to \"no body\"
+	// and diverge from strings.NewReader(\"\") with ContentLength 0.
+	var bodyBytes []byte
+	var hasBody bool
+	if body != "" {
+		entity, err := tc.getRequestBody(body)
+		if err != nil {
+			return err
+		}
+		if entity != nil {
+			hasBody = true
+			bodyBytes, err = io.ReadAll(entity)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	if caller != "" {
 		tc.logDebug("Sending %s request to %s by %s with body %s\n", method, endpoint, caller, body)
 	} else {
 		tc.logDebug("Sending %s request to %s with body %s\n", method, endpoint, body)
 	}
-	req, err := http.NewRequest(method, endpoint, entity)
-	if err != nil {
-		tc.logDebug("Failed to create request: %v\n", err)
-		return err
+
+	// Only idempotent methods are safe to retry on transport failures without
+	// risking duplicate side-effects (e.g. double POST /jobs). DELETE
+	// ?hard_delete=true is idempotent and is the exact case from the CI proxy
+	// timeout (proxyconnect tcp: dial tcp 10.4.209.37:3128: i/o timeout) where
+	// the subsequent asset-cleanup DELETE succeeded — a retry would have
+	// absorbed the transient failure. POST /jobs is not retried.
+	maxRetries, retryDelay := testhelpers.FVTRetryConfig()
+	if !testhelpers.IsIdempotentMethod(method) {
+		maxRetries = 0
 	}
 	scrapeMetrics := isMetricsScrapePath(path)
-	if !scrapeMetrics {
-		if authToken := os.Getenv("AUTH_TOKEN"); authToken != "" {
-			req.Header.Set("Authorization", "Bearer "+authToken)
-		}
-		if tenant := os.Getenv("X_TENANT"); tenant != "" {
-			req.Header.Set("X-Tenant", tenant)
-		}
-	}
 
-	for k, v := range tc.reqHeaders {
-		req.Header.Set(k, v)
-	}
-
-	tc.response, err = tc.apiFeature.client.Do(req)
+	// Use the single shared retry helper so every retry is clearly logged.
+	// The helper handles backoff, transport-error and 5xx retry, and logs
+	// WARN/INFO for every attempt — no retry is silent.
+	resp, err := testhelpers.DoWithRetry(
+		tc.apiFeature.client,
+		func() (*http.Request, error) {
+			var reqBody io.Reader
+			if hasBody {
+				reqBody = bytes.NewReader(bodyBytes)
+			}
+			req, err := http.NewRequest(method, endpoint, reqBody)
+			if err != nil {
+				tc.logDebug("Failed to create request: %v\n", err)
+				return nil, err
+			}
+			if !scrapeMetrics {
+				if authToken := os.Getenv("AUTH_TOKEN"); authToken != "" {
+					req.Header.Set("Authorization", "Bearer "+authToken)
+				}
+				if tenant := os.Getenv("X_TENANT"); tenant != "" {
+					req.Header.Set("X-Tenant", tenant)
+				}
+			}
+			for k, v := range tc.reqHeaders {
+				req.Header.Set(k, v)
+			}
+			return req, nil
+		},
+		maxRetries,
+		retryDelay,
+		func(code int) bool { return code >= 500 },
+		func(format string, args ...any) { tc.logDebug(format, args...) },
+		func(format string, args ...any) { tc.logDebug(format, args...) },
+	)
 	if err != nil {
 		tc.logDebug("Failed to send request: %v\n", err)
 		return err
 	}
 
-	defer func() {
-		// we do this for now as request ids are supposed to be unique per request
-		_ = tc.iUnsetHeader(server.TransactionIDHeader)
-	}()
-
-	defer func() { _ = tc.response.Body.Close() }()
-
-	tc.body, err = io.ReadAll(tc.response.Body)
-	if err != nil {
-		return err
+	tc.response = resp
+	// Read and close immediately; no defer inside loop.
+	bodyOut, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil {
+		return readErr
 	}
+	tc.body = bodyOut
 
 	if len(tc.body) > 0 && len(tc.body) < 1024*5 {
-		tc.logDebug("Response status %d for %s %s with body %s\n", tc.response.StatusCode, method, endpoint, string(tc.body))
+		tc.logDebug("Response status %d for %s %s with body %s\n", resp.StatusCode, method, endpoint, string(tc.body))
 	} else {
-		tc.logDebug("Response status %d for %s %s\n", tc.response.StatusCode, method, endpoint)
+		tc.logDebug("Response status %d for %s %s\n", resp.StatusCode, method, endpoint)
 	}
 
 	// capture resource id for create (evaluation job or collection)
-	if method == http.MethodPost && (tc.response.StatusCode == http.StatusAccepted || tc.response.StatusCode == http.StatusCreated) {
+	if method == http.MethodPost && (resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusCreated) {
 		_, assetName, _, err := tc.getAssetDetails(endpoint)
 		if err != nil {
 			return err
