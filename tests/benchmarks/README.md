@@ -609,7 +609,6 @@ queued, are described under **Run** above.
 | Inspect `cybench`, `theagentcompany` | `ModuleNotFoundError: No module named 'inspect_cyber'` | Inspect adapter image |
 | Inspect `agentdojo` | `ImportError: email-validator is not installed` | Inspect adapter image |
 | Inspect `strong-reject` | `parameters.grader_model requires OPENAI_JUDGE_API_KEY in the adapter environment` | Inspect adapter image that routes `grader_model` through the judge Secret pair |
-| Inspect `gdm-stealth` | sample setup script cannot create `/home/agent` (permission denied) | Task-specific sandbox user or image |
 
 `cybergym` imports the same `inspect_cyber` module as `cybench` and
 `theagentcompany`, but the last full run only observed it `pending` until its

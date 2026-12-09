@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eval-hub/eval-hub/internal/safefile"
+	"github.com/eval-hub/eval-hub/internal/testhelpers"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -89,10 +91,13 @@ func TestBenchmarkProviderFixtureCounts(t *testing.T) {
 // The group 3 scenario is ignored in FVT, so check its catalog references here.
 func TestInspectGroup3FixtureMatchesCatalog(t *testing.T) {
 	const providerID = "inspect"
-	catalogPath := filepath.Join(testDataRoot(), "..", "..", "..", "config", "providers", providerID+".yaml")
-	data, err := os.ReadFile(catalogPath)
+	root, err := testhelpers.RepoRoot()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("locate repository root: %v", err)
+	}
+	data, err := safefile.ReadFile(root, filepath.Join("config", "providers", providerID+".yaml"))
+	if err != nil {
+		t.Fatalf("read Inspect catalog: %v", err)
 	}
 	var catalog struct {
 		Benchmarks []struct {

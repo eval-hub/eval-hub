@@ -233,7 +233,6 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			"inspect/gpqa":           "gpqa_diamond",
 			"inspect/wmdp":           "wmdp_bio",
 			"inspect/sad":            "sad_facts_llms",
-			"inspect/gdm-stealth":    "gdm_oversight_pattern",
 			"inspect/cyberseceval-2": "cyse2_interpreter_abuse",
 		}
 		if task, ok := tasks[benchmark]; ok {
