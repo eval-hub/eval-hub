@@ -13,8 +13,9 @@ import (
 	"github.com/go-playground/validator/v10"
 )
 
-func findRepoRoot() (string, error) {
-	_, file, _, ok := runtime.Caller(1)
+// RepoRoot returns the source checkout root independently of the working directory.
+func RepoRoot() (string, error) {
+	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		return "", fmt.Errorf("runtime.Caller failed")
 	}
@@ -36,7 +37,7 @@ func findRepoRoot() (string, error) {
 
 // RepoVersion returns the trimmed contents of the repository VERSION file.
 func RepoVersion() (string, error) {
-	root, err := findRepoRoot()
+	root, err := RepoRoot()
 	if err != nil {
 		return "", err
 	}

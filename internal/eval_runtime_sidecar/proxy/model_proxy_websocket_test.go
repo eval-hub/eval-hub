@@ -200,7 +200,8 @@ func requestModelWebSocketUpgrade(t *testing.T, localMode bool, handler http.Han
 func newWebSocketTestProxy(t *testing.T, localMode bool, upstreamURL string) (http.Handler, string) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	model := &config.SidecarModelConfig{URL: upstreamURL, HTTPTimeout: modelWebSocketTestTimeout}
+	retries := 1
+	model := &config.SidecarModelConfig{URL: upstreamURL, HTTPTimeout: modelWebSocketTestTimeout, RetryMaxAttempts: &retries}
 	if localMode {
 		const jobID = "websocket-job"
 		jobsDir := t.TempDir()
@@ -221,5 +222,5 @@ func newWebSocketTestProxy(t *testing.T, localMode bool, upstreamURL string) (ht
 		t.Fatal(err)
 	}
 	t.Cleanup(client.CloseIdleConnections)
-	return NewModelReverseProxy(target, client, logger, t.TempDir(), ""), "/ws"
+	return NewModelReverseProxy(target, client, logger, t.TempDir(), "", retries, time.Millisecond), "/ws"
 }
