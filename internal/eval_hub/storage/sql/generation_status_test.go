@@ -2,6 +2,7 @@ package sql_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -144,7 +145,11 @@ func createCatalogProvider(t *testing.T, store abstractions.Storage, tenant api.
 		Resource: api.Resource{ID: id, Tenant: tenant, Owner: owner},
 		ProviderConfig: api.ProviderConfig{
 			Name: "Provider A", Title: "Provider A",
-			Benchmarks: []api.BenchmarkResource{{ID: "bench-a", Name: "Benchmark A"}},
+			Benchmarks: []api.BenchmarkResource{
+				{ID: "bench-a", Name: "Benchmark A"},
+				{ID: "bench-b", Name: "Benchmark B"},
+				{ID: "bench-c", Name: "Benchmark C"},
+			},
 		},
 	}
 	if err := store.CreateProvider(provider); err != nil {
@@ -281,8 +286,13 @@ func testCollectionGenerationCompletionRequiresCallerVisibleCatalog(t *testing.T
 		Message: "verify that the cluster can schedule the adapter's required GPU resources.",
 	}
 
+	// The worker supplies the relevance order, which can differ from catalog order.
+	rejected := []api.CollectionGenerationBenchmarkReason{
+		{ProviderID: providerID, ID: "bench-c", Reason: "Relevant but outside the benchmark cap."},
+		{ProviderID: providerID, ID: "bench-b", Reason: "Less relevant to the evaluation goal."},
+	}
 	validID := createRunningGenerationJob(t, scoped, tenant, owner)
-	if err := scoped.UpdateEvaluationJob(validID, proposalEvent(t, providerID, "bench-a", nil, requirement)); err != nil {
+	if err := scoped.UpdateEvaluationJob(validID, proposalEvent(t, providerID, "bench-a", rejected, requirement)); err != nil {
 		t.Fatalf("complete proposal using visible catalog benchmark: %v", err)
 	}
 	completed, err := scoped.WithWorkloadType(workloads.CollectionGeneration).GetEvaluationJob(validID)
@@ -293,6 +303,9 @@ func testCollectionGenerationCompletionRequiresCallerVisibleCatalog(t *testing.T
 	resource, err := generation.ResourceFromJob(completed)
 	if err != nil || resource.Result == nil {
 		t.Fatalf("read completed typed proposal: result=%+v err=%v", resource, err)
+	}
+	if got := resource.Result.Explanation.RejectedBenchmarks; !slices.Equal(got, rejected) {
+		t.Fatalf("rejected benchmarks = %+v, want callback order %+v", got, rejected)
 	}
 	if got := resource.Result.Explanation.UnresolvedRequirements; len(got) != 1 || got[0] != requirement {
 		t.Fatalf("persisted runtime requirements = %+v, want %+v", got, requirement)
