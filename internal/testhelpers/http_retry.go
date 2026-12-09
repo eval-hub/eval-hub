@@ -134,14 +134,13 @@ func DoWithRetry(
 			if logWarn != nil {
 				logWarn("WARN: retrying %s %s after %v (attempt %d/%d, backoff %v)\n", lastMethod, lastURL, lastErr, attempt+1, maxRetries+1, backoff)
 			}
-			if lastCtx != nil {
-				select {
-				case <-lastCtx.Done():
-					return nil, lastCtx.Err()
-				case <-time.After(backoff):
-				}
-			} else {
-				time.Sleep(backoff)
+			if lastCtx == nil {
+				lastCtx = context.Background()
+			}
+			select {
+			case <-lastCtx.Done():
+				return nil, lastCtx.Err()
+			case <-time.After(backoff):
 			}
 		}
 		req, err := reqFactory()
@@ -181,12 +180,6 @@ func DoWithRetry(
 			logInfo("INFO: %s %s succeeded after %d retry(ies) — transient failure recovered\n", lastMethod, lastURL, attempt)
 		}
 		return resp, nil
-	}
-	if lastErr != nil {
-		if logWarn != nil {
-			logWarn("FAIL: %s %s exhausted retries: %v\n", lastMethod, lastURL, lastErr)
-		}
-		return nil, lastErr
 	}
 	return nil, fmt.Errorf("exhausted retries")
 }
