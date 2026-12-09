@@ -313,3 +313,34 @@ func TestBuildJobAnnotations(t *testing.T) {
 		t.Fatalf("expected pod benchmark_id annotation %q, got %q", cfg.benchmarkID, podAnnotations[annotationBenchmarkIDKey])
 	}
 }
+
+func TestBuildJobDNSConfigIsDevOnly(t *testing.T) {
+	cfg := &jobConfig{
+		jobID:          "job-dns",
+		resourceGUID:   "guid-dns",
+		benchmarkIndex: 0,
+		namespace:      "default",
+		providerID:     "provider-1",
+		benchmarkID:    "bench-1",
+		adapterImage:   "adapter:latest",
+	}
+
+	t.Setenv("EVALHUB_DISABLE_JOB_NETWORK_POLICY", "")
+	job, err := buildJob(cfg, nil)
+	if err != nil {
+		t.Fatalf("buildJob (prod): %v", err)
+	}
+	if job.Spec.Template.Spec.DNSConfig != nil {
+		t.Fatalf("production jobs must not override DNSConfig, got %#v", job.Spec.Template.Spec.DNSConfig)
+	}
+
+	t.Setenv("EVALHUB_DISABLE_JOB_NETWORK_POLICY", "true")
+	job, err = buildJob(cfg, nil)
+	if err != nil {
+		t.Fatalf("buildJob (dev): %v", err)
+	}
+	dns := job.Spec.Template.Spec.DNSConfig
+	if dns == nil || len(dns.Options) != 1 || dns.Options[0].Name != "ndots" || dns.Options[0].Value == nil || *dns.Options[0].Value != "2" {
+		t.Fatalf("Kind/dev jobs must set ndots:2, got %#v", dns)
+	}
+}
