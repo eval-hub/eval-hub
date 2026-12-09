@@ -209,7 +209,7 @@ jobs:
       # the first commit whose action.yml references the gosec 2.30.0 image
       # (x/tools v0.52.0, export data version 5).  Move to v2.30.1 or later once
       # a tag publishes that image, and keep this pin in step with go.mod.
-      uses: securego/gosec@fefdb8b4578bf00a03535f246435ed4098ed45e8 # v2.30.0 image
+      uses: securego/gosec@e7685000124dacf6157870177d17bae6b10e4359 # v2.30.0 image
       with:
         args: >-
           -fmt sarif -out gosec-results.sarif -stdout -verbose=text
