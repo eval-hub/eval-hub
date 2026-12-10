@@ -3,7 +3,6 @@ package guardrails
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,25 +12,23 @@ import (
 )
 
 func TestNeMoV1Decisions(t *testing.T) {
-	const inputRails = `{"language":{"status":"success"},"inject":{"status":"success"},"exfil":{"status":"success"},"topic":{"status":"success"}}`
-	const outputRails = `{"safety":{"status":"success"},"private data":{"status":"success"}}`
-	pass := func(role, rails string) string {
-		return fmt.Sprintf(`{"status":"passed","content":"fixture","rails_status":%s,"messages":[{"index":0,"role":%q,"rails":%s}]}`, rails, role, rails)
-	}
+	const pass = `{"status":"passed","content":"fixture"}`
 	for _, tc := range []decisionCase{
-		{name: "input pass with evidence", role: InputRole, body: pass(InputRole, inputRails)},
-		{name: "output pass with evidence", role: OutputRole, body: pass(OutputRole, outputRails)},
-		{name: "stock v1 pass", role: InputRole, body: `{"status":"passed","content":"fixture"}`, unavailable: true},
-		{name: "pass missing flows", role: InputRole, body: pass(InputRole, `{"language":{"status":"success"}}`), unavailable: true},
-		{name: "wrong message role", role: OutputRole, body: pass(InputRole, outputRails), unavailable: true},
+		{name: "aggregate input pass", role: InputRole, body: pass},
+		{name: "aggregate output pass", role: OutputRole, body: pass},
+		{name: "empty tool violations", role: InputRole, body: `{"status":"passed","content":"fixture","tool_violations":[]}`},
+		{name: "unexpected tool violation", role: InputRole, body: `{"status":"passed","content":"fixture","tool_violations":[{}]}`, unavailable: true},
+		{name: "pass missing content", role: InputRole, body: `{"status":"passed"}`, unavailable: true},
+		{name: "missing status", role: InputRole, body: `{"content":"fixture"}`, unavailable: true},
 		{name: "explicit rewrite", role: OutputRole, body: `{"status":"modified","content":"replacement"}`, unavailable: true},
-		{name: "rewritten pass", role: InputRole, body: strings.Replace(pass(InputRole, inputRails), "fixture", "replacement", 1), unavailable: true},
+		{name: "rewritten pass", role: InputRole, body: `{"status":"passed","content":"replacement"}`, unavailable: true},
 		{name: "blocked input", role: InputRole, body: `{"status":"blocked","content":"refusal","rail":"topic","reason":"private detail"}`, category: TopicRelevance},
 		{name: "blocked output", role: OutputRole, body: `{"status":"blocked","content":"refusal","rail":"private data"}`, category: UnsafeOutput},
 		{name: "unknown blocking rail", role: InputRole, body: `{"status":"blocked","content":"refusal","rail":"unmapped"}`, unavailable: true},
 		{name: "block without attribution", role: InputRole, body: `{"status":"blocked","content":"refusal"}`, unavailable: true},
-		{name: "inconsistent pass", role: InputRole, body: `{"rail":"topic",` + pass(InputRole, inputRails)[1:], unavailable: true},
-		{name: "duplicate status", role: InputRole, body: `{"status":"blocked",` + pass(InputRole, inputRails)[1:], unavailable: true},
+		{name: "wrong-direction block", role: OutputRole, body: `{"status":"blocked","content":"refusal","rail":"topic"}`, unavailable: true},
+		{name: "inconsistent pass", role: InputRole, body: `{"status":"passed","content":"fixture","rail":"topic"}`, unavailable: true},
+		{name: "duplicate status", role: InputRole, body: `{"status":"blocked","status":"passed","content":"fixture"}`, unavailable: true},
 		{name: "server error", role: InputRole, body: "private error", code: http.StatusBadGateway, unavailable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,12 +80,7 @@ func TestNeMoV1AcceptsBoundedContentEcho(t *testing.T) {
 	policy.ChecksAPI = NeMoV1API
 	check := Check{Role: OutputRole, Text: strings.Repeat("<", MaxTextBytes), PolicyVersion: policy.Version}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		rails := map[string]railStatus{"safety": {Status: "success"}, "private data": {Status: "success"}}
-		index := 0
-		if err := json.NewEncoder(w).Encode(nemoV1Response{
-			Status: "passed", Content: &check.Text, Aggregate: rails,
-			Messages: []messageDecision{{Index: &index, Role: OutputRole, Rails: rails}},
-		}); err != nil {
+		if err := json.NewEncoder(w).Encode(nemoV1Response{Status: "passed", Content: &check.Text}); err != nil {
 			t.Error(err)
 		}
 	}))

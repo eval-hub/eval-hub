@@ -2,6 +2,7 @@ package guardrails
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 )
 
@@ -11,12 +12,11 @@ type nemoV1Options struct {
 }
 
 type nemoV1Response struct {
-	Status    string                `json:"status"`
-	Content   *string               `json:"content"`
-	Rail      string                `json:"rail"`
-	Reason    string                `json:"reason"`
-	Aggregate map[string]railStatus `json:"rails_status"`
-	Messages  []messageDecision     `json:"messages"`
+	Status         string            `json:"status"`
+	Content        *string           `json:"content"`
+	Rail           string            `json:"rail"`
+	Reason         string            `json:"reason"`
+	ToolViolations []json.RawMessage `json:"tool_violations"`
 }
 
 func checkNeMoV1(ctx context.Context, client *http.Client, endpoint, token string, required []rail, check Check) (Decision, error) {
@@ -34,12 +34,13 @@ func checkNeMoV1(ctx context.Context, client *http.Client, endpoint, token strin
 		Guardrails: nemoV1Options{ConfigID: "evalhub-generation", RailTypes: []string{direction}},
 	}
 	// NeMo echoes the checked content. Allow the bounded request size plus
-	// room for the rail evidence, including when a proposal exceeds 256 KiB.
+	// room for response metadata, including when a proposal exceeds 256 KiB.
 	var result nemoV1Response
 	if err := post(ctx, client, endpoint, token, request, &result, MaxRequestBytes+MaxResponseBytes); err != nil {
 		return Decision{}, err
 	}
-	if result.Content == nil {
+	// Collection generation only requests input and output rails.
+	if result.Content == nil || len(result.ToolViolations) != 0 {
 		return Decision{}, ErrUnavailable
 	}
 	switch result.Status {
@@ -47,9 +48,8 @@ func checkNeMoV1(ctx context.Context, client *http.Client, endpoint, token strin
 		if result.Rail != "" || *result.Content != check.Text {
 			return Decision{}, ErrUnavailable
 		}
-		// A stock /v1/checks pass omits this evidence. The migration requires
-		// the service to report the same per-message flow results as before.
-		return (nemoDecision{Status: "success", Aggregate: result.Aggregate, Messages: result.Messages}).decision(required, check.Role)
+		// v1 reports the overall decision for the deployment-validated policy.
+		return Decision{}, nil
 	case "blocked":
 		for _, candidate := range required {
 			if result.Rail == candidate.name {

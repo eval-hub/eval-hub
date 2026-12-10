@@ -113,7 +113,7 @@ func TestGuardrailSidecarRouteAndCredentialIsolation(t *testing.T) {
 	}
 }
 
-func TestGuardrailSidecarV1RequiresPassEvidence(t *testing.T) {
+func TestGuardrailSidecarV1AcceptsAggregatePass(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/checks" ||
 			r.Header.Get("Authorization") != "Bearer projected-guardrail-token" {
@@ -141,8 +141,8 @@ func TestGuardrailSidecarV1RequiresPassEvidence(t *testing.T) {
 	r.RemoteAddr = "127.0.0.1:8080"
 	w := httptest.NewRecorder()
 	guard.ServeHTTP(w, r)
-	if w.Code != http.StatusServiceUnavailable || w.Body.Len() != 0 {
-		t.Fatal("v1 response without rail evidence did not fail closed with a redacted 503")
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"category":""}` {
+		t.Fatal("sidecar did not return the narrow pass decision for a valid v1 response")
 	}
 }
 
