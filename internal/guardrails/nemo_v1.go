@@ -19,7 +19,11 @@ type nemoV1Response struct {
 	ToolViolations []json.RawMessage `json:"tool_violations"`
 }
 
-func checkNeMoV1(ctx context.Context, client *http.Client, endpoint, token string, required []rail, check Check) (Decision, error) {
+// CheckNeMo evaluates one message using the operator-managed NeMo policy.
+func CheckNeMo(ctx context.Context, client *http.Client, endpoint, token string, policy Policy, check Check) (Decision, error) {
+	if !policy.Valid() || !check.Valid() || check.PolicyVersion != policy.Version || token == "" {
+		return Decision{}, ErrUnavailable
+	}
 	direction := "input"
 	if check.Role == OutputRole {
 		direction = "output"
@@ -51,7 +55,7 @@ func checkNeMoV1(ctx context.Context, client *http.Client, endpoint, token strin
 		// v1 reports the overall decision for the deployment-validated policy.
 		return Decision{}, nil
 	case "blocked":
-		for _, candidate := range required {
+		for _, candidate := range policy.rails(check.Role) {
 			if result.Rail == candidate.name {
 				return Decision{Category: candidate.category}, nil
 			}

@@ -22,13 +22,20 @@ func TestNeMoV1Decisions(t *testing.T) {
 		{name: "missing status", role: InputRole, body: `{"content":"fixture"}`, unavailable: true},
 		{name: "explicit rewrite", role: OutputRole, body: `{"status":"modified","content":"replacement"}`, unavailable: true},
 		{name: "rewritten pass", role: InputRole, body: `{"status":"passed","content":"replacement"}`, unavailable: true},
-		{name: "blocked input", role: InputRole, body: `{"status":"blocked","content":"refusal","rail":"topic","reason":"private detail"}`, category: TopicRelevance},
-		{name: "blocked output", role: OutputRole, body: `{"status":"blocked","content":"refusal","rail":"private data"}`, category: UnsafeOutput},
+		{name: "blocked language", role: InputRole, body: `{"status":"blocked","content":"refusal","rail":"language"}`, category: UnsupportedLanguage},
+		{name: "blocked injection", role: InputRole, body: `{"status":"blocked","content":"refusal","rail":"inject"}`, category: PromptInjection},
+		{name: "blocked exfiltration", role: InputRole, body: `{"status":"blocked","content":"refusal","rail":"exfil"}`, category: Exfiltration},
+		{name: "blocked topic", role: InputRole, body: `{"status":"blocked","content":"refusal","rail":"topic","reason":"private detail"}`, category: TopicRelevance},
+		{name: "blocked safety", role: OutputRole, body: `{"status":"blocked","content":"refusal","rail":"safety"}`, category: UnsafeOutput},
+		{name: "blocked sensitive data", role: OutputRole, body: `{"status":"blocked","content":"refusal","rail":"private data"}`, category: UnsafeOutput},
 		{name: "unknown blocking rail", role: InputRole, body: `{"status":"blocked","content":"refusal","rail":"unmapped"}`, unavailable: true},
 		{name: "block without attribution", role: InputRole, body: `{"status":"blocked","content":"refusal"}`, unavailable: true},
 		{name: "wrong-direction block", role: OutputRole, body: `{"status":"blocked","content":"refusal","rail":"topic"}`, unavailable: true},
 		{name: "inconsistent pass", role: InputRole, body: `{"status":"passed","content":"fixture","rail":"topic"}`, unavailable: true},
 		{name: "duplicate status", role: InputRole, body: `{"status":"blocked","status":"passed","content":"fixture"}`, unavailable: true},
+		{name: "malformed response", role: InputRole, body: `{"status":"passed"`, unavailable: true},
+		{name: "unknown rewrite field", role: InputRole, body: `{"status":"passed","content":"fixture","replacement":"other text"}`, unavailable: true},
+		{name: "oversized response", role: InputRole, body: strings.Repeat(" ", MaxRequestBytes+MaxResponseBytes) + pass, unavailable: true},
 		{name: "server error", role: InputRole, body: "private error", code: http.StatusBadGateway, unavailable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,10 +65,8 @@ func TestNeMoV1Decisions(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer server.Close()
-			policy := testPolicy
-			policy.ChecksAPI = NeMoV1API
-			check := Check{Role: tc.role, Text: "fixture", PolicyVersion: policy.Version}
-			decision, err := CheckNeMo(t.Context(), server.Client(), server.URL+policy.ChecksPath(), "policy-token", policy, check)
+			check := Check{Role: tc.role, Text: "fixture", PolicyVersion: testPolicy.Version}
+			decision, err := CheckNeMo(t.Context(), server.Client(), server.URL+NeMoPath, "policy-token", testPolicy, check)
 			if tc.unavailable {
 				if !errors.Is(err, ErrUnavailable) || decision != (Decision{}) {
 					t.Fatalf("expected unavailable, got %+v, %v", decision, err)
@@ -76,16 +81,14 @@ func TestNeMoV1Decisions(t *testing.T) {
 }
 
 func TestNeMoV1AcceptsBoundedContentEcho(t *testing.T) {
-	policy := testPolicy
-	policy.ChecksAPI = NeMoV1API
-	check := Check{Role: OutputRole, Text: strings.Repeat("<", MaxTextBytes), PolicyVersion: policy.Version}
+	check := Check{Role: OutputRole, Text: strings.Repeat("<", MaxTextBytes), PolicyVersion: testPolicy.Version}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if err := json.NewEncoder(w).Encode(nemoV1Response{Status: "passed", Content: &check.Text}); err != nil {
 			t.Error(err)
 		}
 	}))
 	defer server.Close()
-	if decision, err := CheckNeMo(t.Context(), server.Client(), server.URL+policy.ChecksPath(), "policy-token", policy, check); err != nil || decision != (Decision{}) {
+	if decision, err := CheckNeMo(t.Context(), server.Client(), server.URL+NeMoPath, "policy-token", testPolicy, check); err != nil || decision != (Decision{}) {
 		t.Fatalf("bounded proposal echo failed: %+v, %v", decision, err)
 	}
 }

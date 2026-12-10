@@ -59,7 +59,7 @@ func (h *guardrailsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	decision, checkErr := guardrails.CheckNeMo(r.Context(), h.client, h.config.Endpoint+h.config.Policy.ChecksPath(), strings.TrimSpace(string(token)), h.config.Policy, check)
+	decision, checkErr := guardrails.CheckNeMo(r.Context(), h.client, h.config.Endpoint+guardrails.NeMoPath, strings.TrimSpace(string(token)), h.config.Policy, check)
 	if checkErr != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return

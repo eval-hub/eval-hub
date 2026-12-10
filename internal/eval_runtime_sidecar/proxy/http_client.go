@@ -240,7 +240,7 @@ func NewGuardrailsHTTPClient(cfg *config.SidecarGuardrailsConfig) (*http.Client,
 	case !config.ValidGuardrailsEndpoint(cfg.Endpoint):
 		return nil, fmt.Errorf("%w: endpoint must be an internal Kubernetes HTTPS Service origin", guardrails.ErrUnavailable)
 	case !cfg.Policy.Valid():
-		return nil, fmt.Errorf("%w: policy requires a version and distinct flow names with a supported checks API", guardrails.ErrUnavailable)
+		return nil, fmt.Errorf("%w: policy requires a version and distinct flow names", guardrails.ErrUnavailable)
 	case cfg.CACertPath == "" || cfg.TokenPath == "":
 		return nil, fmt.Errorf("%w: CA and credential file paths are required", guardrails.ErrUnavailable)
 	case cfg.Timeout < time.Millisecond || cfg.Timeout > guardrails.MaxTimeout:

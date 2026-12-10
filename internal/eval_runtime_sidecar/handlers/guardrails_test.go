@@ -32,7 +32,7 @@ func TestGuardrailSidecarRouteAndCredentialIsolation(t *testing.T) {
 			http.Error(w, "private upstream details", http.StatusBadGateway)
 			return
 		}
-		_, _ = io.WriteString(w, `{"status":"blocked","rails_status":{"topic":{"status":"blocked"}},"messages":[{"index":0,"role":"user","rails":{"topic":{"status":"blocked"}}}]}`)
+		_, _ = io.WriteString(w, `{"status":"blocked","content":"private refusal","rail":"topic","reason":"private detector details"}`)
 	}))
 	defer upstream.Close()
 	policy := guardrailstest.Settings().Policy
@@ -117,14 +117,13 @@ func TestGuardrailSidecarV1AcceptsAggregatePass(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/checks" ||
 			r.Header.Get("Authorization") != "Bearer projected-guardrail-token" {
-			t.Error("sidecar did not use the configured v1 checks endpoint and credential")
+			t.Error("sidecar did not use the v1 checks endpoint and credential")
 		}
 		_, _ = io.WriteString(w, `{"status":"passed","content":"fixture goal"}`)
 	}))
 	defer upstream.Close()
 
 	policy := guardrailstest.Settings().Policy
-	policy.ChecksAPI = guardrails.NeMoV1API
 	token := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(token, []byte("projected-guardrail-token"), 0600); err != nil {
 		t.Fatal(err)
