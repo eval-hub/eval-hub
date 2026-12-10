@@ -18,6 +18,7 @@ func TestGenerationGuardrailsConfig(t *testing.T) {
 		{"unrecognized mode", func(c *config.GenerationGuardrailsConfig) { c.Mode = "disabled" }},
 		{"product bypass", func(c *config.GenerationGuardrailsConfig) { c.Mode = guardrails.DevBypass }},
 		{"missing version", func(c *config.GenerationGuardrailsConfig) { c.Policy.Version = "" }},
+		{"unrecognized checks API", func(c *config.GenerationGuardrailsConfig) { c.Policy.ChecksAPI = "unknown" }},
 		{"missing input rail", func(c *config.GenerationGuardrailsConfig) { c.Policy.Input.Exfiltration = "" }},
 		{"duplicated input rail", func(c *config.GenerationGuardrailsConfig) {
 			c.Policy.Input.Exfiltration = c.Policy.Input.PromptInjection

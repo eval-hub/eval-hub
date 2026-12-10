@@ -166,7 +166,7 @@ func TestGuardrailPostRejectsInvalidRequestBeforeSending(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var decision Decision
-			if err := post(t.Context(), nil, tc.endpoint, "", Check{Text: tc.text}, &decision); !errors.Is(err, ErrUnavailable) {
+			if err := post(t.Context(), nil, tc.endpoint, "", Check{Text: tc.text}, &decision, MaxResponseBytes); !errors.Is(err, ErrUnavailable) {
 				t.Fatalf("request error = %v", err)
 			}
 		})

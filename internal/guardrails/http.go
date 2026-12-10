@@ -56,19 +56,21 @@ type nemoDecision struct {
 	Data      *nemoData             `json:"guardrails_data"`
 }
 
-// CheckNeMo evaluates a single direction using the supported NeMo contract.
-// The service selects its configured policy by message role. The model field is
-// a constant for NeMo logging and does not identify the caller's generator.
+// CheckNeMo evaluates one message using the operator-selected NeMo contract.
+// The fixed model name identifies the guardrails workload to NeMo.
 func CheckNeMo(ctx context.Context, client *http.Client, endpoint, token string, policy Policy, check Check) (Decision, error) {
-	if !check.Valid() || check.PolicyVersion != policy.Version || token == "" {
+	if !policy.Valid() || !check.Valid() || check.PolicyVersion != policy.Version || token == "" {
 		return Decision{}, ErrUnavailable
+	}
+	if policy.ChecksAPI == NeMoV1API {
+		return checkNeMoV1(ctx, client, endpoint, token, policy.rails(check.Role), check)
 	}
 	request := struct {
 		Model    string    `json:"model"`
 		Messages []message `json:"messages"`
 	}{"evalhub-collection-generation", []message{{Role: check.Role, Content: check.Text}}}
 	var result nemoDecision
-	if err := post(ctx, client, endpoint, token, request, &result); err != nil {
+	if err := post(ctx, client, endpoint, token, request, &result, MaxResponseBytes); err != nil {
 		return Decision{}, err
 	}
 	return result.decision(policy.rails(check.Role), check.Role)
@@ -140,7 +142,7 @@ func CheckSidecar(ctx context.Context, client *http.Client, endpoint string, che
 	var result struct {
 		Category *string `json:"category"`
 	}
-	if err := post(ctx, client, endpoint, "", check, &result); err != nil {
+	if err := post(ctx, client, endpoint, "", check, &result, MaxResponseBytes); err != nil {
 		return Decision{}, err
 	}
 	if result.Category == nil || (*result.Category != "" && !ValidRejection(check.Role, *result.Category)) {
@@ -157,7 +159,7 @@ func DecodeCheck(r io.Reader) (Check, error) {
 	return check, nil
 }
 
-func post(ctx context.Context, client *http.Client, endpoint, token string, payload, result any) error {
+func post(ctx context.Context, client *http.Client, endpoint, token string, payload, result any, responseLimit int64) error {
 	body, err := json.Marshal(payload)
 	if err != nil || len(body) > MaxRequestBytes {
 		return ErrUnavailable
@@ -178,7 +180,7 @@ func post(ctx context.Context, client *http.Client, endpoint, token string, payl
 	if res.StatusCode != http.StatusOK {
 		return ErrUnavailable
 	}
-	return decode(res.Body, MaxResponseBytes, result)
+	return decode(res.Body, responseLimit, result)
 }
 
 func decode(r io.Reader, limit int64, dst any) error {

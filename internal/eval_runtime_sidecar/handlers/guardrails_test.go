@@ -113,6 +113,39 @@ func TestGuardrailSidecarRouteAndCredentialIsolation(t *testing.T) {
 	}
 }
 
+func TestGuardrailSidecarV1RequiresPassEvidence(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/checks" ||
+			r.Header.Get("Authorization") != "Bearer projected-guardrail-token" {
+			t.Error("sidecar did not use the configured v1 checks endpoint and credential")
+		}
+		_, _ = io.WriteString(w, `{"status":"passed","content":"fixture goal"}`)
+	}))
+	defer upstream.Close()
+
+	policy := guardrailstest.Settings().Policy
+	policy.ChecksAPI = guardrails.NeMoV1API
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("projected-guardrail-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	guard := &guardrailsHandler{
+		config: &config.SidecarGuardrailsConfig{Endpoint: upstream.URL, Policy: policy, TokenPath: token},
+		client: upstream.Client(),
+	}
+	body, err := json.Marshal(guardrails.Check{Role: guardrails.InputRole, Text: "fixture goal", PolicyVersion: policy.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, guardrails.SidecarPath, bytes.NewReader(body))
+	r.RemoteAddr = "127.0.0.1:8080"
+	w := httptest.NewRecorder()
+	guard.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || w.Body.Len() != 0 {
+		t.Fatal("v1 response without rail evidence did not fail closed with a redacted 503")
+	}
+}
+
 func TestGuardrailClientStartupFailureIsLoggedAndRouteRemainsAvailable(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))

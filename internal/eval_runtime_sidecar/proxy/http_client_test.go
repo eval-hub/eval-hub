@@ -534,6 +534,7 @@ func TestGuardrailsHTTPClientReportsInvalidConfiguration(t *testing.T) {
 	}{
 		{"endpoint", "internal Kubernetes HTTPS Service origin", func(c *config.SidecarGuardrailsConfig) { c.Endpoint = "https://outside.invalid" }},
 		{"policy", "policy requires a version and distinct flow names", func(c *config.SidecarGuardrailsConfig) { c.Policy.Version = "" }},
+		{"checks API", "supported checks API", func(c *config.SidecarGuardrailsConfig) { c.Policy.ChecksAPI = "unknown" }},
 		{"missing token path", "CA and credential file paths are required", func(c *config.SidecarGuardrailsConfig) { c.TokenPath = "" }},
 		{"timeout", "timeout must be between", func(c *config.SidecarGuardrailsConfig) { c.Timeout = 2 * guardrails.MaxTimeout }},
 		{"invalid CA bundle", "contains no valid PEM certificates", func(*config.SidecarGuardrailsConfig) {}},

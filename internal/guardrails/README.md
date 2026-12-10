@@ -27,3 +27,21 @@ generation:
 - The response contract is the Red Hat `/v1/guardrail/checks` contract. It uses `status`, `rails_status`, and indexed `messages`. Optional `guardrails_data.log.activated_rails` is a list of stopped flow **names** and `stats` contains numeric statistics. The client cross-checks every listed flow against the message's blocked rails and uses the first activated flow to report the rejection category, preserving NeMo's execution order. If activation details are absent, it reports the first blocked rail in EvalHub's stable policy order; either way, a valid blocked response remains a rejection. The unit tests cover that shape and reject object entries, unknown fields, and conflicting decisions. Capture a sanitized fixture from the deployment's pinned EA1 image when verifying the policy. [Red Hat response example](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/enabling_ai_safety_with_guardrails/enabling-ai-safety-with-nemo-guardrails_nemo-guardrails) · [NeMo response builder](https://github.com/opendatahub-io/NeMo-Guardrails/blob/b4e7ca8c1e77ea856b55dde60ed45f8c348c2de0/nemoguardrails/server/checks.py#L435)
 - The guardrail client accepts up to 512 KiB of text and caps the JSON request at 4 MiB and the response at 256 KiB. The sidecar defaults to 15 seconds per check and allows at most 60 seconds, within the remaining worker budget. Verify the 10,000-character goal and supported proposal sizes on the real service. Keep detector and request-body logging disabled in the service. EvalHub records policy revision, direction, outcome, category, latency, tenant and job ID.
 - `dev_bypass` requires the operator-controlled `EVALHUB_DEV_DEPLOYMENT=true` environment marker on the EvalHub service. Use it only in explicitly designated development deployments. The worker still validates catalog coverage and the final proposal.
+
+## Testing the NeMo `/v1/checks` migration
+
+Set `generation.guardrails.policy.checks_api: nemo-v1` in a test deployment
+whose checks-only proxy accepts `POST /v1/checks`. The sidecar requests the
+operator-managed `evalhub-generation` configuration and sends one message with
+an explicit input or output rail type. A named block maps to the corresponding
+safe category. EvalHub treats modifications, changed text, and blocks without
+a recognized rail as unavailable.
+
+The stock `/v1/checks` response gives the overall status, the returned content,
+and the blocking rail when applicable. A `passed` response must also carry
+`rails_status` and the indexed `messages[].rails` evidence described above so
+EvalHub can verify that every required flow passed for this message. The
+current NeMo handler omits those fields, so EvalHub rejects stock passes as
+unavailable in this mode. A compatible NeMo implementation must add this
+evidence before the endpoint can replace the default integration.
+[NeMo checks handler](https://github.com/trustyai-explainability/NeMo-Guardrails/blob/d18a611cf38887618af2864f226d9c876038c078/nemoguardrails/server/api.py#L919)

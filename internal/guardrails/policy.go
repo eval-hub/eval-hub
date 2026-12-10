@@ -23,6 +23,8 @@ const (
 
 	SidecarPath = "/collection-generation/guardrails/check"
 	NeMoPath    = "/v1/guardrail/checks"
+	NeMoV1Path  = "/v1/checks"
+	NeMoV1API   = "nemo-v1"
 
 	DefaultTimeout   = 15 * time.Second
 	MaxTimeout       = 60 * time.Second
@@ -36,9 +38,18 @@ var ErrUnavailable = errors.New("generation safety check unavailable")
 // Policy identifies the operator-managed policy revision and its exact flow names.
 // Distinct flow names permit attribution even when a detector is shared.
 type Policy struct {
-	Version string      `mapstructure:"version" json:"version"`
-	Input   InputRails  `mapstructure:"input" json:"input"`
-	Output  OutputRails `mapstructure:"output" json:"output"`
+	Version   string      `mapstructure:"version" json:"version"`
+	ChecksAPI string      `mapstructure:"checks_api" json:"checks_api,omitempty"`
+	Input     InputRails  `mapstructure:"input" json:"input"`
+	Output    OutputRails `mapstructure:"output" json:"output"`
+}
+
+// ChecksPath selects the sidecar upstream path from the admitted policy.
+func (p Policy) ChecksPath() string {
+	if p.ChecksAPI == NeMoV1API {
+		return NeMoV1Path
+	}
+	return NeMoPath
 }
 
 type InputRails struct {
@@ -75,7 +86,7 @@ func (p Policy) rails(role string) []rail {
 }
 
 func (p Policy) Valid() bool {
-	if !validIdentifier(p.Version) {
+	if !validIdentifier(p.Version) || (p.ChecksAPI != "" && p.ChecksAPI != NeMoV1API) {
 		return false
 	}
 	seen := make(map[string]bool, 6)
