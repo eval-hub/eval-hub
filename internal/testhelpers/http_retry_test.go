@@ -40,25 +40,46 @@ func TestIsIdempotentMethod(t *testing.T) {
 }
 
 func TestIsRetryableTransportError(t *testing.T) {
-	if IsRetryableTransportError(nil) {
+	active := context.Background()
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	expiredCtx, expire := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer expire()
+
+	if IsRetryableTransportError(nil, active) {
 		t.Fatal("nil error should not be retryable")
 	}
-	if IsRetryableTransportError(context.Canceled) {
+	if IsRetryableTransportError(context.Canceled, active) {
 		t.Fatal("context.Canceled should not be retryable")
 	}
-	if IsRetryableTransportError(context.DeadlineExceeded) {
-		t.Fatal("context.DeadlineExceeded should not be retryable")
+	if IsRetryableTransportError(context.Canceled, nil) {
+		t.Fatal("context.Canceled with nil request context should not be retryable")
 	}
-	if IsRetryableTransportError(fmt.Errorf("wrap: %w", context.Canceled)) {
+	if IsRetryableTransportError(context.DeadlineExceeded, canceledCtx) {
+		t.Fatal("deadline with canceled request context should not be retryable")
+	}
+	if IsRetryableTransportError(context.DeadlineExceeded, expiredCtx) {
+		t.Fatal("deadline with expired request context should not be retryable")
+	}
+	if IsRetryableTransportError(context.DeadlineExceeded, nil) {
+		t.Fatal("deadline with nil request context should not be retryable")
+	}
+	if !IsRetryableTransportError(context.DeadlineExceeded, active) {
+		t.Fatal("client-timeout deadline with active request context should be retryable")
+	}
+	if IsRetryableTransportError(fmt.Errorf("wrap: %w", context.Canceled), active) {
 		t.Fatal("wrapped context.Canceled should not be retryable")
 	}
-	if IsRetryableTransportError(fmt.Errorf("wrap: %w", context.DeadlineExceeded)) {
-		t.Fatal("wrapped context.DeadlineExceeded should not be retryable")
+	if IsRetryableTransportError(fmt.Errorf("wrap: %w", context.DeadlineExceeded), canceledCtx) {
+		t.Fatal("wrapped deadline with canceled request context should not be retryable")
 	}
-	if !IsRetryableTransportError(fmt.Errorf("proxy timeout")) {
+	if !IsRetryableTransportError(fmt.Errorf("wrap: %w", context.DeadlineExceeded), active) {
+		t.Fatal("wrapped client-timeout deadline with active request context should be retryable")
+	}
+	if !IsRetryableTransportError(fmt.Errorf("proxy timeout"), active) {
 		t.Fatal("generic error should be retryable")
 	}
-	if !IsRetryableTransportError(errors.New("dial tcp 10.4.209.37:3128: i/o timeout")) {
+	if !IsRetryableTransportError(errors.New("dial tcp 10.4.209.37:3128: i/o timeout"), active) {
 		t.Fatal("proxy i/o timeout should be retryable")
 	}
 }
@@ -409,8 +430,11 @@ func TestDoWithRetryTransportRetrySuccess(t *testing.T) {
 	if !strings.Contains(joinedWarns, "retrying") {
 		t.Fatalf("warns missing retrying: %v", warns)
 	}
-	if len(infos) != 1 || !strings.Contains(infos[0], "succeeded after") {
-		t.Fatalf("infos=%v want success after retry", infos)
+	if len(infos) != 1 {
+		t.Fatalf("infos=%v want 1 completion log", infos)
+	}
+	if !strings.Contains(infos[0], "completed with HTTP 200") || !strings.Contains(infos[0], "after 1 retry") {
+		t.Fatalf("infos=%v want neutral completion log with final status", infos)
 	}
 }
 
@@ -786,5 +810,85 @@ func TestDoWithRetryBackoffTiming(t *testing.T) {
 	elapsed := time.Since(start)
 	if elapsed < 10*time.Millisecond {
 		t.Fatalf("elapsed %v too short, expected backoff", elapsed)
+	}
+}
+
+func TestDoWithRetryClientTimeoutDeadlineRetryable(t *testing.T) {
+	// http.Client{Timeout: ...} surfaces an error wrapping
+	// context.DeadlineExceeded while the request context stays active.
+	// That is a transient client-side timeout, not an intentional cancel,
+	// so the request must be retried.
+	mt := &mockTransport{
+		errs: []error{fmt.Errorf("Client.Timeout exceeded while awaiting headers: %w", context.DeadlineExceeded), nil},
+		responses: []*http.Response{
+			nil,
+			{StatusCode: 200, Body: io.NopCloser(strings.NewReader("ok")), Header: make(http.Header)},
+		},
+	}
+	client := &http.Client{Transport: mt}
+	reqFactory := func() (*http.Request, error) {
+		return newTestRequest(http.MethodGet, "http://example.com/api", "", context.Background()), nil
+	}
+	resp, err := DoWithRetry(client, reqFactory, 3, 1*time.Millisecond, func(c int) bool { return c >= 500 }, nil, nil)
+	if err != nil {
+		t.Fatalf("DoWithRetry err=%v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if mt.calls != 2 {
+		t.Fatalf("calls=%d want 2 (client timeout with active request context is retryable)", mt.calls)
+	}
+}
+
+func TestDoWithRetryDeadlineWithCanceledRequestContextNotRetryable(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	mt := &mockTransport{
+		errs: []error{fmt.Errorf("wrap: %w", context.DeadlineExceeded)},
+	}
+	client := &http.Client{Transport: mt}
+	reqFactory := func() (*http.Request, error) {
+		return newTestRequest(http.MethodGet, "http://example.com/api", "", ctx), nil
+	}
+	_, err := DoWithRetry(client, reqFactory, 3, 1*time.Millisecond, func(c int) bool { return c >= 500 }, nil, nil)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if mt.calls != 1 {
+		t.Fatalf("calls=%d want 1 (deadline with canceled request context is not retryable)", mt.calls)
+	}
+}
+
+func TestDoWithRetryAcceptedNon2xxLogsNeutralCompletion(t *testing.T) {
+	// A final non-retryable non-2xx (e.g. 404) is returned to the caller,
+	// and the completion log must be neutral about the outcome and include
+	// the final HTTP status.
+	mt := &mockTransport{
+		responses: []*http.Response{
+			{StatusCode: 500, Body: io.NopCloser(strings.NewReader("err")), Header: make(http.Header)},
+			{StatusCode: 404, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header)},
+		},
+	}
+	client := &http.Client{Transport: mt}
+	var infos []string
+	logInfo := func(f string, a ...any) { infos = append(infos, fmt.Sprintf(f, a...)) }
+	reqFactory := func() (*http.Request, error) {
+		return newTestRequest(http.MethodGet, "http://example.com/api", "", context.Background()), nil
+	}
+	resp, err := DoWithRetry(client, reqFactory, 3, 1*time.Millisecond, func(c int) bool { return c >= 500 }, nil, logInfo)
+	if err != nil {
+		t.Fatalf("err=%v (accepted non-2xx must be returned to the caller)", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != 404 {
+		t.Fatalf("status=%d want 404", resp.StatusCode)
+	}
+	if len(infos) != 1 {
+		t.Fatalf("infos=%v want 1 completion log", infos)
+	}
+	if !strings.Contains(infos[0], "HTTP 404") {
+		t.Fatalf("infos=%v want final HTTP status in completion log", infos)
+	}
+	if strings.Contains(infos[0], "succeeded") {
+		t.Fatalf("infos=%v must not report a non-2xx completion as success", infos)
 	}
 }

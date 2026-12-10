@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -37,14 +36,24 @@ func IsIdempotentMethod(method string) bool {
 }
 
 // IsRetryableTransportError reports whether err from http.Client.Do is
-// worth retrying. Context cancellation/deadline is not retryable — it
-// signals intentional shutdown, not a proxy blip.
-func IsRetryableTransportError(err error) bool {
+// worth retrying. Context cancellation is not retryable — it signals
+// intentional shutdown, not a proxy blip. A deadline error is terminal
+// only when the request context itself is done; if reqCtx is still
+// active the deadline came from the http.Client's own Timeout, which is
+// transient and may be retried. A nil reqCtx treats deadline errors as
+// terminal.
+func IsRetryableTransportError(err error, reqCtx context.Context) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) {
 		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		if reqCtx == nil || reqCtx.Err() != nil {
+			return false
+		}
+		return true
 	}
 	return true
 }
@@ -79,8 +88,9 @@ func RetryConfigFromEnv(defaultMax int, defaultDelay time.Duration) (int, time.D
 
 // retryBackoff returns exponential backoff for attempt (1-indexed retry)
 // with exponent clamped so 1<<exp never overflows and total delay is
-// capped at maxRetryBackoffCap. A negative result (overflow) is also
-// clamped.
+// capped at maxRetryBackoffCap. The multiplication is guarded by
+// comparing the base delay against the cap first so a huge configured
+// delay cannot overflow time.Duration before the cap is applied.
 func retryBackoff(attempt int, baseDelay time.Duration) time.Duration {
 	if baseDelay <= 0 {
 		return 0
@@ -92,6 +102,11 @@ func retryBackoff(attempt int, baseDelay time.Duration) time.Duration {
 	}
 	if exp < 0 {
 		exp = 0
+	}
+	// Check before multiplying: baseDelay*(1<<exp) can overflow time.Duration.
+	// At or above the cap the result is the cap either way.
+	if baseDelay >= maxRetryBackoffCap>>exp {
+		return maxRetryBackoffCap
 	}
 	backoff := baseDelay * time.Duration(1<<exp)
 	// Overflow yields negative duration; cap both overflow and huge values.
@@ -111,8 +126,11 @@ func FVTRetryConfig() (int, time.Duration) {
 // attempt so a request with a body can be replayed (bytes.NewReader).
 //
 // Every retry is clearly logged via logWarn (transport error, 5xx) with
-// method, URL, error/status, attempt m/n and backoff. A successful
-// retry logs via logInfo. If logWarn/logInfo are nil, logging is skipped.
+// method, URL, error/status, attempt m/n and backoff. When a retry
+// finishes with a non-retryable final status (2xx or an accepted non-2xx
+// such as 404), a neutral completion line including the final HTTP status
+// is logged via logInfo — it is not reported as success. If
+// logWarn/logInfo are nil, logging is skipped.
 // shouldRetryStatus, when non-nil, decides if an HTTP status should be
 // retried (e.g. c>=500). Only logWarn/logInfo are used for visibility in
 // Jenkins/console/JUnit — no retry is silent.
@@ -154,7 +172,7 @@ func DoWithRetry(
 		resp, err := client.Do(req)
 		if err != nil {
 			lastErr = err
-			if !IsRetryableTransportError(err) || attempt == maxRetries {
+			if !IsRetryableTransportError(err, req.Context()) || attempt == maxRetries {
 				if logWarn != nil && attempt == maxRetries && maxRetries > 0 {
 					logWarn("FAIL: %s %s exhausted retries after transport error: %v\n", lastMethod, lastURL, err)
 				}
@@ -167,7 +185,9 @@ func DoWithRetry(
 		}
 
 		if shouldRetryStatus != nil && shouldRetryStatus(resp.StatusCode) && attempt < maxRetries {
-			_, _ = io.Copy(io.Discard, resp.Body)
+			// Close without draining: a stalled response body could block
+			// Read indefinitely and consume the shared retry budget. The
+			// connection is abandoned instead of reused.
 			_ = resp.Body.Close()
 			lastErr = fmt.Errorf("server error HTTP %d", resp.StatusCode)
 			if logWarn != nil {
@@ -177,7 +197,7 @@ func DoWithRetry(
 		}
 
 		if attempt > 0 && logInfo != nil && (resp == nil || shouldRetryStatus == nil || !shouldRetryStatus(resp.StatusCode)) {
-			logInfo("INFO: %s %s succeeded after %d retry(ies) — transient failure recovered\n", lastMethod, lastURL, attempt)
+			logInfo("INFO: %s %s completed with HTTP %d after %d retry(ies)\n", lastMethod, lastURL, resp.StatusCode, attempt)
 		}
 		return resp, nil
 	}
