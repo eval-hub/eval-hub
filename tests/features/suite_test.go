@@ -1,6 +1,7 @@
 package features
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -79,9 +80,15 @@ func TestMain(m *testing.M) {
 		Options:              &opts,
 	}
 
-	if st := suite.Run(); st != 0 {
-		// t.Fatal("non-zero status returned, failed to run feature tests", st)
-		os.Exit(st)
+	status := suite.Run()
+	if apiFeat != nil && apiFeat.generationGuardrailFixture.model != nil {
+		if err := apiFeat.generationGuardrailFixture.model.Close(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			status = 1
+		}
+	}
+	if status != 0 {
+		os.Exit(status)
 	}
 }
 

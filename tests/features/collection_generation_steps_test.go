@@ -64,6 +64,8 @@ func InitializeCollectionGenerationSteps(ctx *godog.ScenarioContext, tc *scenari
 	ctx.Step(`^the created collection should match the proposal( without a description)?$`, sc.checkCreatedCollection)
 	ctx.Step(`^I send a (GET|DELETE) generation request as "([^"]*)"$`, sc.requestAs)
 	ctx.Step(`^the guardrail should reject generation with category "([^"]*)"$`, sc.checkGuardrailRejection)
+	ctx.Step(`^the guardrail test generator is ready$`, sc.startGuardrailGenerator)
+	ctx.Step(`^the guardrail test generator should (receive|not receive) a request$`, sc.checkGuardrailGeneratorCalls)
 }
 
 func generationFixtureConfigured() error {
