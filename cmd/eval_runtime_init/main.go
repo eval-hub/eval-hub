@@ -42,17 +42,13 @@ const (
 
 	defaultTimeout = 10 * time.Minute
 
-	// S3 test-data download tuning (RHAI-139166). The AWS transfer manager
-	// buffers one slice of PartSizeBytes per in-flight async write (its writer
-	// queue holds up to 64 jobs) plus one per download worker (Concurrency), so
-	// peak init-container memory is roughly (64 + Concurrency) * PartSizeBytes.
-	// The SDK defaults (8 MiB part size, 5 workers) allow a ~552 MiB peak that
-	// OOMKills the init container's 512Mi limit while staging ~1 GB offline
-	// bundles. Pinning a 1 MiB part size with 2 workers bounds the peak at
-	// ~66 MiB regardless of bundle size, so the 512Mi limit can stage any test
-	// data up to the test-data volume size. PartSizeBytes is only the S3 range
-	// size for downloads (the 5 MiB minimum applies to uploads), so a small
-	// value is valid here.
+	// S3 test-data download tuning (RHAI-139166). Transfer manager v0.6.2
+	// can hold one part buffer per queued write (64), active write worker
+	// (32), and download worker. With 1 MiB parts and 2 download workers,
+	// the estimated transfer-buffer capacity is 98 MiB. The SDK defaults
+	// (8 MiB parts and 5 download workers) allow about 808 MiB of part buffers,
+	// which can exceed the 512 MiB init limit during S3 staging. This estimate
+	// covers part buffers only. The 5 MiB minimum applies to uploads.
 	s3DownloadPartSizeBytes = 1 << 20 // 1 MiB download range / write slice
 	s3DownloadConcurrency   = 2       // parallel range downloads
 )
@@ -108,8 +104,7 @@ func run() error {
 	return d.runS3()
 }
 
-// s3TransferManagerOptions keeps the staging download bounded to the
-// s3Download* memory budget (see the constants above and RHAI-139166).
+// s3TransferManagerOptions limits part buffering during S3 staging.
 func s3TransferManagerOptions(o *transfermanager.Options) {
 	o.PartSizeBytes = s3DownloadPartSizeBytes
 	o.Concurrency = s3DownloadConcurrency
