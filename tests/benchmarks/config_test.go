@@ -495,6 +495,10 @@ func TestWaitForCompletion(t *testing.T) {
 }
 
 func TestCleanupJob(t *testing.T) {
+	// Pin the backoff so the 500 case does not sleep through ambient exponential
+	// backoff (default 500ms+1s+2s, worse if FVT_RETRY_DELAY is exported). The
+	// outcome assertions hold for any retry count, so FVT_MAX_RETRIES stays ambient.
+	t.Setenv("FVT_RETRY_DELAY", "1ms")
 	for _, status := range []int{204, 404, 500} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -514,8 +518,10 @@ func TestCleanupJob(t *testing.T) {
 
 // A stalled first DELETE attempt must not consume the overall cleanup budget:
 // the per-attempt deadline fires, and the retry helper still sends a second
-// DELETE within the shared context.
+// DELETE within the shared context. Pin the retry budget: the test expects a
+// second DELETE, so it must pass regardless of the caller's environment.
 func TestCleanupJobRetriesAfterAttemptTimeout(t *testing.T) {
+	t.Setenv("FVT_MAX_RETRIES", "1")
 	t.Setenv("FVT_RETRY_DELAY", "1ms")
 	var mu sync.Mutex
 	var deletes int
