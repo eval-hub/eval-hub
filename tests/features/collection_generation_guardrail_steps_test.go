@@ -8,7 +8,8 @@ import (
 	"github.com/eval-hub/eval-hub/tests/internal/generationfixture"
 )
 
-const guardrailFixtureImage = "registry.access.redhat.com/ubi9/python-312-minimal:latest"
+// Pin the UBI Python manifest list so the fixture is reproducible across node architectures.
+const guardrailFixtureImage = "registry.access.redhat.com/ubi9/python-312-minimal@sha256:991a86cce2521b609c0e5f887a3630ca0b1c61bf47e7fb49db37bb406c7b6a25"
 
 type collectionGenerationGuardrailFixture struct {
 	once  sync.Once
