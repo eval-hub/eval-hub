@@ -870,32 +870,39 @@ func (s *scenarioState) iHardDeleteAllEvaluationJobsContaining(substring string)
 		return err
 	}
 
-	var errors []string
+	var delErrs []string
 	for _, id := range jobIDs {
 		delURL := s.api.baseURL.JoinPath("/api/v1/evaluations/jobs", id).String() + "?hard_delete=true"
-		req, err := http.NewRequest(http.MethodDelete, delURL, nil)
+		maxRetries, retryDelay := testhelpers.FVTRetryConfig()
+		resp, err := testhelpers.DoWithRetry(
+			s.api.client,
+			func() (*http.Request, error) {
+				req, buildErr := http.NewRequest(http.MethodDelete, delURL, nil)
+				if buildErr != nil {
+					return nil, buildErr
+				}
+				for k, v := range s.reqHeaders {
+					req.Header.Set(k, v)
+				}
+				return req, nil
+			},
+			maxRetries, retryDelay,
+			func(code int) bool { return code >= 500 },
+			func(f string, a ...any) { fmt.Printf(f, a...) },
+			func(f string, a ...any) { fmt.Printf(f, a...) },
+		)
 		if err != nil {
-			errors = append(errors, fmt.Sprintf("build delete request for %s: %v", id, err))
-			continue
-		}
-		for k, v := range s.reqHeaders {
-			req.Header.Set(k, v)
-		}
-
-		resp, err := s.api.client.Do(req)
-		if err != nil {
-			errors = append(errors, fmt.Sprintf("delete %s: %v", id, err))
+			delErrs = append(delErrs, fmt.Sprintf("delete %s: %v", id, err))
 			continue
 		}
 		_ = resp.Body.Close()
-
 		if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
-			errors = append(errors, fmt.Sprintf("delete %s returned %d", id, resp.StatusCode))
+			delErrs = append(delErrs, fmt.Sprintf("delete %s returned %d", id, resp.StatusCode))
 		}
 	}
 
-	if len(errors) > 0 {
-		return fmt.Errorf("cleanup errors: %s", strings.Join(errors, "; "))
+	if len(delErrs) > 0 {
+		return fmt.Errorf("cleanup errors: %s", strings.Join(delErrs, "; "))
 	}
 	return nil
 }

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/validation"
+	"github.com/eval-hub/eval-hub/internal/testhelpers"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	"github.com/eval-hub/eval-hub/pkg/evalhubclient"
 	validator "github.com/go-playground/validator/v10"
@@ -635,21 +636,46 @@ func newHTTPClient() (*http.Client, error) {
 	}, nil
 }
 
+// cleanupAttemptTimeout bounds each individual DELETE attempt, independent of
+// the overall cleanup budget carried by ctx: a stalled attempt must not
+// consume the whole budget and starve the retry. The deadline is enforced
+// through the http.Client's per-attempt Timeout rather than a child request
+// context, so the shared cleanup context stays active and the retry helper
+// treats the timeout as a transient (retryable) transport error.
+const cleanupAttemptTimeout = 10 * time.Second
+
 func cleanupJob(ctx context.Context, client *http.Client, baseURL, id string) error {
+	return cleanupJobWithTimeout(ctx, client, baseURL, id, cleanupAttemptTimeout)
+}
+
+func cleanupJobWithTimeout(ctx context.Context, client *http.Client, baseURL, id string, attemptTimeout time.Duration) error {
 	// Hard deletion also removes runtime resources; it does not leave cancelled
 	// evaluation records behind. Use the same authenticated transport as discovery.
 	endpoint := strings.TrimRight(baseURL, "/") + "/api/v1/evaluations/jobs/" + url.PathEscape(id) + "?hard_delete=true"
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
+	// Copy the client so the per-attempt deadline neither mutates the caller's
+	// shared client nor cancels the caller's context. Keep a shorter existing
+	// Timeout untouched.
+	attemptClient := *client
+	if attemptClient.Timeout <= 0 || attemptClient.Timeout > attemptTimeout {
+		attemptClient.Timeout = attemptTimeout
+	}
+	maxRetries, retryDelay := testhelpers.FVTRetryConfig()
+	resp, err := testhelpers.DoWithRetry(
+		&attemptClient,
+		func() (*http.Request, error) {
+			return http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
+		},
+		maxRetries, retryDelay,
+		func(code int) bool { return code >= 500 },
+		func(f string, a ...any) { fmt.Printf(f, a...) },
+		func(f string, a ...any) { fmt.Printf(f, a...) },
+	)
 	if err != nil {
 		return err
 	}
-	response, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusNoContent && response.StatusCode != http.StatusNotFound {
-		return fmt.Errorf("hard delete returned HTTP %d", response.StatusCode)
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("hard delete returned HTTP %d", resp.StatusCode)
 	}
 	return nil
 }

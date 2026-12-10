@@ -1,6 +1,7 @@
 package features
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/server"
+	"github.com/eval-hub/eval-hub/internal/testhelpers"
 	pkgapi "github.com/eval-hub/eval-hub/pkg/api"
 	"github.com/google/uuid"
 
@@ -283,45 +285,90 @@ func (tc *scenarioConfig) iSendARequestWithContext(ctx context.Context, method, 
 func (tc *scenarioConfig) sendScenarioRequest(ctx context.Context, method, endpoint string, entity io.Reader, scrapeMetrics bool) error {
 	tc.lastURL = endpoint
 	tc.lastMethod = method
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, entity)
-	if err != nil {
-		tc.logDebug("Failed to create request: %v\n", err)
-		return err
-	}
-	if !scrapeMetrics {
-		if authToken := os.Getenv("AUTH_TOKEN"); authToken != "" {
-			req.Header.Set("Authorization", "Bearer "+authToken)
-		}
-		if tenant := os.Getenv("X_TENANT"); tenant != "" {
-			req.Header.Set("X-Tenant", tenant)
+	// Ensure the per-request transaction ID is always cleared, even when
+	// DoWithRetry exhausts retries and returns a transport error. The retry
+	// loop reuses the same header across attempts, so cleanup must happen
+	// after the final attempt, not per retry.
+	defer func() {
+		_ = tc.iUnsetHeader(server.TransactionIDHeader)
+	}()
+
+	// Buffer the request body so it can be replayed on transport retries.
+	// getRequestBody returns a reader over the substituted/file-expanded body.
+	// Use hasBody to preserve the original nil vs empty distinction.
+	var bodyBytes []byte
+	var hasBody bool
+	if entity != nil {
+		hasBody = true
+		var err error
+		bodyBytes, err = io.ReadAll(entity)
+		if err != nil {
+			return err
 		}
 	}
 
-	for k, v := range tc.reqHeaders {
-		if k == "Authorization" && v == "" {
-			req.Header.Del(k)
-		} else {
-			req.Header.Set(k, v)
-		}
+	// Only idempotent methods are safe to retry on transport failures without
+	// risking duplicate side-effects (e.g. double POST /jobs). DELETE
+	// ?hard_delete=true is idempotent and is the exact case from the CI proxy
+	// timeout (proxyconnect tcp: dial tcp 10.4.209.37:3128: i/o timeout) where
+	// the subsequent asset-cleanup DELETE succeeded — a retry would have
+	// absorbed the transient failure. POST /jobs is not retried.
+	maxRetries, retryDelay := testhelpers.FVTRetryConfig()
+	if !testhelpers.IsIdempotentMethod(method) {
+		maxRetries = 0
 	}
 
-	tc.response, err = tc.apiFeature.client.Do(req)
+	// Use the single shared retry helper so every retry is clearly logged.
+	// The helper handles backoff, transport-error and 5xx retry, and logs
+	// WARN/INFO for every attempt — no retry is silent.
+	resp, err := testhelpers.DoWithRetry(
+		tc.apiFeature.client,
+		func() (*http.Request, error) {
+			var reqBody io.Reader
+			if hasBody {
+				reqBody = bytes.NewReader(bodyBytes)
+			}
+			req, rerr := http.NewRequestWithContext(ctx, method, endpoint, reqBody)
+			if rerr != nil {
+				tc.logDebug("Failed to create request: %v\n", rerr)
+				return nil, rerr
+			}
+			if !scrapeMetrics {
+				if authToken := os.Getenv("AUTH_TOKEN"); authToken != "" {
+					req.Header.Set("Authorization", "Bearer "+authToken)
+				}
+				if tenant := os.Getenv("X_TENANT"); tenant != "" {
+					req.Header.Set("X-Tenant", tenant)
+				}
+			}
+			for k, v := range tc.reqHeaders {
+				if k == "Authorization" && v == "" {
+					req.Header.Del(k)
+				} else {
+					req.Header.Set(k, v)
+				}
+			}
+			return req, nil
+		},
+		maxRetries,
+		retryDelay,
+		func(code int) bool { return code >= 500 },
+		func(format string, args ...any) { tc.logDebug(format, args...) },
+		func(format string, args ...any) { tc.logDebug(format, args...) },
+	)
 	if err != nil {
 		tc.logDebug("Failed to send request: %v\n", err)
 		return err
 	}
 
-	defer func() {
-		// we do this for now as request ids are supposed to be unique per request
-		_ = tc.iUnsetHeader(server.TransactionIDHeader)
-	}()
-
-	defer func() { _ = tc.response.Body.Close() }()
-
-	tc.body, err = io.ReadAll(tc.response.Body)
-	if err != nil {
-		return err
+	tc.response = resp
+	// Read and close immediately; no defer inside retry loop.
+	bodyOut, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil {
+		return readErr
 	}
+	tc.body = bodyOut
 
 	if len(tc.body) > 0 && len(tc.body) < 1024*5 {
 		tc.logDebug("Response status %d for %s %s with body %s\n", tc.response.StatusCode, method, endpoint, string(tc.body))
