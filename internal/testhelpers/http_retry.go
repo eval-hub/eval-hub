@@ -176,7 +176,7 @@ func DoWithRetry(
 			continue
 		}
 
-		if attempt > 0 && logInfo != nil {
+		if attempt > 0 && logInfo != nil && (resp == nil || shouldRetryStatus == nil || !shouldRetryStatus(resp.StatusCode)) {
 			logInfo("INFO: %s %s succeeded after %d retry(ies) — transient failure recovered\n", lastMethod, lastURL, attempt)
 		}
 		return resp, nil
