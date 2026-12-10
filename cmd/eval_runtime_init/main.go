@@ -41,6 +41,19 @@ const (
 	envGitSubPath = "TEST_DATA_GIT_SUBPATH"
 
 	defaultTimeout = 10 * time.Minute
+
+	// S3 test-data download tuning (RHAI-139166). Transfer manager v0.6.2
+	// can hold one part buffer per queued write (64), active write worker
+	// (32), and download worker. With 1 MiB parts and 2 download workers,
+	// the estimated transfer-buffer capacity is 98 MiB. The SDK defaults
+	// (8 MiB parts and 5 download workers) allow about 808 MiB of part buffers,
+	// which can exceed the 512 MiB init limit during S3 staging. This estimate
+	// covers part buffers only. The 5 MiB minimum applies to uploads.
+	// Smaller parts increase range GETs (about 1024 per GiB versus 128 with
+	// the defaults). TEST_DATA_INIT_TIMEOUT controls the staging deadline
+	// for large bundles and defaults to 10 minutes.
+	s3DownloadPartSizeBytes = 1 << 20 // 1 MiB download range / write slice
+	s3DownloadConcurrency   = 2       // parallel range downloads
 )
 
 func resolveInitTimeout() (time.Duration, error) {
@@ -94,6 +107,18 @@ func run() error {
 	return d.runS3()
 }
 
+// s3TransferManagerOptions limits part buffering during S3 staging.
+func s3TransferManagerOptions(o *transfermanager.Options) {
+	o.PartSizeBytes = s3DownloadPartSizeBytes
+	o.Concurrency = s3DownloadConcurrency
+}
+
+// newS3TransferManager builds the transfer manager used to stage test data with
+// the bounded-memory options above.
+func newS3TransferManager(client *s3.Client) *transfermanager.Client {
+	return transfermanager.New(client, s3TransferManagerOptions)
+}
+
 // runS3 downloads test data from S3 into destDir.
 func (d downloader) runS3() error {
 	bucket := strings.TrimSpace(d.source.S3.Bucket)
@@ -138,7 +163,7 @@ func (d downloader) runS3() error {
 			options.UsePathStyle = true
 		}
 	})
-	tm := transfermanager.New(client)
+	tm := newS3TransferManager(client)
 
 	if err := os.MkdirAll(d.destDir, 0o750); err != nil {
 		return fmt.Errorf("create dest dir: %w", err)
