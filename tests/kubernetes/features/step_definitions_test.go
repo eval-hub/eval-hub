@@ -239,6 +239,14 @@ func (tc *testContext) cleanup(ctx context.Context) error {
 			continue
 		}
 		if resp != nil {
+			// 204 (deleted) and 404 (already gone) count as successful cleanup.
+			// Any other final status means the hard delete did not happen; stay
+			// best-effort but say so, since DoWithRetry returns exhausted 5xx
+			// responses with a nil error and the retry warnings above would
+			// otherwise read like the cleanup succeeded.
+			if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
+				fmt.Printf("WARN: cleanup DELETE %s final status HTTP %d (will not fail test)\n", endpoint, resp.StatusCode)
+			}
 			_ = resp.Body.Close()
 		}
 	}

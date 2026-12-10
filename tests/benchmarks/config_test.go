@@ -512,6 +512,46 @@ func TestCleanupJob(t *testing.T) {
 	}
 }
 
+// A stalled first DELETE attempt must not consume the overall cleanup budget:
+// the per-attempt deadline fires, and the retry helper still sends a second
+// DELETE within the shared context.
+func TestCleanupJobRetriesAfterAttemptTimeout(t *testing.T) {
+	t.Setenv("FVT_RETRY_DELAY", "1ms")
+	var mu sync.Mutex
+	var deletes int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			t.Error("cleanup must hard-delete runtime resources and record")
+			return
+		}
+		mu.Lock()
+		deletes++
+		attempt := deletes
+		mu.Unlock()
+		if attempt == 1 {
+			// Stall until the client gives up on this attempt; the shared
+			// cleanup context must still be active afterwards.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := cleanupJobWithTimeout(ctx, server.Client(), server.URL, "job", 100*time.Millisecond); err != nil {
+		t.Fatalf("cleanupJobWithTimeout: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if deletes != 2 {
+		t.Fatalf("expected a second DELETE after the first attempt timed out, got %d DELETE attempt(s)", deletes)
+	}
+}
+
 // Exercise the actual test entry point in a child process so skips, failures,
 // t.Parallel and cleanup are checked without contaminating the parent result.
 func TestSmokeHarness(t *testing.T) {

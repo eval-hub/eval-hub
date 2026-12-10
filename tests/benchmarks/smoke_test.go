@@ -636,13 +636,32 @@ func newHTTPClient() (*http.Client, error) {
 	}, nil
 }
 
+// cleanupAttemptTimeout bounds each individual DELETE attempt, independent of
+// the overall cleanup budget carried by ctx: a stalled attempt must not
+// consume the whole budget and starve the retry. The deadline is enforced
+// through the http.Client's per-attempt Timeout rather than a child request
+// context, so the shared cleanup context stays active and the retry helper
+// treats the timeout as a transient (retryable) transport error.
+const cleanupAttemptTimeout = 10 * time.Second
+
 func cleanupJob(ctx context.Context, client *http.Client, baseURL, id string) error {
+	return cleanupJobWithTimeout(ctx, client, baseURL, id, cleanupAttemptTimeout)
+}
+
+func cleanupJobWithTimeout(ctx context.Context, client *http.Client, baseURL, id string, attemptTimeout time.Duration) error {
 	// Hard deletion also removes runtime resources; it does not leave cancelled
 	// evaluation records behind. Use the same authenticated transport as discovery.
 	endpoint := strings.TrimRight(baseURL, "/") + "/api/v1/evaluations/jobs/" + url.PathEscape(id) + "?hard_delete=true"
+	// Copy the client so the per-attempt deadline neither mutates the caller's
+	// shared client nor cancels the caller's context. Keep a shorter existing
+	// Timeout untouched.
+	attemptClient := *client
+	if attemptClient.Timeout <= 0 || attemptClient.Timeout > attemptTimeout {
+		attemptClient.Timeout = attemptTimeout
+	}
 	maxRetries, retryDelay := testhelpers.FVTRetryConfig()
 	resp, err := testhelpers.DoWithRetry(
-		client,
+		&attemptClient,
 		func() (*http.Request, error) {
 			return http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
 		},
