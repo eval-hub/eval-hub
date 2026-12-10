@@ -40,6 +40,10 @@ if __name__ == "__main__":
             allow_patterns=["*.json", "model.safetensors", "vocab.*", "merges.txt"],
             ignore_patterns=["onnx/*"],
         )
+    snapshot_download(
+        "Qdrant/all-MiniLM-L6-v2-onnx", revision="5f1b8cd78bc4fb444dd171e59b18f3a3af89a079",
+        allow_patterns=["*.json", "model.onnx", "vocab.txt"],
+    )
     check(
         "user",
         "Select evaluation benchmarks for testing whether a model follows written instructions.",
