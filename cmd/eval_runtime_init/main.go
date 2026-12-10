@@ -49,6 +49,9 @@ const (
 	// (8 MiB parts and 5 download workers) allow about 808 MiB of part buffers,
 	// which can exceed the 512 MiB init limit during S3 staging. This estimate
 	// covers part buffers only. The 5 MiB minimum applies to uploads.
+	// Smaller parts increase range GETs (about 1024 per GiB versus 128 with
+	// the defaults). TEST_DATA_INIT_TIMEOUT controls the staging deadline
+	// for large bundles and defaults to 10 minutes.
 	s3DownloadPartSizeBytes = 1 << 20 // 1 MiB download range / write slice
 	s3DownloadConcurrency   = 2       // parallel range downloads
 )
