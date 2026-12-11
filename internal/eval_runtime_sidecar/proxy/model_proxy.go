@@ -488,8 +488,9 @@ func (t *retryRoundTripper) forwardOnce(req *http.Request, deadline time.Time) (
 	close(watchDone)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.logger.Warn("forward deadline exceeded", "request_id", getOrCreateRequestID(req), "error", err)
 			cancel()
-			return nil, context.DeadlineExceeded
+			return nil, errors.Join(context.DeadlineExceeded, err)
 		}
 		cancel()
 		return nil, err
