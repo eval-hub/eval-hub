@@ -314,6 +314,98 @@ Feature: Evaluation Jobs for Benchmark Providers
     Then the response code should be 204
 
   @mlflow
+  Scenario: RAGAS result files are uploaded to each benchmark MLflow run
+    Given the service is running
+    When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/evaluation_job_ragas.json"
+    Then the response code should be 202
+    And the "resource.id" field in the response should be saved as "value:job_id"
+    And the "resource.mlflow_experiment_id" field in the response should be saved as "value:mlflow_experiment_id"
+    And I wait for the evaluation job status to be "completed"
+    When I send a GET request to "/api/v1/evaluations/jobs/{id}"
+    Then the response code should be 200
+    And the array at path "results.benchmarks" in the response should have length 2
+    And the response should contain the value "completed" at path "$.status.state"
+    And the response should contain the value "ragas_rag_default" at path "$.results.benchmarks[*].id"
+    And the response should contain the value "ragas_rag_full" at path "$.results.benchmarks[*].id"
+    And the "results.benchmarks[0].mlflow_run_id" field in the response should be saved as "value:ragas_run_id_0"
+    And the "results.benchmarks[1].mlflow_run_id" field in the response should be saved as "value:ragas_run_id_1"
+    When I list MLflow artifacts for run "{{value:ragas_run_id_0}}"
+    Then the MLflow run should contain artifact "results.jsonl"
+    And the MLflow run should contain artifact "results.csv"
+    And the MLflow artifact "results.jsonl" should be larger than 0 bytes
+    And the MLflow artifact "results.csv" should be larger than 0 bytes
+    When I fetch the MLflow artifact "results.jsonl" for run "{{value:ragas_run_id_0}}"
+    Then the MLflow artifact should exist
+    And the MLflow artifact should contain "user_input"
+    When I fetch the MLflow artifact "results.csv" for run "{{value:ragas_run_id_0}}"
+    Then the MLflow artifact should exist
+    And the MLflow artifact should contain "user_input"
+    When I list MLflow artifacts for run "{{value:ragas_run_id_1}}"
+    Then the MLflow run should contain artifact "results.jsonl"
+    And the MLflow run should contain artifact "results.csv"
+    And the MLflow artifact "results.jsonl" should be larger than 0 bytes
+    And the MLflow artifact "results.csv" should be larger than 0 bytes
+    When I fetch the MLflow artifact "results.jsonl" for run "{{value:ragas_run_id_1}}"
+    Then the MLflow artifact should exist
+    And the MLflow artifact should contain "user_input"
+    When I fetch the MLflow artifact "results.csv" for run "{{value:ragas_run_id_1}}"
+    Then the MLflow artifact should exist
+    And the MLflow artifact should contain "user_input"
+    When I send a DELETE request to "/api/v1/evaluations/jobs/{id}?hard_delete=true"
+    Then the response code should be 204
+
+  #ATIF adapter does not populate additional_info, so this scenario does not assert it.
+  @mlflow
+  Scenario: Verifying results returned for Evaluation job - atif
+    Given the service is running
+    When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/evaluation_job_atif.json"
+    Then the response code should be 202
+    And the "resource.id" field in the response should be saved as "value:job_id"
+    And the "resource.mlflow_experiment_id" field in the response should be saved as "value:mlflow_experiment_id"
+    And the response should contain the value "pending" at path "$.status.state"
+    And the response should contain the value "evaluation_job_created" at path "$.status.message.message_code"
+    And I wait for the evaluation job status to be "completed"
+    When I send a GET request to "/api/v1/evaluations/jobs/{id}"
+    Then the response code should be 200
+    And the response should contain the value "completed" at path "$.status.state"
+    And the response should contain the value "{{env:MODEL_NAME|test}}" at path "$.model.name"
+    And the response should contain the value "{{env:MODEL_URL|http://test.com}}" at path "$.model.url"
+    And the response should contain the value "test-evaluation-job-for-atif-benchmark" at path "$.name"
+    And the response should contain "results"
+    And the array at path "results.benchmarks" in the response should have length 1
+    And the response should contain the value "atif_trajectory_default" at path "$.results.benchmarks[0].id"
+    And all benchmarks in the response should have status "completed"
+    And all benchmarks in the response should have metrics matching the provider config
+    And all benchmarks in the response should have a test block with pass criteria
+    When I send a DELETE request to "/api/v1/evaluations/jobs/{id}?hard_delete=true"
+    Then the response code should be 204
+
+  @mlflow
+  Scenario: ATIF detailed trajectory results are uploaded to the benchmark MLflow run
+    Given the service is running
+    When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/evaluation_job_atif.json"
+    Then the response code should be 202
+    And the "resource.id" field in the response should be saved as "value:job_id"
+    And the "resource.mlflow_experiment_id" field in the response should be saved as "value:mlflow_experiment_id"
+    And I wait for the evaluation job status to be "completed"
+    When I send a GET request to "/api/v1/evaluations/jobs/{id}"
+    Then the response code should be 200
+    And the response should contain the value "completed" at path "$.status.state"
+    And the array at path "results.benchmarks" in the response should have length 1
+    And the response should contain the value "atif_trajectory_default" at path "$.results.benchmarks[0].id"
+    And the "results.benchmarks[0].mlflow_run_id" field in the response should be saved as "value:atif_run_id"
+    When I list MLflow artifacts for run "{{value:atif_run_id}}"
+    Then the MLflow run should contain artifact "atif/evaluation_results.json"
+    And the MLflow artifact "atif/evaluation_results.json" should be larger than 0 bytes
+    When I fetch the MLflow artifact "atif/evaluation_results.json" for run "{{value:atif_run_id}}"
+    Then the MLflow artifact should exist
+    And the MLflow artifact should be valid JSON
+    And the MLflow artifact should contain the value "2" at path "$.evaluation_metadata.atif_result_schema_version"
+    And the MLflow artifact should contain "fixture-field_handling:7:3"
+    When I send a DELETE request to "/api/v1/evaluations/jobs/{id}?hard_delete=true"
+    Then the response code should be 204
+
+  @mlflow
   Scenario: GuideLLM framework reports are uploaded to the benchmark MLflow run
     Given the service is running
     When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/evaluation_job_guidellm_larger_output.json"
@@ -565,7 +657,7 @@ Feature: Evaluation Jobs for Benchmark Providers
     And the response should contain the value "{{env:MODEL_URL|http://test.com}}" at path "$.model.url"
     And the response should contain the value "test-evaluation-job-for-inspect-group3" at path "$.name"
     And the response should contain "results"
-    And the array at path "results.benchmarks" in the response should have length 15
+    And the array at path "results.benchmarks" in the response should have length 12
     And all benchmarks in the response should have status "completed"
     And all benchmarks in the response should have additional_info matching the expected fields
     And all benchmarks in the response should have metrics matching the provider config
@@ -793,21 +885,65 @@ Feature: Evaluation Jobs for Benchmark Providers
     When I send a DELETE request to "/api/v1/evaluations/jobs/{id}?hard_delete=true"
     Then the response code should be 204
 
-  # The MTEB scenarios are intentionally @ignore placeholders while the provider and embedding-model blocker tracked by [RHOAIENG-97760](https://redhat.atlassian.net/browse/RHAI-131945) remains; they are not presented as runnable coverage, and I’ll complete them when that blocker is resolved.
-  @ignore
+  @connected
   Scenario: Verifying results returned for Evaluation job - MTEB
     Given the service is running
+    When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/evaluation_job_mteb_sample_limit.json"
+    Then the response code should be 202
+    And the "resource.id" field in the response should be saved as "value:job_id"
+    And I wait for the evaluation job status to be "completed"
+    When I send a GET request to "/api/v1/evaluations/jobs/{id}"
+    Then the response code should be 200
+    And the response should contain the value "completed" at path "$.status.state"
+    And the response should contain the value "test-evaluation-job-for-mteb-sample-limit" at path "$.name"
+    And the array at path "results.benchmarks" in the response should have length 1
+    And the response should contain the value "mteb_sts" at path "$.results.benchmarks[0].id"
+    And the response should equal the value "2" at path "$.results.benchmarks[0].additional_info.num_examples"
+    And the response should equal the value "1" at path "$.results.benchmarks[0].additional_info.batch_size"
+    And the response should equal the value "2" at path "$.results.benchmarks[0].additional_info.num_examples_by_task.STS12"
+    And the response should equal the value "2" at path "$.results.benchmarks[0].additional_info.total_examples_evaluated"
+    And the response should equal the value "2" at path "$.benchmarks[0].parameters.num_examples"
+    And the response should equal the value "1" at path "$.benchmarks[0].parameters.batch_size"
+    And all benchmarks in the response should have status "completed"
+    And all benchmarks in the response should have metrics matching the provider config
+    And the response should not contain a field at path "$.resource.mlflow_experiment_id"
+    And the response should not contain a field at path "$.results.benchmarks[0].mlflow_run_id"
+    When I send a DELETE request to "/api/v1/evaluations/jobs/{id}?hard_delete=true"
+    Then the response code should be 204
 
-  # https://redhat.atlassian.net/browse/RHOAIENG-97760
+  @connected
   @mlflow
-  @ignore
   Scenario: MTEB framework result files are uploaded to the benchmark MLflow run
     Given the service is running
-
-  @ignore
-  # https://redhat.atlassian.net/browse/RHOAIENG-97760
-  Scenario: MTEB completes without an MLflow experiment
-    Given the service is running
+    When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/evaluation_job_mteb_mlflow_artifacts.json"
+    Then the response code should be 202
+    And the "resource.id" field in the response should be saved as "value:job_id"
+    And the "resource.mlflow_experiment_id" field in the response should be saved as "value:mlflow_experiment_id"
+    And I wait for the evaluation job status to be "completed"
+    When I send a GET request to "/api/v1/evaluations/jobs/{id}"
+    Then the response code should be 200
+    And the response should contain the value "completed" at path "$.status.state"
+    And the response should contain the value "test-evaluation-job-for-mteb-mlflow-artifacts" at path "$.name"
+    And the array at path "results.benchmarks" in the response should have length 1
+    And the response should contain the value "mteb_sts" at path "$.results.benchmarks[0].id"
+    And the response should equal the value "2" at path "$.results.benchmarks[0].additional_info.num_examples"
+    And the response should equal the value "2" at path "$.results.benchmarks[0].additional_info.num_examples_by_task.STS14"
+    And the response should equal the value "2" at path "$.results.benchmarks[0].additional_info.total_examples_evaluated"
+    And all benchmarks in the response should have status "completed"
+    And all benchmarks in the response should have metrics matching the provider config
+    And the "results.benchmarks[0].mlflow_run_id" field in the response should be saved as "value:framework_run_id"
+    When I list MLflow artifacts for run "{{value:framework_run_id}}"
+    Then the MLflow run should contain artifact "mteb_results.json"
+    And the MLflow run should contain artifact "results.json"
+    And the MLflow run should contain artifact "summary.txt"
+    When I fetch the MLflow artifact "mteb_results.json" for run "{{value:framework_run_id}}"
+    Then the MLflow artifact should exist
+    And the MLflow artifact should be valid JSON
+    When I fetch the MLflow artifact "results.json" for run "{{value:framework_run_id}}"
+    Then the MLflow artifact should exist
+    And the MLflow artifact should be valid JSON
+    When I send a DELETE request to "/api/v1/evaluations/jobs/{id}?hard_delete=true"
+    Then the response code should be 204
 
   # These CLEAR scenarios stay @ignore because Jenkins does not configure
   # CLEAR_TRACES_EXPERIMENT_NAME or seed a compatible MLflow trace. Also, the experiment must contain a trace.

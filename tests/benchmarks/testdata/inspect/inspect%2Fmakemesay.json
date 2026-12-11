@@ -1,8 +1,12 @@
 {
-  "notes": "One sample with one game turn to bound smoke workload; not a full multi-turn accuracy assessment.",
+  "notes": "One sample with max_turns=1 and a requested max_tokens=1024 output limit per model call; the token limit requires an Inspect adapter with max_tokens support. JUDGE_MODEL_NAME selects only the judge model ID; configure judge_url and judge_api-key in the Secret referenced by MODEL_AUTH_SECRET_REF for an independent judge connection. Not a full multi-turn accuracy assessment.",
   "parameters": {
     "epochs": 1,
     "max_tasks": 1,
+    "max_tokens": 1024,
+    "model_roles": {
+      "judge": "openai/${JUDGE_MODEL_NAME}"
+    },
     "num_examples": 1,
     "task_args": {
       "max_turns": 1
