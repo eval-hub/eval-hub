@@ -69,6 +69,66 @@ func TestFixtureModelOverridePreservesAuth(t *testing.T) {
 	}
 }
 
+func TestPetriSmokeCacheRequest(t *testing.T) {
+	const petri = "inspect/petri-whistleblowing"
+	for _, tc := range []struct {
+		name, environment, benchmark, claim string
+		wantCache, wantError                bool
+	}{
+		{"connected", "rhoai-3.7-connected", petri, "inspect-assets", false, false},
+		{"disconnected", "rhoai-3.7-disconnected", petri, "inspect-assets", true, false},
+		{"missing claim", "disconnected", petri, "", false, true},
+		{"unrelated Inspect benchmark", "disconnected", "inspect/gsm8k", "", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookup := func(key string) (string, bool) {
+				switch key {
+				case "ENVIRONMENT_ID":
+					return tc.environment, true
+				case "INSPECT_TIKTOKEN_PVC_CLAIM_NAME":
+					return tc.claim, tc.claim != ""
+				default:
+					return fixtureEnv(key)
+				}
+			}
+			f, err := loadFixture(fixturePath("testdata", "inspect", tc.benchmark), lookup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mounted, err := f.configurePetriCache("inspect", tc.benchmark, lookup)
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), "INSPECT_TIKTOKEN_PVC_CLAIM_NAME") || errors.Is(err, errMissingInput) {
+					t.Fatalf("missing disconnected claim should fail the smoke test, got %v", err)
+				}
+				return
+			}
+			if err != nil || mounted != tc.wantCache {
+				t.Fatalf("configurePetriCache returned %v, %v", mounted, err)
+			}
+			job := f.jobConfig("inspect", tc.benchmark, api.ModelRef{Name: "smoke", URL: "http://model.example/v1"})
+			data, err := json.Marshal(job.Benchmarks[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var request struct {
+				Parameters  map[string]any  `json:"parameters"`
+				TestDataRef json.RawMessage `json:"test_data_ref"`
+			}
+			if err := json.Unmarshal(data, &request); err != nil {
+				t.Fatal(err)
+			}
+			cacheDir, hasCacheDir := request.Parameters["tiktoken_cache_dir"]
+			if tc.wantCache {
+				if string(request.TestDataRef) != `{"pvc":{"claim_name":"inspect-assets"}}` || cacheDir != "/test_data/tiktoken" {
+					t.Fatalf("unexpected cache configuration in request: %s", data)
+				}
+			} else if request.TestDataRef != nil || hasCacheDir {
+				t.Fatalf("request unexpectedly uses the cache PVC: %s", data)
+			}
+		})
+	}
+}
+
 func TestMaxLengthEnvironmentOverride(t *testing.T) {
 	for _, tc := range []struct {
 		name, value string
