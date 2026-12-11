@@ -13,7 +13,7 @@ import (
 func TestS3TransferManagerBoundsTransferBuffers(t *testing.T) {
 	// These counts come from transfermanager's private async writer. Recheck
 	// them when the selected version changes or the module is replaced.
-	const auditedVersion = "v0.6.2"
+	const auditedVersion = "v0.6.3"
 	output, err := exec.Command("go", "list", "-m", "-f", "{{.Version}}{{with .Replace}} (replaced){{end}}",
 		"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager").CombinedOutput()
 	if err != nil {

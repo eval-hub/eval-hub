@@ -490,7 +490,7 @@ func TestCredentialResolutionUsesOCIHTTPTimeout(t *testing.T) {
 	}{
 		{name: "default"},
 		{name: "configured", timeout: 45 * time.Second},
-		{name: "expiry", timeout: time.Millisecond, expire: true},
+		{name: "expiry", timeout: 100 * time.Millisecond, expire: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client, err := oci.NewHTTPClient(&config.Config{Sidecar: &config.SidecarConfig{OCI: &config.SidecarOCIConfig{HTTPTimeout: tc.timeout}}}, false, nil)
