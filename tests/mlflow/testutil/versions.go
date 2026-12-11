@@ -26,7 +26,7 @@ const (
 	// API cannot be reached. Keep it in sync with the newest entry in
 	// fallbackVersions and with MLFLOW_LATEST_VERSION_FALLBACK in
 	// tests/mlflow/Makefile.
-	FallbackLatestVersion = "3.18.0"
+	FallbackLatestVersion = "3.18.1"
 
 	releasesPerPage = 100
 	maxReleasePages = 10
@@ -53,7 +53,7 @@ var fallbackVersions = []string{
 	"3.15.2",
 	"3.16.1",
 	"3.17.2",
-	"3.18.0",
+	"3.18.1",
 }
 
 // FallbackVersions returns the pinned version list used when the GitHub API is
