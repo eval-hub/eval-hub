@@ -231,6 +231,26 @@ func buildJob(cfg *jobConfig, serviceConfig *config.Config) (*batchv1.Job, error
 	// Set ServiceAccount if configured
 	// applied below in template spec
 
+	var hostAliases []corev1.HostAlias
+	if cfg.evalHubServiceIP != "" && cfg.evalHubInstanceName != "" && cfg.evalHubCRNamespace != "" {
+		// Pin the EvalHub API hostname to its ClusterIP so sidecar /events
+		// callbacks keep working when Kind/Podman CoreDNS is saturated by
+		// adapter dataset or model DNS bursts.
+		hostAliases = append(hostAliases, corev1.HostAlias{
+			IP: cfg.evalHubServiceIP,
+			Hostnames: []string{
+				fmt.Sprintf("%s.%s.svc.cluster.local", cfg.evalHubInstanceName, cfg.evalHubCRNamespace),
+				fmt.Sprintf("%s.%s.svc", cfg.evalHubInstanceName, cfg.evalHubCRNamespace),
+			},
+		})
+	}
+	if cfg.modelServiceIP != "" && cfg.modelServiceHost != "" {
+		hostAliases = append(hostAliases, corev1.HostAlias{
+			IP:        cfg.modelServiceIP,
+			Hostnames: []string{cfg.modelServiceHost},
+		})
+	}
+
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        jobName,
@@ -257,8 +277,33 @@ func buildJob(cfg *jobConfig, serviceConfig *config.Config) (*batchv1.Job, error
 					Volumes:                      jobVolumes,
 					ServiceAccountName:           cfg.serviceAccountName,
 					AutomountServiceAccountToken: boolPtr(false),
+					HostAliases:                  hostAliases,
+					// Kind/dev only: see jobDevDNSConfig. Production keeps the
+					// cluster default (ndots:5) so short Service names still expand.
+					DNSConfig: jobDevDNSConfig(),
 				},
 			},
 		},
 	}, nil
+}
+
+// jobDevDNSConfig returns the Kind/Podman ndots override when
+// EVALHUB_DISABLE_JOB_NETWORK_POLICY is set. Kind/Podman (and some corporate
+// hosts) inject search domains such as dns.podman / redhat.corp into every pod
+// resolv.conf; with the default ndots:5, names like evalhub.<ns>.svc.cluster.local
+// still go through those searches first and hung UDP lookups make sidecar
+// callbacks / model proxy DNS fail. Production must leave this unset so short
+// in-cluster names keep normal search-domain expansion.
+func jobDevDNSConfig() *corev1.PodDNSConfig {
+	if !evalHubDevNetworkingEnabled() {
+		return nil
+	}
+	return &corev1.PodDNSConfig{
+		Options: []corev1.PodDNSConfigOption{
+			{
+				Name:  "ndots",
+				Value: strPtr("2"),
+			},
+		},
+	}
 }
