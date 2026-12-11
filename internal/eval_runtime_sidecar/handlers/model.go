@@ -77,7 +77,11 @@ func newModelProxy(config *config.Config, logger *slog.Logger) (http.Handler, er
 		// releasing the mutex so the timeout branch can proceed.
 		inner := handler
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(modelHTTPClient.Timeout))
+			// Bodyless requests, including normal WebSocket handshakes,
+			// have no upload to unblock and are bounded by the model transport.
+			if r.Body != nil && r.Body != http.NoBody {
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(modelHTTPClient.Timeout))
+			}
 			inner.ServeHTTP(w, r)
 		})
 	}
