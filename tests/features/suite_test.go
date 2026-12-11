@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/cucumber/godog"
@@ -73,23 +75,33 @@ func TestMain(m *testing.M) {
 
 	fmt.Printf("Running FVT tests with tags=%s and paths=%s from args %s\n", opts.Tags, opts.Paths, os.Args[1:])
 
+	if status := runFeatureSuite(); status != 0 {
+		os.Exit(status)
+	}
+}
+
+func runFeatureSuite() (status int) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	opts.DefaultContext = ctx
+	defer func() {
+		if apiFeat != nil && apiFeat.generationGuardrailFixture.model != nil {
+			if err := apiFeat.generationGuardrailFixture.model.Close(context.WithoutCancel(ctx)); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				status = 1
+			}
+		}
+		if ctx.Err() != nil {
+			status = 1
+		}
+	}()
 	suite := godog.TestSuite{
 		Name:                 "EvalHub Feature Tests",
 		TestSuiteInitializer: InitializeTestSuite,
 		ScenarioInitializer:  InitializeScenario,
 		Options:              &opts,
 	}
-
-	status := suite.Run()
-	if apiFeat != nil && apiFeat.generationGuardrailFixture.model != nil {
-		if err := apiFeat.generationGuardrailFixture.model.Close(context.Background()); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			status = 1
-		}
-	}
-	if status != 0 {
-		os.Exit(status)
-	}
+	return suite.Run()
 }
 
 func splitPaths(raw string) []string {

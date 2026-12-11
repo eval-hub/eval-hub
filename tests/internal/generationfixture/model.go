@@ -14,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
@@ -25,10 +26,13 @@ var modelSource string
 const modelPort = 8000
 
 type Model struct {
-	URL       string
-	client    kubernetes.Interface
-	namespace string
-	name      string
+	URL        string
+	client     kubernetes.Interface
+	namespace  string
+	name       string
+	configUID  types.UID
+	serviceUID types.UID
+	podUID     types.UID
 }
 
 // Start serves one scripted response per model name from a temporary tenant Service.
@@ -54,6 +58,7 @@ func Start(ctx context.Context, client kubernetes.Interface, namespace, image st
 		client:    client,
 		namespace: namespace,
 		name:      settings.Name,
+		configUID: settings.UID,
 	}
 	defer func() {
 		if err != nil {
@@ -73,13 +78,16 @@ func Start(ctx context.Context, client kubernetes.Interface, namespace, image st
 			UID:        settings.UID,
 		}},
 	}
-	if _, err = core.Services(namespace).Create(ctx, &corev1.Service{
+	service, err := core.Services(namespace).Create(ctx, &corev1.Service{
 		ObjectMeta: object,
 		Spec:       corev1.ServiceSpec{Selector: labels, Ports: []corev1.ServicePort{{Name: "http", Port: modelPort}}},
-	}, metav1.CreateOptions{}); err != nil {
+	}, metav1.CreateOptions{})
+	if err != nil {
 		return nil, fmt.Errorf("create fixture generator Service: %w", err)
 	}
-	if _, err = core.Pods(namespace).Create(ctx, &corev1.Pod{
+	model.serviceUID = service.UID
+
+	pod, err := core.Pods(namespace).Create(ctx, &corev1.Pod{
 		ObjectMeta: object,
 		Spec: corev1.PodSpec{
 			RestartPolicy:                corev1.RestartPolicyNever,
@@ -108,9 +116,12 @@ func Start(ctx context.Context, client kubernetes.Interface, namespace, image st
 				LocalObjectReference: corev1.LocalObjectReference{Name: settings.Name},
 			}}}},
 		},
-	}, metav1.CreateOptions{}); err != nil {
+	}, metav1.CreateOptions{})
+	if err != nil {
 		return nil, fmt.Errorf("create fixture generator Pod: %w", err)
 	}
+	model.podUID = pod.UID
+
 	err = wait.PollUntilContextTimeout(ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
 		pod, err := core.Pods(namespace).Get(ctx, model.name, metav1.GetOptions{})
 		if err != nil {
@@ -144,14 +155,26 @@ func (m *Model) CheckCalls(ctx context.Context, modelName string, want bool) err
 	return nil
 }
 
-// Close deletes the ConfigMap and its dependent Pod and Service.
+// Close explicitly removes the resources that Start created.
 func (m *Model) Close(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	policy := metav1.DeletePropagationBackground
-	err := m.client.CoreV1().ConfigMaps(m.namespace).Delete(ctx, m.name, metav1.DeleteOptions{PropagationPolicy: &policy})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete fixture generator %s/%s: %w", m.namespace, m.name, err)
+	core := m.client.CoreV1()
+	var errs []error
+	remove := func(kind string, uid types.UID, deleteResource func(context.Context, string, metav1.DeleteOptions) error) {
+		if uid == "" {
+			return
+		}
+		opts := metav1.DeleteOptions{
+			Preconditions:     &metav1.Preconditions{UID: &uid},
+			PropagationPolicy: new(metav1.DeletePropagationBackground),
+		}
+		if err := deleteResource(ctx, m.name, opts); err != nil && !apierrors.IsNotFound(err) {
+			errs = append(errs, fmt.Errorf("delete fixture generator %s %s/%s: %w", kind, m.namespace, m.name, err))
+		}
 	}
-	return nil
+	remove("Pod", m.podUID, core.Pods(m.namespace).Delete)
+	remove("Service", m.serviceUID, core.Services(m.namespace).Delete)
+	remove("ConfigMap", m.configUID, core.ConfigMaps(m.namespace).Delete)
+	return errors.Join(errs...)
 }

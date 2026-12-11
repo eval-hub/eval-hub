@@ -10,8 +10,8 @@ Feature: Collection generation
   # The multi-provider case needs eligible Inspect, Lighteval, and out-of-filter candidates.
   # The caller needs API access to the fixture and Kubernetes list access to Jobs.
   # The guardrail cases need the blocking policy enabled and the kubeconfig identity
-  # to create a Pod, Service and ConfigMap, get the Pod and its logs, and delete
-  # the ConfigMap in the tenant namespace. The suite reuses one generator Pod.
+  # to create and delete a Pod, Service and ConfigMap and read the Pod and its
+  # logs in the tenant namespace. The suite reuses one generator Pod.
   Background:
     Given I set the header "X-Tenant" to "{{env:X_TENANT|test-tenant}}"
     And I set the header "X-User" to "{{env:X_USER|test-user}}"
