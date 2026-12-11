@@ -40,8 +40,9 @@ agent:
       MLflow variant reads from MLflow when no traces are staged and requires
       MLFLOW_TRACKING_URI plus mlflow_traces_experiment_name per job.
     - >-
-      The judge model is not pinned in the collection; supply model.url/model.name
-      and parameters.eval_model_name per job via benchmark overrides. Per-occurrence
+      The judge model is not pinned in the collection; set the judge model in the
+      job-level model field (model.url/model.name) and include only
+      parameters.eval_model_name per job via benchmark overrides. Per-occurrence
       overrides follow collection order.
     - >-
       Verify CLEAR dashboard artifacts, per-agent scores and average_score units
@@ -307,8 +308,9 @@ documentation:
         overridden per job. Staged traces take precedence; MLflow needs
         MLFLOW_TRACKING_URI and no traces under /test_data or /data.
       - >-
-        Judge model not pinned; job supplies model.url/model.name and
-        parameters.eval_model_name per occurrence via benchmark overrides.
+        Judge model not pinned; job supplies the judge model in the job-level
+        model field (model.url/model.name) and parameters.eval_model_name per
+        occurrence via benchmark overrides.
     verification_status: >-
       Configured values document intent, not measured execution. No model
       evaluations were run as part of this configuration change.
