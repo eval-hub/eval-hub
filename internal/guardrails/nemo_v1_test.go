@@ -28,6 +28,8 @@ func TestNeMoV1Decisions(t *testing.T) {
 		{name: "blocked topic", role: InputRole, body: `{"status":"blocked","content":"refusal","rail":"topic","reason":"private detail"}`, category: TopicRelevance},
 		{name: "blocked safety", role: OutputRole, body: `{"status":"blocked","content":"refusal","rail":"safety"}`, category: UnsafeOutput},
 		{name: "blocked sensitive data", role: OutputRole, body: `{"status":"blocked","content":"refusal","rail":"private data"}`, category: UnsafeOutput},
+		{name: "input block with empty refusal", role: InputRole, body: `{"status":"blocked","content":"","rail":"topic"}`, unavailable: true},
+		{name: "output block with empty refusal", role: OutputRole, body: `{"status":"blocked","content":"","rail":"private data"}`, unavailable: true},
 		{name: "unknown blocking rail", role: InputRole, body: `{"status":"blocked","content":"refusal","rail":"unmapped"}`, unavailable: true},
 		{name: "block without attribution", role: InputRole, body: `{"status":"blocked","content":"refusal"}`, unavailable: true},
 		{name: "wrong-direction block", role: OutputRole, body: `{"status":"blocked","content":"refusal","rail":"topic"}`, unavailable: true},

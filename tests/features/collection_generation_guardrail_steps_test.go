@@ -18,6 +18,12 @@ type collectionGenerationGuardrailFixture struct {
 	model *generationfixture.Model
 }
 
+func (f *collectionGenerationGuardrailFixture) currentModel() *generationfixture.Model {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.model
+}
+
 func (f *collectionGenerationGuardrailFixture) getOrStart(start func() (*generationfixture.Model, error)) (*generationfixture.Model, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -58,7 +64,7 @@ func (sc *collectionGenerationScenario) startGuardrailGenerator(ctx context.Cont
 }
 
 func (sc *collectionGenerationScenario) checkGuardrailGeneratorCalls(ctx context.Context, verb string) error {
-	model := sc.apiFeature.generationGuardrailFixture.model
+	model := sc.apiFeature.generationGuardrailFixture.currentModel()
 	request := sc.admission.Request.Model
 	if model == nil || request.URL != model.URL {
 		return fmt.Errorf("generation did not use the guardrail test generator")
@@ -91,5 +97,28 @@ func TestCollectionGenerationGuardrailFixtureRetriesStart(t *testing.T) {
 	})
 	if err != nil || model != want {
 		t.Fatalf("get or start returned model %v and error %v, want the successful model", model, err)
+	}
+}
+
+func TestCollectionGenerationGuardrailFixtureConcurrentRead(t *testing.T) {
+	var fixture collectionGenerationGuardrailFixture
+	want := &generationfixture.Model{URL: "http://fixture.tenant.svc:8000/v1"}
+
+	var workers sync.WaitGroup
+	workers.Go(func() {
+		if _, err := fixture.getOrStart(func() (*generationfixture.Model, error) {
+			return want, nil
+		}); err != nil {
+			t.Error(err)
+		}
+	})
+	workers.Go(func() {
+		if model := fixture.currentModel(); model != nil && model != want {
+			t.Errorf("read an unexpected fixture: %v", model)
+		}
+	})
+	workers.Wait()
+	if fixture.currentModel() != want {
+		t.Error("the started fixture was not available to readers")
 	}
 }

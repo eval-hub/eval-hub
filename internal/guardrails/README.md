@@ -35,9 +35,9 @@ It requests the input rails for a `user` message or the output rails for an
 `assistant` message.
 
 EvalHub accepts `passed` only when the response echoes the submitted text
-exactly and names no blocking rail. A valid `blocked` response naming a
-configured rail for the requested direction maps to its safe rejection
-category, even when NeMo returns refusal text in place of the submitted text.
+exactly and names no blocking rail. A `blocked` response must return nonempty
+content and name a configured rail for the requested direction. The content
+may be refusal text. EvalHub maps the rail to its safe rejection category.
 EvalHub treats `modified` responses and decisions that fail these checks as
 unavailable. The sidecar returns only the safe decision to the worker.
 [NeMo checks handler](https://github.com/trustyai-explainability/NeMo-Guardrails/blob/d18a611cf38887618af2864f226d9c876038c078/nemoguardrails/server/api.py#L919)

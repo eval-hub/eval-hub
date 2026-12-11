@@ -89,10 +89,12 @@ func runFeatureSuite() (status int) {
 
 	opts.DefaultContext = ctx
 	defer func() {
-		if apiFeat != nil && apiFeat.generationGuardrailFixture.model != nil {
-			if err := apiFeat.generationGuardrailFixture.model.Close(context.WithoutCancel(ctx)); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				status = 1
+		if apiFeat != nil {
+			if model := apiFeat.generationGuardrailFixture.currentModel(); model != nil {
+				if err := model.Close(context.WithoutCancel(ctx)); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					status = 1
+				}
 			}
 		}
 		if ctx.Err() != nil {

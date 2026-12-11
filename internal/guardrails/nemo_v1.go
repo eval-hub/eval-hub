@@ -44,7 +44,7 @@ func CheckNeMo(ctx context.Context, client *http.Client, endpoint, token string,
 		return Decision{}, err
 	}
 	// Collection generation only requests input and output rails.
-	if result.Content == nil || len(result.ToolViolations) != 0 {
+	if result.Content == nil || *result.Content == "" || len(result.ToolViolations) != 0 {
 		return Decision{}, ErrUnavailable
 	}
 	switch result.Status {
