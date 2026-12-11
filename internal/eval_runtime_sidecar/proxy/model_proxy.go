@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -535,6 +536,11 @@ func (t *retryRoundTripper) forwardOnce(req *http.Request, deadline time.Time) (
 	resp, err := t.inner.RoundTrip(req.WithContext(ctx))
 	close(watchDone)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.logger.Warn("forward deadline exceeded", "request_id", getOrCreateRequestID(req), "error", err)
+			cancel()
+			return nil, errors.Join(context.DeadlineExceeded, err)
+		}
 		cancel()
 		return nil, err
 	}
