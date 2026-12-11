@@ -11,7 +11,7 @@ flowchart TB
         PS["Platform sandbox service<br/>tenant workspace, templates, credential and provider bindings, job identity"]
         IDP["OIDC issuer / token broker<br/>required audience, stable subject, array role claim"]
         GW["OpenShell gateway + Kubernetes driver<br/>authenticated TLS and workspace RBAC"]
-        ADM["Sandbox namespace guardrails and admission<br/>ownership, quota, storage, Kueue"]
+        ADM["Sandbox namespace guardrails and admission<br/>ownership, quota, storage<br/>(Kueue adapter: Phase 2)"]
         INT["Fail-closed gateway interceptor<br/>effective profile and policy on every operation"]
         ASC["Agent Sandbox controller<br/>only it and the driver administer the namespace"]
         LC["Sandbox lifecycle controller and TTL sweeper<br/>expiry, orphan records, bounded retry"]

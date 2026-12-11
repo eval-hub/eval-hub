@@ -27,7 +27,7 @@ flowchart TB
     subgraph NP["New: platform module, or EvalHub-owned gateway option"]
         PROV["Platform sandbox service<br/>provisioning API<br/>workspaces, templates,<br/>bindings, membership"]
         INT["Fail-closed interceptor<br/>profile and policy on<br/>every operation"]
-        ADM["Admission and guardrail<br/>controller<br/>namespace, quota, Kueue"]
+        ADM["Admission and guardrail<br/>controller<br/>namespace, quota, guardrails<br/>(Kueue adapter: Phase 2)"]
         SWEEP["Lifecycle controller<br/>and TTL sweeper<br/>expiry, orphan records"]
         PROV -->|workspace and bindings| GW
         SWEEP -->|expire and reconcile| GW
