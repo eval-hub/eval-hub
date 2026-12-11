@@ -687,6 +687,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I fetch the MLflow artifact "([^"]*)" for run "([^"]*)"$`, tc.iFetchMLflowArtifact)
 	ctx.Step(`^I list MLflow artifacts for run "([^"]*)"$`, tc.iListMLflowArtifactsForRun)
 	ctx.Step(`^the MLflow run should contain artifact "([^"]*)"$`, tc.theMLflowRunShouldContainArtifact)
+	ctx.Step(`^on connected clusters the MLflow run "([^"]*)" should contain a downloadable artifact "([^"]*)"$`, tc.theConnectedMLflowRunShouldContainDownloadableArtifact)
 	ctx.Step(`^the MLflow run should not contain artifact "([^"]*)"$`, tc.theMLflowRunShouldNotContainArtifact)
 	ctx.Step(`^the MLflow run should contain a JSON artifact whose path contains "([^"]*)"$`, tc.theMLflowRunShouldContainJSONArtifactWithPathFragment)
 	ctx.Step(`^I fetch the MLflow JSON artifact whose path contains "([^"]*)" for run "([^"]*)"$`, tc.iFetchMLflowJSONArtifactWithPathFragment)
