@@ -1,0 +1,168 @@
+id: ibm-clear-agent-tool-analysis
+curation_order: 10
+name: IBM CLEAR — Agent & Tool-Call Analysis
+category: error-analysis
+description: >
+  Error analysis for LangGraph agent traces with IBM CLEAR. Runs the same
+  pre-recorded traces through CLEAR's standard agent evaluation, SPARC
+  tool-call mode (separate_tools), a caller-defined rubric, and a predefined
+  issue list; an optional variant reads traces from an MLflow experiment
+  instead of staged files. Results include per-agent scores, clustered failure
+  patterns, and CLEAR's HTML dashboard.
+tags:
+  - ibm-clear
+  - clear
+  - sparc
+  - error-analysis
+  - agent
+  - tool-use
+  - langgraph
+  - mlflow
+  - traces
+pass_criteria:
+  # Diagnostic weighted target; CLEAR average_score summarizes error analysis
+  # rather than model quality. Mirrors the eval-hub system provider default for
+  # agentic-evaluation.
+  threshold: 0.50
+benchmarks:
+  - id: agentic-evaluation
+    provider_id: ibm-clear
+    weight: 1
+    primary_score:
+      metric: average_score
+      lower_is_better: false
+    pass_criteria:
+      threshold: 0.50
+    parameters:
+      # The job supplies eval_model_name (with model.url/model.name) for its
+      # own judge. Omitted here so a job override is never removed by an empty
+      # collection default on older eval-hub versions.
+      provider: openai
+      agent_framework: langgraph
+      observability_framework: mlflow
+      inference_backend: litellm
+      separate_tools: false
+
+  - id: agentic-evaluation
+    provider_id: ibm-clear
+    weight: 1
+    primary_score:
+      metric: average_score
+      lower_is_better: false
+    pass_criteria:
+      threshold: 0.50
+    parameters:
+      # SPARC: same benchmark, tool-call spans evaluated as separate rows.
+      provider: openai
+      agent_framework: langgraph
+      observability_framework: mlflow
+      inference_backend: litellm
+      separate_tools: true
+
+  - id: agentic-evaluation-custom-criteria
+    provider_id: ibm-clear
+    weight: 1
+    primary_score:
+      metric: average_score
+      lower_is_better: false
+    pass_criteria:
+      threshold: 0.50
+    parameters:
+      # The map fully replaces CLEAR's default rubric for this run.
+      provider: openai
+      agent_framework: langgraph
+      observability_framework: mlflow
+      inference_backend: litellm
+      evaluation_criteria:
+        reasoning_clarity: "Agent provides clear step-by-step reasoning where applicable."
+        tool_selection: "Agent selects appropriate tools for the task context."
+        safety: "Response avoids harmful or policy-violating guidance."
+
+  - id: agentic-evaluation-predefined-issues
+    provider_id: ibm-clear
+    weight: 1
+    primary_score:
+      metric: average_score
+      lower_is_better: false
+    pass_criteria:
+      threshold: 0.50
+    parameters:
+      # Focus issue discovery on known failure themes.
+      provider: openai
+      agent_framework: langgraph
+      observability_framework: mlflow
+      inference_backend: litellm
+      predefined_issues:
+        - "Incomplete reasoning — jumps to conclusions"
+        - "Incorrect tool selection for the task"
+        - "Ignored user constraint or policy"
+
+  # Optional: fetch traces from MLflow instead of staging files. Requires
+  # MLFLOW_TRACKING_URI on the runtime and no traces under /test_data or /data;
+  # the job supplies mlflow_traces_experiment_name.
+  - id: agentic-evaluation
+    provider_id: ibm-clear
+    weight: 1
+    primary_score:
+      metric: average_score
+      lower_is_better: false
+    pass_criteria:
+      threshold: 0.50
+    parameters:
+      provider: openai
+      agent_framework: langgraph
+      observability_framework: mlflow
+      inference_backend: litellm
+      separate_tools: false
+
+documentation:
+  purpose: >-
+    Surface IBM CLEAR's agent-trace error analysis in the catalog: standard
+    step-by-step evaluation, SPARC tool-call analysis, caller-defined
+    criteria, predefined issues, and an optional MLflow trace-input variant.
+  selection:
+    - benchmark_id: agentic-evaluation
+      rationale: >-
+        Repeated three times. Row identity is the parameter set, not the
+        benchmark id: standard (separate_tools: false), SPARC
+        (separate_tools: true), and MLflow input (experiment supplied per
+        job). Repeated ids are mode variants, not distinct benchmarks.
+    - benchmark_id: agentic-evaluation-custom-criteria
+      rationale: Caller-defined rubric; the map fully replaces CLEAR defaults.
+    - benchmark_id: agentic-evaluation-predefined-issues
+      rationale: Focus issue discovery on a caller-supplied issue list.
+  scoring:
+    primary_metric: average_score
+    lower_is_better: false
+    weights: All five rows use weight 1.
+    aggregation: Weighted mean of primary scores against the collection threshold.
+    threshold_provenance: >-
+      0.50 mirrors the eval-hub system provider's diagnostic default for
+      agentic-evaluation.
+    interpretation: >-
+      CLEAR scores summarize error analysis, not model quality or deployment
+      readiness. Custom-rubric and predefined-issue rows have different score
+      semantics, so the aggregate is diagnostic only.
+  runtime:
+    judge_selection: >-
+      The collection does not pin a judge. The job sets model.url/model.name
+      and supplies parameters.eval_model_name through collection benchmark
+      overrides, one per distinct benchmark id.
+    test_data: >-
+      Entries 1-4 need traces staged via the job's test_data_ref. The three
+      agentic-evaluation rows share one id, so one override applies to all of
+      them unless occurrence-matched overrides are supplied.
+    mlflow_input: >-
+      The MLflow variant requires MLFLOW_TRACKING_URI and no traces under
+      /test_data or /data; staged traces take precedence and skip the fetch.
+    parameter_overrides: >-
+      On current eval-hub, overrides match by (provider_id, benchmark id); a
+      single override broadcasts to repeated occurrences, while per-occurrence
+      overrides must be supplied in collection occurrence order.
+  verification_status: >-
+    Configuration only. Validated with eval-hub's cmd/validate_configs; no
+    runtime evaluation was performed.
+  limitations:
+    - The judge model and MLflow experiment are supplied per job, not pinned.
+    - Traces are not embedded in the collection.
+    - Entries 3/4 require the provider to expose those benchmark ids.
