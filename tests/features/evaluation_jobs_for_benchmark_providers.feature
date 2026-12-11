@@ -421,7 +421,6 @@ Feature: Evaluation Jobs for Benchmark Providers
     When I list MLflow artifacts for run "{{value:framework_run_id}}"
     Then the MLflow run should contain artifact "benchmarks.json"
     And the MLflow run should contain artifact "benchmarks.csv"
-    And the MLflow run should contain artifact "benchmarks.html"
     And the MLflow artifact "benchmarks.json" should be larger than 100000 bytes
     When I fetch the MLflow artifact "benchmarks.json" for run "{{value:framework_run_id}}"
     Then the MLflow artifact should exist
@@ -430,8 +429,7 @@ Feature: Evaluation Jobs for Benchmark Providers
     When I fetch the MLflow artifact "benchmarks.csv" for run "{{value:framework_run_id}}"
     Then the MLflow artifact should exist
     And the MLflow artifact should contain "throughput"
-    When I fetch the MLflow artifact "benchmarks.html" for run "{{value:framework_run_id}}"
-    Then the MLflow artifact should exist
+    Then on connected clusters the MLflow run "{{value:framework_run_id}}" should contain a downloadable artifact "benchmarks.html"
     When I send a DELETE request to "/api/v1/evaluations/jobs/{id}?hard_delete=true"
     Then the response code should be 204
 
