@@ -147,8 +147,8 @@ func TestDeploymentManifestAdapterSelection(t *testing.T) {
 }
 
 func TestSelectedAdapterProviderMappingsCoverSupportedAdapters(t *testing.T) {
-	if len(selectedAdapterProviders) != 6 {
-		t.Fatalf("selected adapter provider mappings = %d, want 6", len(selectedAdapterProviders))
+	if len(selectedAdapterProviders) != 7 {
+		t.Fatalf("selected adapter provider mappings = %d, want 7", len(selectedAdapterProviders))
 	}
 	seen := make(map[string]struct{}, len(selectedAdapterProviders))
 	for _, mapping := range selectedAdapterProviders {

@@ -30,6 +30,7 @@ var selectedAdapterProviders = []selectedAdapterProvider{
 	{adapterID: "ruler", providerID: "ruler"},
 	{adapterID: "ifbench", providerID: "ifbench"},
 	{adapterID: "followbench", providerID: "followbench"},
+	{adapterID: "ibm-clear", providerID: "ibm-clear"},
 }
 
 // TestDevDeploySelectedAdapterProviderImages verifies that every adapter
