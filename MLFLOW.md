@@ -2,6 +2,41 @@
 
 Concise guide for configuring MLFlow integration and understanding experiment tracking in the Eval Hub.
 
+## MLflow Versions for RHOAI Releases
+
+EvalHub is tested against the MLflow versions shipped with Red Hat OpenShift AI (RHOAI). Badges below are sourced from [`red-hat-data-services/mlflow-operator/config/component_metadata.yaml`](https://github.com/red-hat-data-services/mlflow-operator) on each RHOAI release branch (click a badge to view its source).
+
+<!-- mlflow-badges:start -->
+[![rhoai-3.4](https://img.shields.io/badge/rhoai--3.4-v3.10.1-0194E2)](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.4/config/component_metadata.yaml)
+<br>
+[![rhoai-3.5-ea.1](https://img.shields.io/badge/rhoai--3.5--ea.1-v3.12.0-0194E2)](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.5-ea.1/config/component_metadata.yaml)
+[![rhoai-3.5-ea.2](https://img.shields.io/badge/rhoai--3.5--ea.2-v3.13.0-0194E2)](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.5-ea.2/config/component_metadata.yaml)
+[![rhoai-3.5](https://img.shields.io/badge/rhoai--3.5-v3.14.0-0194E2)](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.5/config/component_metadata.yaml)
+<br>
+[![rhoai-3.6-ea.1](https://img.shields.io/badge/rhoai--3.6--ea.1-v3.14.0-0194E2)](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.6-ea.1/config/component_metadata.yaml)
+[![rhoai-3.6-ea.2](https://img.shields.io/badge/rhoai--3.6--ea.2-v3.15.2-0194E2)](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.6-ea.2/config/component_metadata.yaml)
+[![rhoai-3.6](https://img.shields.io/badge/rhoai--3.6-v3.17.0-0194E2)](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.6/config/component_metadata.yaml)
+<br>
+[![rhoai-3.7-ea.1](https://img.shields.io/badge/rhoai--3.7--ea.1-v3.17.0-0194E2)](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.7-ea.1/config/component_metadata.yaml)
+[![rhoai-3.7](https://img.shields.io/badge/rhoai--3.7-v3.17.0-0194E2)](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.7/config/component_metadata.yaml)
+<!-- mlflow-badges:end -->
+
+<!-- mlflow-table:start -->
+| RHOAI Release | MLflow Version | Source Branch |
+|---------------|----------------|---------------|
+| 3.4           | v3.10.1        | [`rhoai-3.4`](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.4/config/component_metadata.yaml) |
+| 3.5-ea.1      | v3.12.0        | [`rhoai-3.5-ea.1`](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.5-ea.1/config/component_metadata.yaml) |
+| 3.5-ea.2      | v3.13.0        | [`rhoai-3.5-ea.2`](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.5-ea.2/config/component_metadata.yaml) |
+| 3.5           | v3.14.0        | [`rhoai-3.5`](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.5/config/component_metadata.yaml) |
+| 3.6-ea.1      | v3.14.0        | [`rhoai-3.6-ea.1`](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.6-ea.1/config/component_metadata.yaml) |
+| 3.6-ea.2      | v3.15.2        | [`rhoai-3.6-ea.2`](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.6-ea.2/config/component_metadata.yaml) |
+| 3.6           | v3.17.0        | [`rhoai-3.6`](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.6/config/component_metadata.yaml) |
+| 3.7-ea.1      | v3.17.0        | [`rhoai-3.7-ea.1`](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.7-ea.1/config/component_metadata.yaml) |
+| 3.7           | v3.17.0        | [`rhoai-3.7`](https://github.com/red-hat-data-services/mlflow-operator/blob/rhoai-3.7/config/component_metadata.yaml) |
+<!-- mlflow-table:end -->
+
+> **Note:** `rhoai-3.6-ea.1` and `rhoai-3.5` both shipped `v3.14.0`; `rhoai-3.6`, `rhoai-3.7-ea.1`, and `rhoai-3.7` all currently ship `v3.17.0`.
+
 ## Configuration
 
 ### Environment Variables

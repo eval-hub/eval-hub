@@ -1,0 +1,137 @@
+name: Update MLflow badges
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/update-mlflow-badge.yml
+
+permissions:
+  contents: write
+
+jobs:
+  update-badge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Update MLFLOW.md badges and table
+        run: |
+          pip install pyyaml --quiet
+          python3 <<'PY'
+          import re
+          import urllib.request
+          from pathlib import Path
+
+          import yaml
+
+          # Insert "" between branch names to start a new row of badges.
+          # Keep in sync with MLFLOW.md table.
+          branches = ["rhoai-3.4", "", "rhoai-3.5-ea.1", "rhoai-3.5-ea.2", "rhoai-3.5", "", "rhoai-3.6-ea.1", "rhoai-3.6-ea.2", "rhoai-3.6", "", "rhoai-3.7-ea.1", "rhoai-3.7"]
+
+          badge_lines = []
+          versions = {}
+
+          for branch in branches:
+              if branch == "":
+                  badge_lines.append("<br>")
+                  continue
+
+              url = (
+                  "https://raw.githubusercontent.com/red-hat-data-services/mlflow-operator/"
+                  f"{branch}/config/component_metadata.yaml"
+              )
+              with urllib.request.urlopen(url) as response:
+                  data = yaml.safe_load(response.read().decode())
+
+              version = next(
+                  release["version"]
+                  for release in data["releases"]
+                  if release["name"] == "MLflow"
+              )
+              versions[branch] = version
+
+              label = branch.replace("-", "--")
+              badge_url = f"https://img.shields.io/badge/{label}-{version}-0194E2"
+              yaml_url = (
+                  "https://github.com/red-hat-data-services/mlflow-operator/blob/"
+                  f"{branch}/config/component_metadata.yaml"
+              )
+              badge_lines.append(f"[![{branch}]({badge_url})]({yaml_url})")
+              print(f"{branch}: {version}")
+
+          # Update badges block in MLFLOW.md
+          mlflow_md = Path("MLFLOW.md")
+          content = mlflow_md.read_text()
+
+          badges_replacement = (
+              "<!-- mlflow-badges:start -->\n"
+              + "\n".join(badge_lines)
+              + "\n<!-- mlflow-badges:end -->"
+          )
+          updated = re.sub(
+              r"<!-- mlflow-badges:start -->.*?<!-- mlflow-badges:end -->",
+              badges_replacement,
+              content,
+              count=1,
+              flags=re.DOTALL,
+          )
+
+          # Build and update table block
+          table_header = "| RHOAI Release | MLflow Version | Source Branch |"
+          table_separator = "|---------------|----------------|---------------|"
+          table_rows = [table_header, table_separator]
+          for branch in [b for b in branches if b != ""]:
+              version = versions[branch]
+              display = branch.removeprefix("rhoai-")
+              yaml_url = (
+                  f"https://github.com/red-hat-data-services/mlflow-operator/blob/{branch}/config/component_metadata.yaml"
+              )
+              table_rows.append(f"| {display} | {version} | [`{branch}`]({yaml_url}) |")
+
+          table_replacement = (
+              "<!-- mlflow-table:start -->\n"
+              + "\n".join(table_rows)
+              + "\n<!-- mlflow-table:end -->"
+          )
+
+          # Replace table if markers exist, otherwise warn
+          if "<!-- mlflow-table:start -->" in updated and "<!-- mlflow-table:end -->" in updated:
+              updated = re.sub(
+                  r"<!-- mlflow-table:start -->.*?<!-- mlflow-table:end -->",
+                  table_replacement,
+                  updated,
+                  count=1,
+                  flags=re.DOTALL,
+              )
+          else:
+              print("WARNING: mlflow-table markers not found in MLFLOW.md, skipping table update")
+
+          mlflow_md.write_text(updated)
+          PY
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add MLFLOW.md
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore: update MLflow version badges"
+            git push
+          fi
