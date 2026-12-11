@@ -32,105 +32,6 @@ type message struct {
 	Content string `json:"content"`
 }
 
-type railStatus struct {
-	Status string `json:"status"`
-}
-
-type messageDecision struct {
-	Index *int                  `json:"index"`
-	Role  string                `json:"role"`
-	Rails map[string]railStatus `json:"rails"`
-}
-
-type nemoData struct {
-	Log struct {
-		ActivatedRails []string           `json:"activated_rails"`
-		Stats          map[string]float64 `json:"stats"`
-	} `json:"log"`
-}
-
-type nemoDecision struct {
-	Status    string                `json:"status"`
-	Aggregate map[string]railStatus `json:"rails_status"`
-	Messages  []messageDecision     `json:"messages"`
-	Data      *nemoData             `json:"guardrails_data"`
-}
-
-// CheckNeMo evaluates a single direction using the supported NeMo contract.
-// The service selects its configured policy by message role. The model field is
-// a constant for NeMo logging and does not identify the caller's generator.
-func CheckNeMo(ctx context.Context, client *http.Client, endpoint, token string, policy Policy, check Check) (Decision, error) {
-	if !check.Valid() || check.PolicyVersion != policy.Version || token == "" {
-		return Decision{}, ErrUnavailable
-	}
-	request := struct {
-		Model    string    `json:"model"`
-		Messages []message `json:"messages"`
-	}{"evalhub-collection-generation", []message{{Role: check.Role, Content: check.Text}}}
-	var result nemoDecision
-	if err := post(ctx, client, endpoint, token, request, &result); err != nil {
-		return Decision{}, err
-	}
-	return result.decision(policy.rails(check.Role), check.Role)
-}
-
-func (r nemoDecision) decision(required []rail, role string) (Decision, error) {
-	if r.Status != "success" && r.Status != "blocked" || len(r.Messages) != 1 {
-		return Decision{}, ErrUnavailable
-	}
-	m := r.Messages[0]
-	if m.Index == nil || *m.Index != 0 || m.Role != role || len(m.Rails) != len(r.Aggregate) {
-		return Decision{}, ErrUnavailable
-	}
-	categoryByRail := make(map[string]string, len(required))
-	for _, check := range required {
-		categoryByRail[check.name] = check.category
-	}
-	hasBlockedRail := false
-	for name, result := range m.Rails {
-		_, allowed := categoryByRail[name]
-		if !allowed || (result.Status != "success" && result.Status != "blocked") || r.Aggregate[name] != result {
-			return Decision{}, ErrUnavailable
-		}
-		if result.Status == "blocked" {
-			hasBlockedRail = true
-		}
-	}
-	activatedCategory := ""
-	if r.Data != nil {
-		for index, name := range r.Data.Log.ActivatedRails {
-			category, known := categoryByRail[name]
-			if !known || m.Rails[name].Status != "blocked" {
-				return Decision{}, ErrUnavailable
-			}
-			if index == 0 {
-				activatedCategory = category
-			}
-		}
-	}
-	if r.Status == "blocked" {
-		// NeMo preserves the order of activated stop rails. Use the first one
-		// when present because the policy's execution order belongs to the
-		// configured service and may differ from EvalHub's rail list. Older or
-		// reduced responses may omit activation details; in that case use the
-		// first blocked rail in EvalHub's stable policy order. The block itself
-		// remains a rejection in either case.
-		if activatedCategory != "" {
-			return Decision{Category: activatedCategory}, nil
-		}
-		for _, check := range required {
-			if m.Rails[check.name].Status == "blocked" {
-				return Decision{Category: check.category}, nil
-			}
-		}
-		return Decision{}, ErrUnavailable
-	}
-	if hasBlockedRail || len(m.Rails) != len(required) {
-		return Decision{}, ErrUnavailable
-	}
-	return Decision{}, nil
-}
-
 // CheckSidecar calls the pod-local route, which evaluates the authenticated
 // upstream decision and never returns NeMo's response body to the worker.
 func CheckSidecar(ctx context.Context, client *http.Client, endpoint string, check Check) (Decision, error) {
@@ -140,7 +41,7 @@ func CheckSidecar(ctx context.Context, client *http.Client, endpoint string, che
 	var result struct {
 		Category *string `json:"category"`
 	}
-	if err := post(ctx, client, endpoint, "", check, &result); err != nil {
+	if err := post(ctx, client, endpoint, "", check, &result, MaxResponseBytes); err != nil {
 		return Decision{}, err
 	}
 	if result.Category == nil || (*result.Category != "" && !ValidRejection(check.Role, *result.Category)) {
@@ -157,7 +58,7 @@ func DecodeCheck(r io.Reader) (Check, error) {
 	return check, nil
 }
 
-func post(ctx context.Context, client *http.Client, endpoint, token string, payload, result any) error {
+func post(ctx context.Context, client *http.Client, endpoint, token string, payload, result any, responseLimit int64) error {
 	body, err := json.Marshal(payload)
 	if err != nil || len(body) > MaxRequestBytes {
 		return ErrUnavailable
@@ -178,7 +79,7 @@ func post(ctx context.Context, client *http.Client, endpoint, token string, payl
 	if res.StatusCode != http.StatusOK {
 		return ErrUnavailable
 	}
-	return decode(res.Body, MaxResponseBytes, result)
+	return decode(res.Body, responseLimit, result)
 }
 
 func decode(r io.Reader, limit int64, dst any) error {
@@ -186,8 +87,7 @@ func decode(r io.Reader, limit int64, dst any) error {
 	if err != nil || int64(len(body)) > limit {
 		return ErrUnavailable
 	}
-	// The accepted schema has no replacement text or rewrite fields. Unknown
-	// response fields and duplicate keys cannot establish a blocking-only pass.
+	// Unknown fields and duplicate keys cannot establish a blocking-only pass.
 	if err := jsonv2.Unmarshal(body, dst, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return ErrUnavailable
 	}

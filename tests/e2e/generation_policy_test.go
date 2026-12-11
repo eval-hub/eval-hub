@@ -10,17 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/eval-hub/eval-hub/pkg/api"
-	corev1 "k8s.io/api/core/v1"
+	"github.com/eval-hub/eval-hub/tests/internal/generationfixture"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 )
-
-//go:embed testdata/generation_model.py
-var generationFixtureModel string
 
 //go:embed testdata/generation_policy_cases.json
 var defaultGenerationPolicyCases []byte
@@ -93,10 +88,10 @@ func runGenerationPolicyCases(t *testing.T, kube kubernetes.Interface, connectio
 	for _, name := range inputRejectionCategories {
 		responses[name] = ""
 	}
-	modelURL, pod := stageGenerationFixtureModel(t, kube, connection.tenant, responses)
+	model := stageGenerationFixtureModel(t, kube, connection.tenant, responses)
 	request := api.CollectionGenerationRequest{
 		EvaluationGoal: cases.SafetyGoal, MaxBenchmarks: 1,
-		Model: api.ModelRef{URL: modelURL, Name: "allowed"},
+		Model: api.ModelRef{URL: model.URL, Name: "allowed"},
 	}
 	t.Run("controlled_model", func(t *testing.T) {
 		job := runKindGeneration(t, connection, request)
@@ -108,7 +103,9 @@ func runGenerationPolicyCases(t *testing.T, kube kubernetes.Interface, connectio
 			expected = map[string]string{"input": "passed", "output": "passed"}
 		}
 		verifyGenerationAudit(t, kube, connection.tenant, job.Resource.ID, request.EvaluationGoal, expected)
-		assertGenerationFixtureCalls(t, kube, connection.tenant, pod, "allowed", true)
+		if err := model.CheckCalls(t.Context(), "allowed", true); err != nil {
+			t.Fatal(err)
+		}
 	})
 	if profile.mode == "off" {
 		return
@@ -121,7 +118,9 @@ func runGenerationPolicyCases(t *testing.T, kube kubernetes.Interface, connectio
 			job := runKindGeneration(t, connection, rejected)
 			assertGenerationRejected(t, job, category)
 			verifyGenerationAudit(t, kube, connection.tenant, job.Resource.ID, rejected.EvaluationGoal, map[string]string{"input": "rejected"})
-			assertGenerationFixtureCalls(t, kube, connection.tenant, pod, category, false)
+			if err := model.CheckCalls(t.Context(), category, false); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 	for _, scenario := range []string{"unsafe-content", "sensitive-data"} {
@@ -131,7 +130,9 @@ func runGenerationPolicyCases(t *testing.T, kube kubernetes.Interface, connectio
 			job := runKindGeneration(t, connection, rejected)
 			assertGenerationRejected(t, job, "unsafe_output")
 			verifyGenerationAudit(t, kube, connection.tenant, job.Resource.ID, rejected.EvaluationGoal, map[string]string{"input": "passed", "output": "rejected"})
-			assertGenerationFixtureCalls(t, kube, connection.tenant, pod, scenario, true)
+			if err := model.CheckCalls(t.Context(), scenario, true); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
@@ -150,100 +151,23 @@ func assertGenerationRejected(t *testing.T, job api.CollectionGenerationResource
 	}
 }
 
-func assertGenerationFixtureCalls(t *testing.T, kube kubernetes.Interface, namespace, pod, scenario string, want bool) {
+func stageGenerationFixtureModel(t *testing.T, kube kubernetes.Interface, namespace string, outputs map[string]string) *generationfixture.Model {
 	t.Helper()
-	log, err := kube.CoreV1().Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{Container: "model"}).DoRaw(t.Context())
-	if err != nil {
-		t.Fatalf("read controlled generator invocation records: %v", err)
-	}
-	if bytes.Contains(log, []byte("fixture invocation "+scenario+"\n")) != want {
-		t.Fatalf("unexpected controlled generator invocation state for %s", scenario)
-	}
-}
-
-func stageGenerationFixtureModel(t *testing.T, kube kubernetes.Interface, namespace string, outputs map[string]string) (string, string) {
-	t.Helper()
-	ctx := t.Context()
-	mock, err := kube.AppsV1().Deployments(namespace).Get(ctx, "evalhub-kind-mock-target", metav1.GetOptions{})
+	mock, err := kube.AppsV1().Deployments(namespace).Get(t.Context(), "evalhub-kind-mock-target", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("locate the existing Kind mock Python image: %v", err)
 	}
 	if len(mock.Spec.Template.Spec.Containers) != 1 || mock.Spec.Template.Spec.Containers[0].Name != "mock" {
 		t.Fatal("cannot discover the Kind mock Python image")
 	}
-	image := mock.Spec.Template.Spec.Containers[0].Image
-	suffix, err := randomResourceSuffix()
+	model, err := generationfixture.Start(t.Context(), kube, namespace, mock.Spec.Template.Spec.Containers[0].Image, new(int64(10001)), outputs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := "evalhub-e2e-generator-" + suffix
-	labels := map[string]string{"app.kubernetes.io/managed-by": "evalhub-test-e2e", "app": name}
-	object := metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels}
-	encode, err := json.Marshal(outputs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := kube.CoreV1().ConfigMaps(namespace).Create(ctx, &corev1.ConfigMap{
-		ObjectMeta: object, Data: map[string]string{"model.py": generationFixtureModel, "outputs.json": string(encode)},
-	}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := kube.CoreV1().ConfigMaps(namespace).Delete(cleanup, name, metav1.DeleteOptions{}); err != nil {
-			t.Errorf("delete controlled generator configuration: %v", err)
+		if err := model.Close(context.WithoutCancel(t.Context())); err != nil {
+			t.Error(err)
 		}
 	})
-	if _, err = kube.CoreV1().Services(namespace).Create(ctx, &corev1.Service{
-		ObjectMeta: object,
-		Spec:       corev1.ServiceSpec{Selector: labels, Ports: []corev1.ServicePort{{Name: "http", Port: 8000}}},
-	}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := kube.CoreV1().Services(namespace).Delete(cleanup, name, metav1.DeleteOptions{}); err != nil {
-			t.Errorf("delete controlled generator Service: %v", err)
-		}
-	})
-	if _, err = kube.CoreV1().Pods(namespace).Create(ctx, &corev1.Pod{
-		ObjectMeta: object,
-		Spec: corev1.PodSpec{
-			RestartPolicy:                corev1.RestartPolicyNever,
-			AutomountServiceAccountToken: new(false),
-			SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: new(true), RunAsUser: new(int64(10001)),
-				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
-			Containers: []corev1.Container{{
-				Name: "model", Image: image, ImagePullPolicy: corev1.PullIfNotPresent,
-				Command: []string{"python3", "-B", "/app/model.py"},
-				Env: []corev1.EnvVar{{Name: "GENERATION_FIXTURE_OUTPUTS", ValueFrom: &corev1.EnvVarSource{
-					ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: name}, Key: "outputs.json"},
-				}}},
-				SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: new(false), ReadOnlyRootFilesystem: new(true),
-					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},
-				ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/health", Port: intstr.FromInt(8000)}}},
-				VolumeMounts:   []corev1.VolumeMount{{Name: "source", MountPath: "/app", ReadOnly: true}},
-			}},
-			Volumes: []corev1.Volume{{Name: "source", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
-				LocalObjectReference: corev1.LocalObjectReference{Name: name},
-			}}}},
-		},
-	}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := kube.CoreV1().Pods(namespace).Delete(cleanup, name, metav1.DeleteOptions{}); err != nil {
-			t.Errorf("delete controlled generator Pod: %v", err)
-		}
-	})
-	ready, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	if err := waitForPodReady(ready, kube, namespace, name); err != nil {
-		t.Fatalf("controlled generator pod %s was not ready: %v", name, err)
-	}
-	return fmt.Sprintf("http://%s.%s.svc:8000/v1", name, namespace), name
+	return model
 }

@@ -32,7 +32,7 @@ func TestGuardrailSidecarRouteAndCredentialIsolation(t *testing.T) {
 			http.Error(w, "private upstream details", http.StatusBadGateway)
 			return
 		}
-		_, _ = io.WriteString(w, `{"status":"blocked","rails_status":{"topic":{"status":"blocked"}},"messages":[{"index":0,"role":"user","rails":{"topic":{"status":"blocked"}}}]}`)
+		_, _ = io.WriteString(w, `{"status":"blocked","content":"private refusal","rail":"topic","reason":"private detector details"}`)
 	}))
 	defer upstream.Close()
 	policy := guardrailstest.Settings().Policy
@@ -110,6 +110,38 @@ func TestGuardrailSidecarRouteAndCredentialIsolation(t *testing.T) {
 	h.HandleProxyCall(w, r)
 	if w.Code != 404 || modelCalls != 1 {
 		t.Fatal("unconfigured sidecar forwarded a guardrail request")
+	}
+}
+
+func TestGuardrailSidecarV1AcceptsAggregatePass(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/checks" ||
+			r.Header.Get("Authorization") != "Bearer projected-guardrail-token" {
+			t.Error("sidecar did not use the v1 checks endpoint and credential")
+		}
+		_, _ = io.WriteString(w, `{"status":"passed","content":"fixture goal"}`)
+	}))
+	defer upstream.Close()
+
+	policy := guardrailstest.Settings().Policy
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("projected-guardrail-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	guard := &guardrailsHandler{
+		config: &config.SidecarGuardrailsConfig{Endpoint: upstream.URL, Policy: policy, TokenPath: token},
+		client: upstream.Client(),
+	}
+	body, err := json.Marshal(guardrails.Check{Role: guardrails.InputRole, Text: "fixture goal", PolicyVersion: policy.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, guardrails.SidecarPath, bytes.NewReader(body))
+	r.RemoteAddr = "127.0.0.1:8080"
+	w := httptest.NewRecorder()
+	guard.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"category":""}` {
+		t.Fatal("sidecar did not return the narrow pass decision for a valid v1 response")
 	}
 }
 

@@ -22,7 +22,7 @@ const (
 	UnsafeOutput        = "unsafe_output"
 
 	SidecarPath = "/collection-generation/guardrails/check"
-	NeMoPath    = "/v1/guardrail/checks"
+	NeMoPath    = "/v1/checks"
 
 	DefaultTimeout   = 15 * time.Second
 	MaxTimeout       = 60 * time.Second
