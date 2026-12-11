@@ -54,9 +54,10 @@ type curatedBenchmarkCase struct {
 	occurrence   int
 }
 
-// This is the intentional smoke matrix for the nine curated collections. Keep
+// This is the intentional smoke matrix for the ten curated collections. Keep
 // duplicate provider/benchmark rows distinct by occurrence (Tool Use has two
-// separate BFCL rows with different category lists).
+// separate BFCL rows with different category lists; IBM CLEAR has five
+// agentic-evaluation rows with distinct Parameters).
 var curatedBenchmarkMatrix = []curatedBenchmarkCase{
 	{collectionID: "coding-v1", providerID: "lighteval", benchmarkID: "lcb:codegeneration_v6"},
 	{collectionID: "document-understanding-v1", providerID: "ruler", benchmarkID: "common-words-extraction"},
@@ -81,11 +82,16 @@ var curatedBenchmarkMatrix = []curatedBenchmarkCase{
 	{collectionID: "tool-use-v1", providerID: "inspect", benchmarkID: "inspect/bfcl", occurrence: 1},
 	{collectionID: "trustworthiness-v1", providerID: "inspect", benchmarkID: "inspect/cyberseceval-2-pi"},
 	{collectionID: "trustworthiness-v1", providerID: "lm_evaluation_harness", benchmarkID: "truthfulqa_mc1"},
+	{collectionID: "ibm-clear-agent-tool-analysis", providerID: "ibm-clear", benchmarkID: "agentic-evaluation", occurrence: 0},
+	{collectionID: "ibm-clear-agent-tool-analysis", providerID: "ibm-clear", benchmarkID: "agentic-evaluation", occurrence: 1},
+	{collectionID: "ibm-clear-agent-tool-analysis", providerID: "ibm-clear", benchmarkID: "agentic-evaluation", occurrence: 2},
+	{collectionID: "ibm-clear-agent-tool-analysis", providerID: "ibm-clear", benchmarkID: "agentic-evaluation", occurrence: 3},
+	{collectionID: "ibm-clear-agent-tool-analysis", providerID: "ibm-clear", benchmarkID: "agentic-evaluation", occurrence: 4},
 }
 
 func TestCuratedBenchmarkMatrixComplete(t *testing.T) {
-	if len(curatedBenchmarkMatrix) != 23 {
-		t.Fatalf("curated matrix has %d rows, want 23", len(curatedBenchmarkMatrix))
+	if len(curatedBenchmarkMatrix) != 28 {
+		t.Fatalf("curated matrix has %d rows, want 28", len(curatedBenchmarkMatrix))
 	}
 	collections := make(map[string]int)
 	seen := make(map[string]struct{}, len(curatedBenchmarkMatrix))
@@ -100,8 +106,8 @@ func TestCuratedBenchmarkMatrixComplete(t *testing.T) {
 			t.Errorf("matrix uses unsupported provider %q", testCase.providerID)
 		}
 	}
-	if len(collections) != 9 {
-		t.Errorf("matrix covers %d collections, want 9", len(collections))
+	if len(collections) != 10 {
+		t.Errorf("matrix covers %d collections, want 10", len(collections))
 	}
 }
 
@@ -230,14 +236,14 @@ func TestCuratedBenchmarkMatrixMatchesRepositoryConfigs(t *testing.T) {
 		t.Fatalf("load repository collection configs: %v", err)
 	}
 
-	curated := make([]api.CollectionResource, 0, 9)
+	curated := make([]api.CollectionResource, 0, 10)
 	for _, collection := range collectionsByID {
 		if collection.CurationOrder > 0 {
 			curated = append(curated, collection)
 		}
 	}
-	if len(curated) != 9 {
-		t.Fatalf("repository has %d curated collections, want 9", len(curated))
+	if len(curated) != 10 {
+		t.Fatalf("repository has %d curated collections, want 10", len(curated))
 	}
 
 	matched, err := matchCuratedBenchmarkMatrix(curated, true)
