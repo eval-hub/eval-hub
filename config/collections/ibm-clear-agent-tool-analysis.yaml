@@ -2,6 +2,14 @@ id: ibm-clear-agent-tool-analysis
 curation_order: 10
 name: IBM CLEAR — Agent & Tool-Call Analysis
 category: error-analysis
+domains:
+  - instruction_and_output_reliability
+tasks:
+  - error_analysis
+modalities:
+  - text
+evaluation_targets:
+  - agent
 description: >
   Error analysis for LangGraph agent traces with IBM CLEAR. Runs the same
   pre-recorded traces through CLEAR's standard agent evaluation, SPARC
@@ -24,6 +32,29 @@ pass_criteria:
   # rather than model quality. Mirrors the eval-hub system provider default for
   # agentic-evaluation.
   threshold: 0.50
+agent:
+  summary: IBM CLEAR error analysis of LangGraph agent traces — standard, SPARC, custom rubric, predefined issues and optional MLflow input.
+  hints:
+    - >-
+      Traces must be staged via test_data_ref for the first four rows; the
+      MLflow variant reads from MLflow when no traces are staged and requires
+      MLFLOW_TRACKING_URI plus mlflow_traces_experiment_name per job.
+    - >-
+      The judge model is not pinned in the collection; supply model.url/model.name
+      and parameters.eval_model_name per job via benchmark overrides. Per-occurrence
+      overrides follow collection order.
+    - >-
+      Verify CLEAR dashboard artifacts, per-agent scores and average_score units
+      in the deployed image; metric keys and HTML output are deployment-dependent.
+  result_interpretation:
+    - >-
+      The expected metric is average_score on a 0-1 scale; with five rows of
+      weight 1 the aggregate equals the mean when present. A missing score is
+      not a passing result and may be renormalized.
+    - >-
+      The 0.50 threshold is a diagnostic target, not a deployment qualification.
+      Custom-rubric and predefined-issue rows have different semantics, so the
+      aggregate is diagnostic only.
 benchmarks:
   - id: agentic-evaluation
     provider_id: ibm-clear
