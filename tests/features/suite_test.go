@@ -83,6 +83,10 @@ func TestMain(m *testing.M) {
 func runFeatureSuite() (status int) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Restore default signal handling after cancellation so a second signal can stop a stuck step.
+	stopOnCancel := context.AfterFunc(ctx, stop)
+	defer stopOnCancel()
+
 	opts.DefaultContext = ctx
 	defer func() {
 		if apiFeat != nil && apiFeat.generationGuardrailFixture.model != nil {
