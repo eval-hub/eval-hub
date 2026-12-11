@@ -135,6 +135,39 @@ goals and catalog metadata appropriate to send to the hosted service.
 
 ## Run the automated tests
 
+### Run collection-generation FVT against OpenShift
+
+Use an EvalHub runtime image that contains the matching API, generation worker,
+and sidecar. Supply the immutable NeMo policy to the TrustyAI operator, warm
+up the pinned detectors, and wait for `GenerationGuardrailsReady=True`.
+Provide at least three eligible Inspect benchmarks and eligible LightEval
+benchmarks in the test tenant's catalog.
+
+Set `SERVER_URL` to the tenant's EvalHub endpoint, `X_TENANT` to its namespace,
+and `AUTH_TOKEN` to the primary test caller. Configure
+`FVT_GENERATION_MODEL_URL`, `FVT_GENERATION_MODEL_NAME`, and, for an authenticated
+endpoint, `FVT_GENERATION_MODEL_SECRET_REF`. The viewer and forbidden scenarios
+use `PROV_TOKEN_PROJECT_VIEWER` and `PROV_TOKEN_NO_RBAC`. The primary caller's
+kubeconfig must point to the same cluster and allow listing Jobs in the test
+namespace for the durability scenario.
+
+If a local tunnel uses an HTTPS proxy, exclude the Kubernetes API hostname from
+that proxy so the durability check can query the cluster directly. Supply the
+appropriate CA file through `FVT_CA_CERT_PATH` when using an internal service
+certificate. For a small generator using multiple catalog calls on the
+low-effort scenario, tune `EVALHUB_GENERATION_LOW_MAX_TOTAL_TOKENS` on the test
+EvalHub instance. A budget of 65,536 was exercised with Qwen3 4B.
+
+```bash
+GODOG_PATHS=tests/features/collection_generation.feature \
+GODOG_TAGS=@collection_generation_live make test-fvt
+```
+
+Against a separate unconfigured deployment or after restoring it, run
+`@collection_generation_unconfigured` with `FVT_GENERATION_UNCONFIGURED=true`.
+
+### Run the end-to-end tests on Kind
+
 ```bash
 make test-e2e-generation
 ```

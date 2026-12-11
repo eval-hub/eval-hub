@@ -92,7 +92,7 @@ Feature: Collection generation
       When I submit a collection generation request with:
         """
         {
-          "evaluation_goal":"Compare math reasoning using benchmarks from both Inspect and Lighteval",
+          "evaluation_goal":"Create an evaluation collection for math reasoning. Select one relevant benchmark from Inspect and one from LightEval.",
           "provider_filter":" inspect , lighteval ",
           "max_benchmarks":100,
           "strictness":"strict",
