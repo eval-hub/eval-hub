@@ -826,6 +826,8 @@ func curatedAssetStagingProgram(adapterID string) (program, storage string, err 
 		return embeddedCuratedStager("lighteval.py"), "16Gi", nil
 	case "ruler":
 		return embeddedCuratedStager("ruler.py"), "4Gi", nil
+	case "ibm-clear":
+		return embeddedCuratedStager("ibm-clear.py"), "1Gi", nil
 	default:
 		return "", "", fmt.Errorf("adapter %q has no staged asset program", adapterID)
 	}
@@ -841,7 +843,7 @@ func embeddedCuratedStager(name string) string {
 
 func adapterRequiresStagedAssets(adapterID string) bool {
 	switch adapterID {
-	case "inspect", "lm-evaluation-harness", "lighteval", "ruler":
+	case "inspect", "lm-evaluation-harness", "lighteval", "ruler", "ibm-clear":
 		return true
 	default:
 		return false
@@ -1075,6 +1077,8 @@ func curatedEvaluationBenchmark(testCase curatedBenchmarkCase, collectionBenchma
 		parameters["max_concurrent"] = 1
 	case "followbench":
 		parameters["judge_model"] = "kind-judge-model"
+	case "ibm-clear":
+		parameters["eval_model_name"] = "kind-judge-model"
 	}
 	benchmark.TestDataRef = testDataRef
 	return benchmark
