@@ -130,7 +130,9 @@ func NewLocalModelReverseProxy(cache *JobInfoCache, logger *slog.Logger) http.Ha
 		// waits for the same mutex. The deadline makes the blocked read
 		// return at the job's HTTP timeout (the same value bounds the
 		// retry loop), releasing the mutex so the timeout branch proceeds.
-		if _, ok := entry.transport.(*retryRoundTripper); ok && entry.httpClient.Timeout > 0 {
+		// Requests without a body, including normal WebSocket handshakes,
+		// have no upload to unblock and are bounded by the model transport.
+		if _, ok := entry.transport.(*retryRoundTripper); ok && entry.httpClient.Timeout > 0 && r.Body != nil && r.Body != http.NoBody {
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(entry.httpClient.Timeout))
 		}
 		// Every /model/<job-id> request targets the job's primary model URL,
