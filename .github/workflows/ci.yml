@@ -158,6 +158,10 @@ jobs:
         make clean build test-coverage
       env:
         RACE_FLAGS: ""
+        # Tee the MLflow test-harness make output (including the server log tail
+        # printed on start-mlflow failure) to the job log; without it the failing
+        # server's output is only in an ephemeral bin/mlflow_*.log.
+        MLFLOW_SHOW_LOGS: "true"
     - name: Upload unit coverage artifact
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -200,6 +204,8 @@ jobs:
         make test-race
       env:
         RACE_FLAGS: "-race"
+        # See the coverage job: surface the MLflow harness logs on failure.
+        MLFLOW_SHOW_LOGS: "true"
 
   # Option A (sequential in one job) is available via `make test-all-race` (unit + FVT);
   # Option B (parallel) splits it into two jobs — unit above and FVT below — for fastest wall time.
