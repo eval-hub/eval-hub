@@ -1,0 +1,126 @@
+# OpenShell feasibility harness
+
+Go harness that proves the pinned OpenShell execution path on the target
+installation before any agent evaluation is admitted ([RHAI-152030](https://redhat.atlassian.net/browse/RHAI-152030)):
+
+1. **versions** — gateway health and version, compute drivers, extensions, and
+   the caller's identity (subject, roles, identity provider). The run fails
+   unless the gateway is healthy and the caller does **not** appear to hold an
+   administrator role (`--require-non-admin`, on by default).
+2. **create** — an *idle* sandbox (`sleep infinity`, never agent code) is
+   created with the configured workload image, and the harness waits for
+   `Ready`.
+3. **policy-active verification** — polls `Policy.GetStatus` until the active
+   revision equals the loaded revision (`active_version == revision_version >= 1`
+   and `status == Loaded`). A failed or never-loaded revision aborts before
+   execution. The gateway-reported effective policy hash and provenance are
+   recorded; policy contents are never logged.
+4. **bounded JSON exec in/out** — a `cat` round trip of a ≤ 1024-byte JSON
+   document with a random nonce (stdout must be valid JSON echoing the exact
+   document, ≤ 4096 bytes, exit 0), plus `uname -srm` for the node kernel.
+5. **delete + absence/storage check** — deletes the sandbox, polls `Get`
+   until the gateway reports not-found, and — when `--sandbox-namespace` is
+   set — lists PVCs before create and after delete to catch orphaned storage
+   (fail on any new PVC named after the sandbox or its ID).
+
+Every run records **two distinct request IDs** (`create` and `exec`) in the
+evidence file. Note the pinned SDK limitation, also recorded in evidence:
+
+> sdk-go v0.1.12 does not expose the proto `request_id` fields on
+> `CreateSandboxRequest`/`ExecSandboxRequest`, so these are harness-side
+> correlation UUIDs, not gateway-observed request IDs.
+
+**Kind is a development inner loop, not the evidence source** — see
+`k8s-tests`' OpenShell notes. SCC/PSA, OVN-Kubernetes `AdminNetworkPolicy` /
+`EgressFirewall` (RHAI-151053) and RHCOS kernel behaviour cannot be exercised
+there.
+
+## Pins
+
+- OpenShell Go SDK `github.com/ai-openshell/sdk-go` **v0.1.12** (matches the
+  gateway chart v0.1.12 pin). No other version.
+- `go` 1.27+ (repository toolchain).
+
+## Build and test
+
+```sh
+go test ./tests/feasibility/...   # unit tests (stubbed gateway; no cluster)
+go build -o bin/openshell-feasibility ./tests/feasibility/openshell
+```
+
+The unit tests stub the gateway interface end to end (policy pending→loaded,
+policy failure, exec bounds, deletion absence, PVC attribution, admission
+failures). They run in `make test`.
+
+## Usage
+
+```sh
+bin/openshell-feasibility \
+  --endpoint openshell-gateway.openshell.svc:443 \
+  --workspace tenant-ws \
+  --ca-cert /etc/openshell/gateway-ca.pem \
+  --token-file /var/run/secrets/openshell/workspace-member-token \
+  --image quay.io/evalhub/reference-agent@sha256:… \
+  --sandbox-namespace openshell-sandboxes \
+  --evidence bin/feasibility/evidence.json
+```
+
+Flags (all overridable via environment): `--endpoint`/`OPENSHELL_ENDPOINT`,
+`--workspace`/`OPENSHELL_WORKSPACE`, `--ca-cert`/`OPENSHELL_CA_CERT` (TLS
+verification is never disabled), `--token-file`/`OPENSHELL_TOKEN_FILE`,
+`--image`/`FEASIBILITY_IMAGE`, `--sandbox-name`, `--policy-file` (optional
+native policy document JSON/YAML attached at creation; only its SHA-256 is
+recorded), `--sandbox-namespace`/`OPENSHELL_SANDBOX_NAMESPACE` (enables the
+PVC check), `--kubectl`, `--timeout`, `--policy-timeout`, `--ready-timeout`,
+`--poll-interval`, `--require-non-admin`, `--evidence`, `--dry-run`.
+
+
+## Evidence
+
+`evalhub.openshell-feasibility.evidence/v1`:
+
+```jsonc
+{
+  "schema": "evalhub.openshell-feasibility.evidence/v1",
+  "harness_version": "0.1.0",
+  "workspace": "…",
+  "started_at": "…", "completed_at": "…",
+  "request_ids": {"create": "…", "exec": "…", "distinct": true, "mode": "…"},
+  "checks": [{"name": "versions", "status": "pass", "duration_ms": 12, "detail": "…"}],
+  "gateway": {"healthy": true, "gateway_version": "v0.1.12", "compute_drivers": ["kubernetes:v0.1.12"], "extensions": ["…"], "sdk_version": "v0.1.12"},
+  "caller": {"subject": "…", "roles": ["openshell-user"], "identity_provider": "oidc", "appears_admin": false},
+  "sandbox": {"name": "feas-…", "id": "…", "image": "…", "phase": "Ready", "current_policy_version": 1},
+  "policy": {"active_version": 1, "revision_version": 1, "revision_status": "Loaded", "policy_hash": "sha256:…", "policy_file_sha256": "…"},
+  "exec": {"json_echo_ok": true, "stdout_bytes": 109, "exit_code": 0, "node_kernel": "Linux 5.14.0-… x86_64", "bound_bytes": 4096, "bound_mode": "post-hoc; …"},
+  "delete": {"outcome": "completed", "sandbox_id": "…", "absence_confirmed": true, "absence_wait_ms": 1200},
+  "storage": {"status": "pass", "namespace": "openshell-sandboxes", "pvcs_checked": 3},
+  "overall": "pass"
+}
+```
+
+Exit codes: `0` all checks pass (skipped checks don't fail the run), `1` a
+check failed, `2` usage error. The sandbox is always deleted when it was
+created — including by the failure path (`cleanup` check).
+
+## Known limitations
+
+- **request_id**: not settable via sdk-go v0.1.12 (see above). Durable
+  at-most-once admission via `request_id` therefore cannot be demonstrated by
+  this harness; the correlation UUIDs are for log/evidence stitching only.
+- **Exec bounds are post-hoc**: the SDK collects stdout unbounded into memory;
+  the harness bounds the pod-side payload by construction (`cat` of a bounded
+  stdin) and rejects output > 4096 B. It does not stop a hostile or broken
+  remote command from streaming unbounded bytes beforehand.
+- **Storage check needs kubectl** and a namespace name; without them it is
+  recorded as `skipped` (it fails the run if the PVC listing breaks midway
+  or orphaned PVCs are found).
+- **Admission gates are not proven here** — Kueue, SCC, PSA, quota: runbook
+  territory, see `docs/runbooks/network-restriction-verification.md` and the
+  pilot design.
+
+`--dry-run` prints the plan and contacts nothing. `--no-auth` exists only for
+development gateways (recorded as `auth: none`); never use it for
+qualification. TLS verification cannot be disabled by this tool.
+
+The evidence file is written mode `0600` and contains no tokens, no policy
+contents and no Kubernetes credentials.

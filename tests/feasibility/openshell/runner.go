@@ -1,0 +1,156 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	v1 "github.com/ai-openshell/sdk-go/openshell/v1"
+)
+
+func readToken(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return "", fmt.Errorf("token file is empty")
+	}
+	return token, nil
+}
+
+func dryRunPlan(cfg config) map[string]any {
+	name := cfg.SandboxName
+	if name == "" {
+		name = "feas-<random>"
+	}
+	plan := map[string]any{
+		"schema":    "evalhub.openshell-feasibility.plan/v1",
+		"workspace": cfg.Workspace,
+		"endpoint":  cfg.Endpoint,
+		"image":     cfg.Image,
+		"sandbox":   name,
+		"auth":      map[string]any{"token_file_set": cfg.TokenFile != "", "no_auth": cfg.TokenFile == ""},
+		"checks": []string{
+			"versions: health, gateway info (drivers/extensions), caller identity; require non-admin",
+			"create: idle sandbox (sleep infinity), wait Ready (deadline " + cfg.ReadyTimeout.String() + ")",
+			"policy: wait for ActiveVersion == revision version and revision Loaded (deadline " + cfg.PolicyTimeout.String() + ")",
+			"exec: bounded JSON round trip via cat (<=1024 B in, <=4096 B out) and uname -srm",
+			"delete: delete sandbox and poll Get until not-found (deadline " + cfg.ReadyTimeout.String() + ")",
+			"storage: list PVCs before create and after delete; fail on new PVC named after the sandbox (skipped without --sandbox-namespace)",
+		},
+		"request_ids": map[string]string{"mode": requestIDMode},
+	}
+	if cfg.PolicyFile != "" {
+		plan["policy_file"] = cfg.PolicyFile
+	}
+	if cfg.Namespace != "" {
+		plan["sandbox_namespace"] = cfg.Namespace
+	}
+	return plan
+}
+
+func kubectlPVCLister(kubectl, namespace string) func(ctx context.Context) ([]string, error) {
+	return func(ctx context.Context) ([]string, error) {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, kubectl, "get", "pvc", "-n", namespace, "-o", "jsonpath={.items[*].metadata.name}").Output()
+		if err != nil {
+			return nil, err
+		}
+		return strings.Fields(string(out)), nil
+	}
+}
+
+func (ev evidence) sandboxRef() string {
+	if ev.Sandbox != nil {
+		return ev.Sandbox.Name
+	}
+	return "<not created>"
+}
+
+func Main() int {
+	cli, err := parseFlags(os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "usage error: %v\n", err)
+		return 2
+	}
+	if cli.DryRun {
+		payload, err := json.MarshalIndent(dryRunPlan(cli.config), "", "  ")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dry-run plan: %v\n", err)
+			return 2
+		}
+		fmt.Println(string(payload))
+		return 0
+	}
+
+	cfg := cli.config
+
+	var auth v1.AuthProvider
+	if cli.NoAuth {
+		auth = v1.NoAuth()
+	} else {
+		token, err := readToken(cfg.TokenFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "read token file: %v\n", err)
+			return 2
+		}
+		auth = v1.StaticToken(token)
+	}
+
+	client, err := v1.NewClient(v1.Config{
+		Address: cfg.Endpoint,
+		Auth:    auth,
+		TLS:     &v1.TLSConfig{CAFile: cfg.CACert},
+		Timeout: cfg.ReadyTimeout,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "connect to gateway: %v\n", err)
+		return 1
+	}
+	defer func() { _ = client.Close() }()
+
+	h := newHarness(cfg, newSDKGateway(client))
+	if cfg.Namespace != "" {
+		h.pveLister = kubectlPVCLister(cfg.Kubectl, cfg.Namespace)
+	}
+
+	runCtx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
+	defer cancel()
+	ev := h.Run(runCtx)
+
+	if err := os.MkdirAll(filepath.Dir(cli.EvidencePath), 0o750); err != nil {
+		fmt.Fprintf(os.Stderr, "create evidence directory: %v\n", err)
+		return 1
+	}
+	payload, err := json.MarshalIndent(ev, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "marshal evidence: %v\n", err)
+		return 1
+	}
+	payload = append(payload, '\n')
+	if err := os.WriteFile(cli.EvidencePath, payload, 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "write evidence to %s: %v\n", cli.EvidencePath, err)
+		return 1
+	}
+
+	fmt.Fprintf(os.Stderr, "feasibility run %s: overall=%s evidence=%s\n", ev.sandboxRef(), ev.Overall, cli.EvidencePath)
+	for _, check := range ev.Checks {
+		fmt.Fprintf(os.Stderr, "  %-8s %-6s %dms %s\n", check.Name, check.Status, check.DurationMS, check.Detail)
+	}
+	if ev.Overall != "pass" {
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	os.Exit(Main())
+}

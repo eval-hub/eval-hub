@@ -515,7 +515,7 @@ test: ## Run unit tests (including fuzz seed corpora and a short fuzzing pass)
 	@echo "Running unit tests..."
 	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./internal/... ./cmd/... ./pkg/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
 	# An explicit test filter runs feature helper unit tests instead of the Godog suite.
-	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/features/... -run "^Test" | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
+	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/features/... -run "^Test" ./tests/feasibility/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
 	@$(MAKE) test-fuzz
 	@echo "Unit tests complete"
 
@@ -562,7 +562,7 @@ test-coverage: $(BIN_DIR) ## Run unit tests with coverage
 test-race: ## Run unit tests with race detector but without coverage
 	@echo "Running unit tests with race detector..."
 	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) ./internal/... ./cmd/... ./pkg/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
-	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/features/... -run "^Test" | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
+	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/features/... -run "^Test" ./tests/feasibility/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
 	@echo "Race tests complete"
 
 test-fvt-race: start-service ## Run FVT (API + MCP) with race detector but without coverage

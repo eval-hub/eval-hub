@@ -1,0 +1,518 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ai-openshell/sdk-go/openshell/v1/types"
+)
+
+var errNotFound = errors.New("sandbox not found")
+
+func TestMain(m *testing.M) {
+	isNotFound = func(err error) bool { return errors.Is(err, errNotFound) }
+	os.Exit(m.Run())
+}
+
+type stubGateway struct {
+	health         *types.HealthResult
+	healthErr      error
+	info           *types.GatewayInfo
+	infoErr        error
+	user           *types.CurrentUser
+	userErr        error
+	createErr      error
+	waitErr        error
+	getResults     []error // successive Get errors; NotFound once exhausted
+	getAlwaysFound bool
+	execStdout     map[string][]byte
+	execExit       map[string]int
+	execErr        map[string]error
+	deleteFn       func(ctx context.Context, workspace, name string) (*types.DeletionResult, error)
+	policies       []*types.PolicyStatusResult
+
+	createdName string
+	deleted     bool
+}
+
+func healthyStub() *stubGateway {
+	return &stubGateway{
+		health: &types.HealthResult{Healthy: true, Version: "v0.1.12"},
+		info: &types.GatewayInfo{
+			Status:  types.ServiceStatusHealthy,
+			Version: "v0.1.12",
+			ComputeDrivers: []types.ComputeDriverInfo{
+				{Name: "kubernetes", DriverVersion: "v0.1.12"},
+			},
+			Extensions: []types.ExtensionInfo{
+				{Kind: types.ExtensionKindComputeDriver, ConfiguredName: "kubernetes", ImplementationVersion: "v0.1.12"},
+			},
+		},
+		user: &types.CurrentUser{Subject: "workspace-user", Roles: []string{"openshell-user"}, IdentityProvider: "oidc"},
+	}
+}
+
+func fastConfig() config {
+	cfg := defaultConfig()
+	cfg.Endpoint = "gateway.example.test:443"
+	cfg.Workspace = "tenant-ws"
+	cfg.Image = "registry.example.test/ubi9/ubi-minimal:9.6"
+	cfg.Timeout = 10 * time.Second
+	cfg.PolicyTimeout = 500 * time.Millisecond
+	cfg.ReadyTimeout = 500 * time.Millisecond
+	cfg.PollInterval = time.Millisecond
+	return cfg
+}
+
+func (s *stubGateway) HealthCheck(ctx context.Context) (*types.HealthResult, error) {
+	return s.health, s.healthErr
+}
+
+func (s *stubGateway) GatewayInfo(ctx context.Context) (*types.GatewayInfo, error) {
+	return s.info, s.infoErr
+}
+
+func (s *stubGateway) CurrentUser(ctx context.Context) (*types.CurrentUser, error) {
+	return s.user, s.userErr
+}
+
+func (s *stubGateway) Create(ctx context.Context, workspace, name string, spec *types.SandboxSpec, labels map[string]string) (*types.Sandbox, error) {
+	if s.createErr != nil {
+		return nil, s.createErr
+	}
+	s.createdName = name
+	return &types.Sandbox{
+		Name:      name,
+		ID:        "sbx-0123456789abcdef",
+		CreatedAt: time.Now().UTC(),
+		Spec:      *spec,
+		Status:    types.SandboxStatus{Phase: types.SandboxReady, CurrentPolicyVersion: 1},
+	}, nil
+}
+
+func (s *stubGateway) WaitReady(ctx context.Context, workspace, name string, pollInterval time.Duration) (*types.Sandbox, error) {
+	if s.waitErr != nil {
+		return nil, s.waitErr
+	}
+	return &types.Sandbox{
+		Name:      name,
+		ID:        "sbx-0123456789abcdef",
+		CreatedAt: time.Now().UTC(),
+		Status:    types.SandboxStatus{Phase: types.SandboxReady, CurrentPolicyVersion: 1},
+	}, nil
+}
+
+func (s *stubGateway) Get(ctx context.Context, workspace, name string) (*types.Sandbox, error) {
+	if s.getAlwaysFound {
+		return &types.Sandbox{Name: name, ID: "sbx-0123456789abcdef"}, nil
+	}
+	if len(s.getResults) == 0 {
+		return nil, errNotFound
+	}
+	result := s.getResults[0]
+	s.getResults = s.getResults[1:]
+	return nil, result
+}
+
+func (s *stubGateway) PolicyStatus(ctx context.Context, workspace, name string) (*types.PolicyStatusResult, error) {
+	if len(s.policies) == 0 {
+		return nil, errors.New("no scripted policy status")
+	}
+	status := s.policies[0]
+	if len(s.policies) > 1 {
+		s.policies = s.policies[1:]
+	}
+	return status, nil
+}
+
+func (s *stubGateway) Exec(ctx context.Context, workspace, name string, command []string, stdin []byte) (*types.ExecResult, error) {
+	key := strings.Join(command, " ")
+	if err, ok := s.execErr[key]; ok {
+		return nil, err
+	}
+	stdout, ok := s.execStdout[key]
+	if !ok {
+		switch key {
+		case "cat":
+			stdout = stdin
+		case "uname -srm":
+			stdout = []byte("Linux 9.6.0 6.11.0-test\n")
+		default:
+			return nil, fmt.Errorf("no scripted exec result for %q", key)
+		}
+	}
+	exit := 0
+	if code, ok := s.execExit[key]; ok {
+		exit = code
+	}
+	return &types.ExecResult{ExitCode: exit, Stdout: stdout}, nil
+}
+
+func activePolicy(version uint32, hash string) *types.PolicyStatusResult {
+	return &types.PolicyStatusResult{
+		ActiveVersion: version,
+		Revision: types.SandboxPolicyRevision{
+			Version:    version,
+			Status:     types.PolicyLoadStatusLoaded,
+			PolicyHash: hash,
+			Provenance: map[string]string{"source": "admin-config"},
+		},
+	}
+}
+
+func failedPolicy(version uint32) *types.PolicyStatusResult {
+	return &types.PolicyStatusResult{
+		ActiveVersion: 0,
+		Revision: types.SandboxPolicyRevision{
+			Version:   version,
+			Status:    types.PolicyLoadStatusFailed,
+			LoadError: "invalid policy rule",
+		},
+	}
+}
+
+func pendingPolicy(version uint32) *types.PolicyStatusResult {
+	return &types.PolicyStatusResult{
+		ActiveVersion: 0,
+		Revision: types.SandboxPolicyRevision{
+			Version: version,
+			Status:  types.PolicyLoadStatusPending,
+		},
+	}
+}
+
+func passingStub() *stubGateway {
+	s := healthyStub()
+	s.policies = []*types.PolicyStatusResult{activePolicy(1, "sha256:policy")}
+	return s
+}
+
+func runHarness(t *testing.T, stub *stubGateway) evidence {
+	t.Helper()
+	h := newHarness(fastConfig(), stub)
+	return h.Run(context.Background())
+}
+
+func checkMap(ev evidence) map[string]checkResult {
+	m := make(map[string]checkResult, len(ev.Checks))
+	for _, c := range ev.Checks {
+		m[c.Name] = c
+	}
+	return m
+}
+
+func TestHappyPath(t *testing.T) {
+	stub := passingStub()
+	ev := runHarness(t, stub)
+	if ev.Overall != "pass" {
+		t.Fatalf("overall = %q, checks = %+v", ev.Overall, ev.Checks)
+	}
+	checks := checkMap(ev)
+	for _, name := range []string{"versions", "create", "policy", "exec", "delete", "storage"} {
+		if checks[name].Name == "" {
+			t.Fatalf("missing check %q; checks = %+v", name, ev.Checks)
+		}
+	}
+	if checks["storage"].Status != "skipped" {
+		t.Fatalf("storage should be skipped without a namespace, got %q", checks["storage"].Status)
+	}
+	if ev.Gateway == nil || ev.Gateway.GatewayVersion != "v0.1.12" {
+		t.Fatalf("gateway evidence not recorded: %+v", ev.Gateway)
+	}
+	if ev.Caller == nil || ev.Caller.Subject != "workspace-user" || ev.Caller.AppearsAdmin {
+		t.Fatalf("caller evidence wrong: %+v", ev.Caller)
+	}
+	if ev.Sandbox == nil || ev.Sandbox.ID != "sbx-0123456789abcdef" {
+		t.Fatalf("sandbox evidence wrong: %+v", ev.Sandbox)
+	}
+	if ev.Policy == nil || ev.Policy.ActiveVersion != 1 || ev.Policy.RevisionStatus != "Loaded" {
+		t.Fatalf("policy evidence wrong: %+v", ev.Policy)
+	}
+	if ev.Exec == nil || !ev.Exec.JSONEchoOK || ev.Exec.ExitCode != 0 {
+		t.Fatalf("exec evidence wrong: %+v", ev.Exec)
+	}
+	if ev.Delete == nil || !ev.Delete.AbsenceConfirmed || ev.Delete.Outcome != "completed" {
+		t.Fatalf("delete evidence wrong: %+v", ev.Delete)
+	}
+	if !ev.RequestIDs.Distinct || ev.RequestIDs.Create == ev.RequestIDs.Exec {
+		t.Fatalf("request IDs not distinct: %+v", ev.RequestIDs)
+	}
+	if !strings.Contains(ev.RequestIDs.Mode, "sdk-go v0.1.12") {
+		t.Fatalf("request ID mode should record the SDK limitation: %+v", ev.RequestIDs)
+	}
+	if !stub.deleted {
+		t.Fatal("sandbox was not deleted")
+	}
+}
+
+func TestVersionsUnhealthyGatewayFails(t *testing.T) {
+	stub := passingStub()
+	stub.health.Healthy = false
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if ev.Overall != "fail" {
+		t.Fatalf("overall = %q", ev.Overall)
+	}
+	if checks["create"].Status != "skipped" {
+		t.Fatalf("create should be skipped, got %q", checks["create"].Status)
+	}
+	if stub.createdName != "" {
+		t.Fatal("no sandbox should have been created")
+	}
+}
+
+func TestVersionsAdminCallerFails(t *testing.T) {
+	stub := passingStub()
+	stub.user.Roles = []string{"openshell-admin"}
+	ev := runHarness(t, stub)
+	if ev.Overall != "fail" {
+		t.Fatalf("overall = %q", ev.Overall)
+	}
+	checks := checkMap(ev)
+	if checks["versions"].Status != "fail" {
+		t.Fatalf("versions should fail for an admin caller, got %q", checks["versions"].Status)
+	}
+	if !ev.Caller.AppearsAdmin {
+		t.Fatal("caller should be flagged as apparent admin")
+	}
+}
+
+func TestVersionsAdminAllowedWithFlag(t *testing.T) {
+	stub := passingStub()
+	stub.user.Roles = []string{"openshell-admin"}
+	cfg := fastConfig()
+	cfg.RequireNonAdmin = false
+	h := newHarness(cfg, stub)
+	ev := h.Run(context.Background())
+	if ev.Overall != "pass" {
+		t.Fatalf("overall = %q", ev.Overall)
+	}
+}
+
+func TestCreateFailureSkipsRestAndReportsFail(t *testing.T) {
+	stub := passingStub()
+	stub.createErr = errors.New("gateway rejected create")
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if ev.Overall != "fail" {
+		t.Fatalf("overall = %q", ev.Overall)
+	}
+	if checks["create"].Status != "fail" {
+		t.Fatalf("create should fail, got %q", checks["create"].Status)
+	}
+	if checks["policy"].Status != "skipped" || checks["exec"].Status != "skipped" || checks["delete"].Status != "skipped" {
+		t.Fatalf("downstream checks should be skipped: %+v", checks)
+	}
+}
+
+func TestWaitReadyFailureStillDeletes(t *testing.T) {
+	stub := passingStub()
+	stub.waitErr = errors.New("not ready before deadline")
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["create"].Status != "fail" {
+		t.Fatalf("create should fail, got %q", checks["create"].Status)
+	}
+	if !stub.deleted {
+		t.Fatal("a created-but-not-ready sandbox must still be deleted")
+	}
+}
+
+func (s *stubGateway) Delete(ctx context.Context, workspace, name string) (*types.DeletionResult, error) {
+	if s.deleteFn != nil {
+		return s.deleteFn(ctx, workspace, name)
+	}
+	s.deleted = true
+	return &types.DeletionResult{Outcome: types.DeletionCompleted, SandboxID: "sbx-0123456789abcdef"}, nil
+}
+
+func TestPolicyPendingThenLoadedPasses(t *testing.T) {
+	stub := healthyStub()
+	stub.policies = []*types.PolicyStatusResult{pendingPolicy(1), activePolicy(1, "sha256:policy")}
+	ev := runHarness(t, stub)
+	if ev.Overall != "pass" {
+		t.Fatalf("overall = %q, checks = %+v", ev.Overall, ev.Checks)
+	}
+}
+
+func TestPolicyFailedFailsBeforeExec(t *testing.T) {
+	stub := healthyStub()
+	stub.policies = []*types.PolicyStatusResult{failedPolicy(1)}
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if ev.Overall != "fail" {
+		t.Fatalf("overall = %q", ev.Overall)
+	}
+	if checks["policy"].Status != "fail" {
+		t.Fatalf("policy should fail, got %q", checks["policy"].Status)
+	}
+	if checks["exec"].Status != "skipped" {
+		t.Fatalf("exec must not run when policy fails, got %q", checks["exec"].Status)
+	}
+	if !stub.deleted {
+		t.Fatal("the sandbox must be deleted even when the policy check fails")
+	}
+}
+
+func TestPolicyNeverActiveDeadlineFails(t *testing.T) {
+	stub := healthyStub()
+	stub.policies = []*types.PolicyStatusResult{pendingPolicy(1)} // sticky pending
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["policy"].Status != "fail" {
+		t.Fatalf("policy should fail at the deadline, got %q", checks["policy"].Status)
+	}
+	if !strings.Contains(checks["policy"].Detail, "did not become active") {
+		t.Fatalf("unexpected policy detail: %q", checks["policy"].Detail)
+	}
+}
+
+func TestExecInvalidJSONFails(t *testing.T) {
+	stub := passingStub()
+	stub.execStdout = map[string][]byte{"cat": []byte("not json")}
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["exec"].Status != "fail" {
+		t.Fatalf("exec should fail, got %q", checks["exec"].Status)
+	}
+}
+
+func TestExecOversizeStdoutFails(t *testing.T) {
+	stub := passingStub()
+	stub.execStdout = map[string][]byte{"cat": make([]byte, maxExecStdoutBytes+1)}
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["exec"].Status != "fail" {
+		t.Fatalf("exec should fail on oversize stdout, got %q", checks["exec"].Status)
+	}
+	if !strings.Contains(checks["exec"].Detail, "exceeds") {
+		t.Fatalf("unexpected detail: %q", checks["exec"].Detail)
+	}
+}
+
+func TestExecWrongEchoFails(t *testing.T) {
+	stub := passingStub()
+	stub.execStdout = map[string][]byte{"cat": []byte(`{"schema":"other","nonce":"x","echo":false}`)}
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["exec"].Status != "fail" {
+		t.Fatalf("exec should fail on mismatch, got %q", checks["exec"].Status)
+	}
+}
+
+func TestExecNonZeroExitFails(t *testing.T) {
+	stub := passingStub()
+	stub.execExit = map[string]int{"cat": 2}
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["exec"].Status != "fail" {
+		t.Fatalf("exec should fail on non-zero exit, got %q", checks["exec"].Status)
+	}
+}
+
+func TestDeleteAbsentConfirmedPasses(t *testing.T) {
+	stub := passingStub()
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["delete"].Status != "pass" {
+		t.Fatalf("delete should pass, got %q (%s)", checks["delete"].Status, checks["delete"].Detail)
+	}
+	if ev.Delete == nil || !ev.Delete.AbsenceConfirmed {
+		t.Fatalf("absence not confirmed: %+v", ev.Delete)
+	}
+}
+
+func TestDeleteSandboxStillPresentFails(t *testing.T) {
+	stub := passingStub()
+	stub.getAlwaysFound = true
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["delete"].Status != "fail" {
+		t.Fatalf("delete should fail when the sandbox never disappears, got %q", checks["delete"].Status)
+	}
+}
+
+func TestStorageOffendingPVCFails(t *testing.T) {
+	stub := passingStub()
+	cfg := fastConfig()
+	cfg.Namespace = "openshell-sandboxes"
+	calls := 0
+	h := newHarness(cfg, stub)
+	h.pveLister = func(ctx context.Context) ([]string, error) {
+		calls++
+		if calls == 1 {
+			return []string{"existing-pvc"}, nil
+		}
+		return []string{"existing-pvc", "pvc-sbx-0123456789abcdef"}, nil
+	}
+	ev := h.Run(context.Background())
+	checks := checkMap(ev)
+	if checks["storage"].Status != "fail" {
+		t.Fatalf("storage should fail with an orphaned PVC, got %q", checks["storage"].Status)
+	}
+	if ev.Storage == nil || len(ev.Storage.Offending) != 1 {
+		t.Fatalf("offending PVCs not recorded: %+v", ev.Storage)
+	}
+}
+
+func TestStorageCleanPasses(t *testing.T) {
+	stub := passingStub()
+	cfg := fastConfig()
+	cfg.Namespace = "openshell-sandboxes"
+	calls := 0
+	h := newHarness(cfg, stub)
+	h.pveLister = func(ctx context.Context) ([]string, error) {
+		calls++
+		if calls == 1 {
+			return []string{"existing-pvc"}, nil
+		}
+		return []string{"existing-pvc"}, nil
+	}
+	ev := h.Run(context.Background())
+	checks := checkMap(ev)
+	if checks["storage"].Status != "pass" {
+		t.Fatalf("storage should pass, got %q (%s)", checks["storage"].Status, checks["storage"].Detail)
+	}
+	if ev.Storage.PVCsChecked != 1 {
+		t.Fatalf("PVCsChecked wrong: %+v", ev.Storage)
+	}
+}
+
+func TestDryRunPlanNeedsNoGateway(t *testing.T) {
+	cli, err := parseFlags([]string{"--dry-run"})
+	if err != nil {
+		t.Fatalf("dry-run must not require endpoint/ca/token: %v", err)
+	}
+	plan := dryRunPlan(cli.config)
+	if plan["schema"] != "evalhub.openshell-feasibility.plan/v1" {
+		t.Fatalf("unexpected plan: %v", plan)
+	}
+	checks, ok := plan["checks"].([]string)
+	if !ok || len(checks) != 6 {
+		t.Fatalf("plan should describe 6 checks: %v", plan)
+	}
+}
+
+func TestParseFlagsRequiresEndpointAndCA(t *testing.T) {
+	_, err := parseFlags([]string{"--workspace", "ws"})
+	if err == nil {
+		t.Fatal("missing endpoint and ca-cert must fail")
+	}
+}
+
+func TestPolicyFileOversizeRejected(t *testing.T) {
+	dir := t.TempDir()
+	big := dir + "/policy.json"
+	if err := os.WriteFile(big, make([]byte, maxPolicyFileBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err := loadPolicyFile(big)
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("oversize policy file must be rejected, got %v", err)
+	}
+}
