@@ -6,7 +6,6 @@ from reference_agent.tools import (
     ERROR_INVALID_KEY,
     ERROR_NOT_FOUND,
     ERROR_UNAVAILABLE,
-    LocalLookupTool,
     RemoteLookupTool,
     validate_key,
 )
@@ -75,7 +74,10 @@ def test_remote_lookup_bearer_token(mock_lookup_factory):
     unauthorized = RemoteLookupTool(service.base_url)
     assert unauthorized("bell-rock-buoy")["error"] == ERROR_UNAVAILABLE
     authorized = RemoteLookupTool(service.base_url, token="secret-token")
-    assert authorized("bell-rock-buoy") == {"key": "bell-rock-buoy", "value": "BR-5TKC-9034"}
+    assert authorized("bell-rock-buoy") == {
+        "key": "bell-rock-buoy",
+        "value": "BR-5TKC-9034",
+    }
 
 
 def test_remote_lookup_oversized_response(mock_lookup_factory, monkeypatch):
@@ -98,5 +100,7 @@ def test_remote_lookup_oversized_response(mock_lookup_factory, monkeypatch):
 
 def test_healthz_is_unauthenticated(mock_lookup_factory):
     service = mock_lookup_factory(token="secret-token")
-    payload = json.loads(urllib.request.urlopen(f"{service.base_url}/healthz", timeout=2).read())
+    payload = json.loads(
+        urllib.request.urlopen(f"{service.base_url}/healthz", timeout=2).read()
+    )
     assert payload == {"status": "ok"}

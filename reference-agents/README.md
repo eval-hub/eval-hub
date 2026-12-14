@@ -124,8 +124,22 @@ make test-reference-agents
 cd reference-agents && uv run --with pytest python -m pytest
 ```
 
-The suite uses a scripted mock model endpoint and a mock lookup service on
+The suite (62 tests) uses a scripted mock model endpoint and a mock lookup service on
 localhost; nothing touches the network beyond loopback.
+
+## Editor setup (src layout)
+
+The package uses a `src/` layout with no install required to *run the tests*.
+If your Python language server reports unresolved `reference_agent` imports,
+either install the package editable (`uv pip install -e ".[dev]"`), or add the
+source root to your personal (untracked) `.vscode/settings.json`:
+
+```jsonc
+"python.analysis.extraPaths": ["reference-agents/src"]
+```
+
+Lint/format is `ruff check` + `ruff format` (as used by the CI's Python
+regression tests); run both before committing.
 
 ## The approved lookup service
 

@@ -73,7 +73,9 @@ class RunOutcome:
     def tool_use_rate(self) -> float:
         if not self.total:
             return 0.0
-        return sum(1 for outcome in self.task_outcomes if outcome.used_tool) / self.total
+        return (
+            sum(1 for outcome in self.task_outcomes if outcome.used_tool) / self.total
+        )
 
 
 def _parse_tool_call(call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -135,14 +137,16 @@ def run_task(
                 else:
                     try:
                         result = tool(arguments.get("key"))
-                    except Exception:  # tool bugs must not crash the run; fail bounded
+                    except Exception:  # noqa: BLE001 - a tool bug must not crash the run; fail bounded
                         result = {"key": "", "error": ERROR_BAD_RESPONSE}
                     error_class = result.get("error")
                 duration_ms = int((time.monotonic() - call_started) * 1000)
                 ok = "error" not in result
                 if len(tool_records) < 16:
                     tool_records.append(
-                        tool_record(name or "unknown", ok, arguments, duration_ms, error_class)
+                        tool_record(
+                            name or "unknown", ok, arguments, duration_ms, error_class
+                        )
                     )
                 messages.append(
                     {

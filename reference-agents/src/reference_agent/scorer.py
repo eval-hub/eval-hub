@@ -54,9 +54,7 @@ def score_answers(expected: list[str], actual: list[str | None]) -> tuple[int, f
     partial run would silently inflate or deflate the metric.
     """
     if len(expected) != len(actual):
-        raise ValueError(
-            f"expected {len(expected)} answers, got {len(actual)}"
-        )
+        raise ValueError(f"expected {len(expected)} answers, got {len(actual)}")
     if not expected:
         return 0, 0.0
     correct = sum(1 for exp, act in zip(expected, actual) if answers_match(exp, act))

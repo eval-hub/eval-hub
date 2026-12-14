@@ -1,11 +1,10 @@
 import json
 
+from conftest import FIXTURE
 from reference_agent.agent import run_benchmark
 from reference_agent.benchmarks import get_tasks
 from reference_agent.client import ChatClient
 from reference_agent.tools import RemoteLookupTool
-
-from conftest import FIXTURE
 
 
 def make_chat(model):
@@ -15,8 +14,13 @@ def make_chat(model):
 def run(benchmark_id, model, tool, max_steps=4):
     tasks = get_tasks(benchmark_id, FIXTURE)
     return run_benchmark(
-        benchmark_id, "mock-model", tasks, make_chat(model), tool,
-        max_steps=max_steps, max_tokens=128,
+        benchmark_id,
+        "mock-model",
+        tasks,
+        make_chat(model),
+        tool,
+        max_steps=max_steps,
+        max_tokens=128,
     )
 
 
@@ -28,12 +32,20 @@ def test_perfect_agent_local_scores_full_marks(mock_model_factory, local_tool):
     assert outcome.correct == outcome.total == 3
     assert len(outcome.tool_calls) == 3
     for record in outcome.tool_calls:
-        assert set(record) <= {"name", "ok", "args_sha256", "duration_ms", "error_class"}
+        assert set(record) <= {
+            "name",
+            "ok",
+            "args_sha256",
+            "duration_ms",
+            "error_class",
+        }
         assert record["ok"] is True
         assert record["name"] == "lookup"
 
 
-def test_perfect_agent_remote_scores_full_marks(mock_model_factory, mock_lookup_factory):
+def test_perfect_agent_remote_scores_full_marks(
+    mock_model_factory, mock_lookup_factory
+):
     model = mock_model_factory("perfect")
     service = mock_lookup_factory()
     outcome = run("agent-remote-lookup", model, RemoteLookupTool(service.base_url))

@@ -3,9 +3,7 @@ import os
 import subprocess
 import sys
 
-import pytest
-
-from conftest import FIXTURE, REPO_ROOT
+from conftest import REPO_ROOT
 
 SRC = REPO_ROOT / "src"
 
@@ -19,6 +17,7 @@ def run_cli(args, env_extra=None, cwd=None):
         env.update(env_extra)
     return subprocess.run(
         [sys.executable, "-m", "reference_agent", *args],
+        check=False,
         capture_output=True,
         timeout=60,
         env=env,
@@ -143,14 +142,18 @@ def test_job_file_env_var_is_respected(tmp_path, mock_model_factory, monkeypatch
     assert completed.returncode == 0
 
 
-def test_remote_benchmark_with_bearer_token(tmp_path, mock_model_factory, mock_lookup_factory):
+def test_remote_benchmark_with_bearer_token(
+    tmp_path, mock_model_factory, mock_lookup_factory
+):
     model = mock_model_factory("perfect")
     service = mock_lookup_factory(token="secret-token")
     job_file = write_job(tmp_path, remote_job(model.base_url, service.base_url))
     without = run_cli(["--job-file", job_file])
     assert without.returncode == 0
     assert json.loads(without.stdout)["overall_score"] == 0.0
-    with_token = run_cli(["--job-file", job_file], env_extra={"LOOKUP_SERVICE_TOKEN": "secret-token"})
+    with_token = run_cli(
+        ["--job-file", job_file], env_extra={"LOOKUP_SERVICE_TOKEN": "secret-token"}
+    )
     assert with_token.returncode == 0
     assert json.loads(with_token.stdout)["overall_score"] == 1.0
 

@@ -1,7 +1,7 @@
 import json
 
 import pytest
-
+from conftest import FIXTURE
 from reference_agent import BENCHMARK_IDS, FIXTURE_SCHEMA
 from reference_agent.benchmarks import (
     get_tasks,
@@ -9,8 +9,6 @@ from reference_agent.benchmarks import (
     load_fixture,
     validate_fixture,
 )
-
-from conftest import FIXTURE
 
 
 def test_list_benchmarks():

@@ -53,7 +53,9 @@ class ResultTooLarge(ValueError):
 
 def digest_args(arguments: Any) -> str:
     """Return a stable short digest of tool-call arguments."""
-    canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
+    canonical = json.dumps(
+        arguments, sort_keys=True, separators=(",", ":"), default=str
+    )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
@@ -135,7 +137,10 @@ def dumps_bounded(result: dict[str, Any]) -> bytes:
         raise ValueError(f"result carries unsupported keys: {sorted(unknown)}")
 
     def _dump(doc: dict[str, Any]) -> bytes:
-        return json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
+        return (
+            json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            + b"\n"
+        )
 
     payload = _dump(result)
     if len(payload) <= MAX_RESULT_BYTES:

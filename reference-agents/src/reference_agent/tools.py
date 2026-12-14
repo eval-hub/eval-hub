@@ -74,7 +74,7 @@ class LocalLookupTool:
             raw = json.loads(handle.read(1 << 20))
         entries = raw.get("entries", {})
         if not isinstance(entries, dict):
-            raise ValueError("fixture 'entries' must be an object")
+            raise ValueError("fixture 'entries' must be an object")  # noqa: TRY004
         self._entries = entries
 
     def __call__(self, key: Any) -> dict[str, str]:
@@ -98,8 +98,12 @@ class RemoteLookupTool:
     from the environment, never from the job file.
     """
 
-    def __init__(self, base_url: str, token: str | None = None, timeout_seconds: float = 5.0):
-        if not isinstance(base_url, str) or not base_url.lower().startswith(("http://", "https://")):
+    def __init__(
+        self, base_url: str, token: str | None = None, timeout_seconds: float = 5.0
+    ):
+        if not isinstance(base_url, str) or not base_url.lower().startswith(
+            ("http://", "https://")
+        ):
             raise ValueError("lookup_url must be an http(s) URL")
         self.base_url = base_url.rstrip("/")
         self.token = token
@@ -115,7 +119,9 @@ class RemoteLookupTool:
         if self.token:
             request.add_header("Authorization", f"Bearer {self.token}")
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+            with urllib.request.urlopen(
+                request, timeout=self.timeout_seconds
+            ) as response:
                 body = response.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:

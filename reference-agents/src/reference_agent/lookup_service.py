@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
 from .benchmarks import DEFAULT_FIXTURE, load_fixture
-from .tools import MAX_KEY_LENGTH, MAX_RESPONSE_BYTES, validate_key
+from .tools import MAX_RESPONSE_BYTES, validate_key
 
 
 def _json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict) -> None:
@@ -60,13 +60,15 @@ def make_handler(entries: dict, token: str | None):
             if token is not None:
                 expected = f"Bearer {token}"
                 if self.headers.get("Authorization", "") != expected:
-                    _json_response(self, HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                    _json_response(
+                        self, HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"}
+                    )
                     return
             prefix = "/lookup/"
             if not path.startswith(prefix):
                 _json_response(self, HTTPStatus.NOT_FOUND, {"error": "not_found"})
                 return
-            key = unquote(path[len(prefix):])
+            key = unquote(path[len(prefix) :])
             cleaned = validate_key(key)
             if cleaned is None:
                 _json_response(self, HTTPStatus.BAD_REQUEST, {"error": "invalid_key"})
@@ -82,25 +84,43 @@ def make_handler(entries: dict, token: str | None):
             _json_response(self, HTTPStatus.OK, {"key": cleaned, "value": value})
 
         def do_POST(self):
-            _json_response(self, HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method_not_allowed"})
+            _json_response(
+                self, HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method_not_allowed"}
+            )
 
     return LookupHandler
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Reference lookup service (development/qualification)")
-    parser.add_argument("--host", default="127.0.0.1", help="bind host (default 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=8091, help="bind port (default 8091)")
-    parser.add_argument("--fixture", default=str(DEFAULT_FIXTURE), help="path to the fixture JSON")
-    parser.add_argument("--token", default=os.environ.get("LOOKUP_SERVICE_TOKEN"),
-                        help="require this bearer token (default: LOOKUP_SERVICE_TOKEN env; unset = no auth)")
+    parser = argparse.ArgumentParser(
+        description="Reference lookup service (development/qualification)"
+    )
+    parser.add_argument(
+        "--host", default="127.0.0.1", help="bind host (default 127.0.0.1)"
+    )
+    parser.add_argument(
+        "--port", type=int, default=8091, help="bind port (default 8091)"
+    )
+    parser.add_argument(
+        "--fixture", default=str(DEFAULT_FIXTURE), help="path to the fixture JSON"
+    )
+    parser.add_argument(
+        "--token",
+        default=os.environ.get("LOOKUP_SERVICE_TOKEN"),
+        help="require this bearer token (default: LOOKUP_SERVICE_TOKEN env; unset = no auth)",
+    )
     args = parser.parse_args()
 
     fixture = load_fixture(args.fixture)
     entries = fixture["entries"]
 
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(entries, args.token))
-    print(f"lookup-service: listening on http://{args.host}:{args.port} (fixture={args.fixture})", file=sys.stderr)
+    server = ThreadingHTTPServer(
+        (args.host, args.port), make_handler(entries, args.token)
+    )
+    print(
+        f"lookup-service: listening on http://{args.host}:{args.port} (fixture={args.fixture})",
+        file=sys.stderr,
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

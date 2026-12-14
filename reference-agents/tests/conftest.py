@@ -22,9 +22,9 @@ FIXTURE = REPO_ROOT / "fixtures" / "lookup.json"
 
 sys.path.insert(0, str(SRC))
 
-from reference_agent.benchmarks import get_tasks  # noqa: E402
-from reference_agent.lookup_service import make_handler  # noqa: E402
-from reference_agent.tools import LocalLookupTool  # noqa: E402
+from reference_agent.benchmarks import get_tasks
+from reference_agent.lookup_service import make_handler
+from reference_agent.tools import LocalLookupTool
 
 
 def _question_to_key() -> dict[str, str]:
@@ -60,7 +60,6 @@ def _tool_call_message(key: str):
             }
         ],
     }
-
 
 
 class MockModel:
@@ -114,20 +113,40 @@ class MockModel:
                     except ValueError:
                         payload = {}
                     value = payload.get("value") or "UNKNOWN"
-                    self._reply(200, _completion({"role": "assistant", "content": f"Answer: {value}"}))
+                    self._reply(
+                        200,
+                        _completion(
+                            {"role": "assistant", "content": f"Answer: {value}"}
+                        ),
+                    )
                     return
                 if mock.mode == "direct":
-                    self._reply(200, _completion({"role": "assistant", "content": "Answer: definitely-not-the-code"}))
+                    self._reply(
+                        200,
+                        _completion(
+                            {
+                                "role": "assistant",
+                                "content": "Answer: definitely-not-the-code",
+                            }
+                        ),
+                    )
                     return
                 if mock.mode == "no_answer":
-                    self._reply(200, _completion({"role": "assistant", "content": "I cannot determine this."}))
+                    self._reply(
+                        200,
+                        _completion(
+                            {"role": "assistant", "content": "I cannot determine this."}
+                        ),
+                    )
                     return
                 question = ""
                 for message in reversed(messages):
                     if message.get("role") == "user":
                         question = str(message.get("content", ""))
                         break
-                key = next((k for q, k in question_map.items() if q in question), fallback_key)
+                key = next(
+                    (k for q, k in question_map.items() if q in question), fallback_key
+                )
                 self._reply(200, _completion(_tool_call_message(key)))
 
             def _reply(self, status, payload):

@@ -27,7 +27,9 @@ class ChatClient:
         api_key: str | None = None,
         timeout_seconds: float = 30.0,
     ):
-        if not isinstance(base_url, str) or not base_url.lower().startswith(("http://", "https://")):
+        if not isinstance(base_url, str) or not base_url.lower().startswith(
+            ("http://", "https://")
+        ):
             raise ModelError("model base_url must be an http(s) URL")
         if not model:
             raise ModelError("model name must not be empty")
@@ -62,12 +64,16 @@ class ChatClient:
         if self.api_key:
             request.add_header("Authorization", f"Bearer {self.api_key}")
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+            with urllib.request.urlopen(
+                request, timeout=self.timeout_seconds
+            ) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
             raise ModelError(f"model endpoint returned HTTP {exc.code}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise ModelError(f"model endpoint unavailable: {type(exc).__name__}") from None
+            raise ModelError(
+                f"model endpoint unavailable: {type(exc).__name__}"
+            ) from None
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ModelError("model endpoint returned an oversized response")
         try:
