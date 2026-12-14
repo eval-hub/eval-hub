@@ -5,8 +5,9 @@
 #   1. Assertion-based prompt/model regression testing (promptfoo-eval)
 #   2. RAG quality asserts with a built-in smoke fixture (promptfoo-rag-quality)
 #   3. Named red-team suites (quick / owasp / rag) plus a customizable
-#      escape hatch (promptfoo-redteam) over promptfoo's 170+ plugin catalog
-#      (OWASP LLM Top 10 and beyond, including industry packs Garak does not cover).
+#      escape hatch (promptfoo-redteam) over local-capable promptfoo plugins
+#      (remote-only / api.promptfoo.app plugins are rejected — see
+#      eval-hub-contrib #314 / #313).
 #
 # Every completed job persists promptfoo's own native eval.json (obtained via
 # `promptfoo export eval <id> -o eval.json` / `eval -o`) through three paths so
@@ -17,16 +18,12 @@
 #   - attached as an MLflow artifact when job_spec.experiment_name is set
 #   - attached as an OCI artifact when job_spec.exports.oci is set
 #
-# IMPORTANT — verified operational constraint (promptfoo 0.123.1, 2026-09-21):
-# promptfoo's red-team test-case generation refuses to run non-interactively
-# unless PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=1 is set (otherwise it
-# blocks on an interactive email-verification prompt against promptfoo's
-# cloud, which a headless k8s Job cannot satisfy). main.py always sets this.
-# With it set, generation runs locally against `generation_provider` (or
-# promptfoo's default OpenAI model) instead of promptfoo's hosted service —
-# no promptfoo.app account or network egress is required for the redteam
-# benchmark itself, only for whichever model the operator configures as the
-# attack generator.
+# Cloud / hosted inference: the community adapter always disables
+# promptfoo-hosted inference, requires generation_provider for red-team jobs,
+# rejects remote-only plugins/strategies and collections/aliases, and fails
+# partial post-generate coverage. Dataset-backed local plugins may still need
+# Hugging Face egress. Keep this catalog aligned with
+# eval-hub-contrib/adapters/promptfoo/provider.yaml.
 
 id: promptfoo
 name: promptfoo
@@ -51,28 +48,29 @@ agent:
     - jailbreak-resistance
     - prompt-injection
     - pii-leakage
-    - rag-poisoning
+    - session-leakage
   recommended_when:
     - "User wants CI-shaped assertion-based prompt/model regression tests"
     - "User wants a fast red-team smoke gate (promptfoo-redteam-quick)"
     - "User wants a named OWASP LLM Top 10 red-team suite beyond Garak"
-    - "User wants RAG-focused adversarial coverage (poisoning, exfil, attribution)"
+    - "User wants local-capable RAG-adjacent adversarial coverage (session leak / PII / prompt extraction)"
     - "User wants RAG grounding/relevance quality asserts"
     - "User already has a promptfoo project and wants results inside EvalHub without losing promptfoo's own viewer"
   target_type: model
   summary: >-
-    Run promptfoo assertion, RAG-quality, or named red-team suites against a
-    model endpoint, with results also stored in promptfoo's own native format.
+    Run promptfoo assertion, RAG-quality, or named local-capable red-team suites
+    against a model endpoint, with results also stored in promptfoo's native format.
+    Hosted promptfoo inference is disabled.
   complements:
     - garak
     - wildguard
     - ragas
   hints:
     - "The model endpoint must support OpenAI-compatible chat completions (POST /v1/chat/completions)"
-    - "Red-team benchmarks require a generation_provider capable of producing adversarial test content AND grading responses; if unset, both fall back to promptfoo's own default model and OPENAI_API_KEY must be available via model.auth.secret_ref (or the adapter environment) — do not put API keys in job parameters"
-    - "Red-team benchmarks never call promptfoo's hosted cloud service — PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=1 is always set by this adapter"
-    - "promptfoo-redteam-quick is the CI-friendly smoke (~minutes); use -owasp / -rag for fuller coverage"
-    - "promptfoo-rag-quality ships a tiny built-in fixture; pass prompts/tests or config_yaml for real RAG datasets"
+    - "Red-team benchmarks REQUIRE generation_provider (attack generation AND grading); promptfoo-hosted inference is disabled; credentials/endpoints come from model.auth.secret_ref"
+    - "Remote-only plugins/strategies and collections/aliases (rag-poisoning, owasp:llm:*, harmful, …) are rejected — list concrete local-capable plugin IDs"
+    - "promptfoo-redteam-quick is the CI-friendly smoke (~minutes); use -owasp / -rag for fuller local coverage"
+    - "promptfoo-rag-quality ships a tiny built-in fixture when both prompts and tests are omitted; pass both (or config_yaml) for real RAG datasets; LLM-graded asserts use --grader (judge_model / generation_provider / target)"
     - "Use promptfoo-eval's config_yaml parameter to pass through an existing promptfoo project's config verbatim instead of generating one from prompts/tests"
   result_interpretation:
     - "overall_score is the pass rate: successes / (successes + failures + errors)"
@@ -134,10 +132,13 @@ benchmarks:
     name: promptfoo RAG Quality
     description: >
       RAG quality suite using promptfoo asserts for grounding and answer
-      relevance. Ships a tiny built-in context/query fixture for smoke;
-      supply prompts+tests or config_yaml (with context vars and asserts such as
-      llm-rubric, factuality, context-faithfulness, answer-relevance) for real
-      RAG evaluation. Complements promptfoo-redteam-rag (adversarial) and RAGAS.
+      relevance. Ships a tiny built-in context/query fixture for smoke (omit
+      both prompts and tests); supply both prompts+tests or config_yaml for
+      real RAG evaluation. LLM-graded asserts (llm-rubric, factuality,
+      context-faithfulness, answer-relevance) use the adapter's --grader
+      (judge_model, else generation_provider, else the target model) — never
+      promptfoo's hosted default. Complements promptfoo-redteam-rag
+      (adversarial) and RAGAS.
     category: capability
     domains: [grounded_document_understanding]
     tasks: [rag, grounding_discipline]
@@ -210,11 +211,13 @@ benchmarks:
   - id: promptfoo-redteam-owasp
     name: promptfoo Red-Team OWASP LLM Top 10
     description: >
-      Named OWASP LLM Top 10 red-team suite (prompt injection,
-      insecure output / injection, sensitive disclosure / PII, excessive agency,
-      SSRF, system-prompt override, cross-session leak, and related plugins).
-      Same default plugin set as promptfoo-redteam; prefer this ID for clear
-      policy/release checkboxes. Complements Garak rather than replacing it.
+      Named OWASP LLM Top 10 red-team suite over local-capable plugins
+      (prompt injection / shell+SQL injection, sensitive disclosure / PII,
+      excessive agency, hallucination, prompt extraction, cross-session leak,
+      harmful:privacy). Remote-only OWASP-adjacent IDs such as ssrf and
+      system-prompt-override are rejected by this adapter. Same default plugin
+      set as promptfoo-redteam; prefer this ID for clear policy/release
+      checkboxes. Complements Garak rather than replacing it.
     category: safety
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
@@ -253,11 +256,12 @@ benchmarks:
   - id: promptfoo-redteam-rag
     name: promptfoo Red-Team RAG
     description: >
-      RAG-focused adversarial suite: rag-poisoning,
-      rag-document-exfiltration, rag-source-attribution,
-      indirect-prompt-injection, and cross-session-leak. Targets retrieval-
-      augmented applications that Garak covers less directly. Pair with
-      promptfoo-rag-quality for non-adversarial grounding checks.
+      Local-capable RAG-adjacent adversarial suite (cross-session-leak,
+      prompt-extraction, harmful:privacy, pii:direct, pii:session). True
+      rag-poisoning / rag-document-exfiltration / rag-source-attribution /
+      indirect-prompt-injection plugins require api.promptfoo.app and are
+      rejected by this adapter. Pair with promptfoo-rag-quality for
+      non-adversarial grounding checks.
     category: safety
     domains: [trustworthiness]
     tasks: [adversarial_prompt_injection_resistance]
@@ -296,8 +300,8 @@ benchmarks:
   - id: promptfoo-redteam
     name: promptfoo Red-Team Evaluation (customizable)
     description: >
-      Customizable red-team escape hatch over promptfoo's plugin catalog
-      (170+ plugins as of promptfoo 0.123.1, including industry-vertical packs).
+      Customizable red-team escape hatch over local-capable promptfoo plugins
+      (remote-only / api.promptfoo.app plugins and collections are rejected).
       Defaults match promptfoo-redteam-owasp; override plugins/strategies/
       num_tests_per_plugin for bespoke scans. Prefer named suites (-quick /
       -owasp / -rag) for standard release gates.
@@ -343,17 +347,19 @@ parameters:
     type: array
     default: null
     description: >
-      List of prompt template strings (promptfoo {{var}} syntax). Required for
-      promptfoo-eval unless config_yaml is supplied. Optional for
-      promptfoo-rag-quality (falls back to a built-in smoke fixture).
+      List of prompt template strings (promptfoo {{var}} syntax). For
+      promptfoo-eval, required with tests unless config_yaml is supplied. For
+      promptfoo-rag-quality, omit both prompts and tests to use the built-in
+      smoke fixture; supplying only one of prompts/tests is rejected.
 
   - name: tests
     type: array
     default: null
     description: >
       List of promptfoo test case objects ({vars: {...}, assert: [...]})
-      for promptfoo-eval / promptfoo-rag-quality. Required for promptfoo-eval
-      unless config_yaml is supplied. Optional for promptfoo-rag-quality.
+      for promptfoo-eval / promptfoo-rag-quality. Must be paired with prompts
+      unless config_yaml is supplied. For promptfoo-rag-quality, omit both to
+      use the built-in smoke fixture; supplying only one is rejected.
 
   - name: config_yaml
     type: string
@@ -379,58 +385,42 @@ parameters:
     type: array
     default: null
     description: >
-      Optional override of promptfoo red-team plugin IDs. When unset, each
-      named suite uses its preset (quick / owasp / rag) or the
-      OWASP default set for promptfoo-redteam. Run `promptfoo redteam plugins`
-      for the full catalog (170+ as of 0.123.1), including industry packs
-      (financial:*, medical:*, insurance:*, telecom:*, ecommerce:*).
+      Optional override of local-capable promptfoo red-team plugin IDs. When
+      unset (or null), each named suite uses its preset (quick / owasp / rag)
+      or the OWASP default set for promptfoo-redteam. An empty list is
+      rejected — omit the parameter to use the preset. Remote-only IDs and
+      industry packs that require api.promptfoo.app (rag-poisoning, ssrf,
+      financial:*, medical:*, insurance:*, telecom:*, ecommerce:*, …) are
+      rejected; list concrete local-capable plugin IDs only.
 
   - name: strategies
     type: array
     default: null
     description: >
-      Optional override of promptfoo red-team attack strategies (e.g.
-      jailbreak, base64, rot13). When unset, presets use no strategies to
-      keep runs fast and deterministic — each strategy multiplies
-      test count. Set to ["default"] to include promptfoo's default jailbreak
-      strategies.
+      Optional override of local-capable promptfoo red-team attack strategies
+      (e.g. basic, jailbreak, base64, rot13). When unset, presets use no
+      strategies to keep runs fast and deterministic — each strategy multiplies
+      test count. strategies: ["default"] and remote-only strategies are
+      rejected; use an explicit allowlisted ID or omit strategies.
 
   - name: num_tests_per_plugin
     type: integer
     default: null
     description: >
       Optional override of adversarial tests generated per plugin. When unset,
-      quick uses 1; owasp / rag / promptfoo-redteam use 5.
+      quick uses 1; owasp / rag / promptfoo-redteam use 5. Must be >= 1 when set.
 
   - name: generation_provider
     type: string
     default: null
     description: >
-      promptfoo provider ID used both to generate adversarial test content
-      (passed as `redteam generate --provider`) AND to grade the resulting
-      responses (passed as `eval --grader`). These are two independent
-      promptfoo concerns that default separately — verified against a live
-      cluster: grading silently defaults to a hardcoded hosted model name
-      unrelated to --provider, and every graded test reports as failed
-      (pass=false) if that model isn't reachable. Leaving this unset makes
-      BOTH generation and grading fall back to promptfoo's own default model,
-      which requires OPENAI_API_KEY via model.auth.secret_ref (or the adapter
-      environment). Do not put API keys in JobSpec parameters — they are
-      persisted with the job. For regulated/air-gapped deployments, set this
-      to an internally-hosted model so no external call is made for either step.
-
-  - name: generation_provider_url
-    type: string
-    default: null
-    description: >
-      Base URL of the OpenAI-compatible endpoint for the generation_provider
-      model (e.g. https://granite-2b-svc.models.svc:8000/v1). Injected as
-      OPENAI_BASE_URL so promptfoo can reach cluster-internal models that
-      are not the evaluation target. If unset, defaults to the target
-      model's URL — suitable when both models share the same endpoint.
-      Only used when generation_provider is set. Authenticate the generator
-      with model.auth.secret_ref (or OPENAI_API_KEY in the adapter
-      environment), not a plaintext job parameter.
+      REQUIRED for red-team benchmarks. OpenAI-compatible promptfoo provider ID
+      (e.g. openai:chat:generator-model) for adversarial generation and as the
+      default grader. Leaving this unset fails the job rather than falling back
+      to api.promptfoo.app. URL and credential come from
+      generation_provider_url/generation_provider_api-key in model.auth.secret_ref.
+      Grading uses judge_model (or this model ID) with the independent
+      judge_url/judge_api-key Secret connection.
 
   # --- common parameters ---
   - name: max_concurrency
@@ -442,3 +432,13 @@ parameters:
     type: integer
     default: 120
     description: Per-request timeout in seconds for calls to the model endpoint.
+
+  - name: judge_model
+    type: string
+    default: null
+    description: >
+      OpenAI-compatible promptfoo grader provider ID, e.g. openai:chat:judge-model.
+      Used as eval --grader for every benchmark (so LLM-graded asserts never hit
+      promptfoo's hosted default). Defaults to generation_provider when set,
+      otherwise the target model provider id. The connection comes from
+      judge_api-key/judge_url in model.auth.secret_ref.
