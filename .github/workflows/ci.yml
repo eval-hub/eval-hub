@@ -125,6 +125,8 @@ jobs:
       run: make check-fixtures
     - name: Run development script regression tests
       run: make test-scripts
+    - name: Run reference agent benchmark tests
+      run: make test-reference-agents
 
   unit-coverage:
     name: Unit tests with coverage

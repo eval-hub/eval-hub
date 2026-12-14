@@ -1,0 +1,25 @@
+# Sandbox image for the reference agent benchmarks.
+#
+# Build from the reference-agents/ directory:
+#   podman build -t quay.io/evalhub/reference-agent:latest -f reference-agents/Containerfile reference-agents
+#
+# The image contains the benchmark implementation, the fixture and nothing
+# else. It carries no credentials, no callback wiring and no launcher code;
+# the launcher injects the job file and the model/lookup tokens at dispatch.
+FROM registry.access.redhat.com/ubi9/python-311:latest
+
+WORKDIR /opt/reference-agent
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/opt/reference-agent/src \
+    REFERENCE_AGENT_FIXTURE=/opt/reference-agent/fixtures/lookup.json
+
+COPY src/ ./src/
+COPY fixtures/ ./fixtures/
+
+USER 1001
+
+# Default entrypoint; the launcher overrides nothing about it. With no job
+# file present the process exits 3, which is the correct signal for a
+# misdispatched run.
+ENTRYPOINT ["python3", "-m", "reference_agent"]

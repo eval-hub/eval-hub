@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reference-agent"
+version = "0.1.0"
+description = "Reference agent benchmarks (agent-local-lookup, agent-remote-lookup) for the EvalHub OpenShell Phase 1 pilot"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+authors = [{name = "Red Hat, Inc."}]
+keywords = ["eval-hub", "openshell", "agent", "benchmark"]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+reference-agent = "reference_agent.__main__:main"
+reference-lookup-service = "reference_agent.lookup_service:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["reference_agent"]
+
+[tool.setuptools.package-data]
+reference_agent = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

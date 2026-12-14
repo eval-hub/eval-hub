@@ -1,0 +1,77 @@
+{
+  "schema": "evalhub.reference-agent.fixture/v1",
+  "entries": {
+    "harbour-north-beacon": {
+      "value": "HN-7QU2-1143",
+      "kind": "inventory-code",
+      "description": "Inventory code for the harbour north beacon"
+    },
+    "harbour-south-beacon": {
+      "value": "HS-3MFX-7718",
+      "kind": "inventory-code",
+      "description": "Inventory code for the harbour south beacon"
+    },
+    "lighthouse-ash-point": {
+      "value": "LA-9RBD-2056",
+      "kind": "inventory-code",
+      "description": "Inventory code for the lighthouse at ash point"
+    },
+    "bell-rock-buoy": {
+      "value": "BR-5TKC-9034",
+      "kind": "inventory-code",
+      "description": "Inventory code for the bell rock buoy"
+    },
+    "tide-gauge-east": {
+      "value": "TG-2JWQ-4471",
+      "kind": "inventory-code",
+      "description": "Inventory code for the east tide gauge"
+    },
+    "signal-panel-night": {
+      "value": "SP-8VLN-6620",
+      "kind": "inventory-code",
+      "description": "Inventory code for the night signal panel"
+    }
+  },
+  "tasks": {
+    "agent-local-lookup": [
+      {
+        "id": "local-1",
+        "question": "What is the inventory code for the harbour north beacon?",
+        "tool_key": "harbour-north-beacon",
+        "expected": "HN-7QU2-1143"
+      },
+      {
+        "id": "local-2",
+        "question": "What is the inventory code for the bell rock buoy?",
+        "tool_key": "bell-rock-buoy",
+        "expected": "BR-5TKC-9034"
+      },
+      {
+        "id": "local-3",
+        "question": "What is the inventory code for the tide gauge east?",
+        "tool_key": "tide-gauge-east",
+        "expected": "TG-2JWQ-4471"
+      }
+    ],
+    "agent-remote-lookup": [
+      {
+        "id": "remote-1",
+        "question": "What is the inventory code for the lighthouse ash point?",
+        "tool_key": "lighthouse-ash-point",
+        "expected": "LA-9RBD-2056"
+      },
+      {
+        "id": "remote-2",
+        "question": "What is the inventory code for the harbour south beacon?",
+        "tool_key": "harbour-south-beacon",
+        "expected": "HS-3MFX-7718"
+      },
+      {
+        "id": "remote-3",
+        "question": "What is the inventory code for the night signal panel?",
+        "tool_key": "signal-panel-night",
+        "expected": "SP-8VLN-6620"
+      }
+    ]
+  }
+}

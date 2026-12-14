@@ -571,7 +571,12 @@ test-fvt-race: start-service ## Run FVT (API + MCP) with race detector but witho
 
 test-all-race: test-race test-fvt-race ## Run all race detector tests (unit + FVT, no coverage)
 
-test-all: test test-scripts test-fvt test-fvt-server test-mcp-fvt ## Run all tests (unit + script regressions + FVT)
+.PHONY: test-reference-agents
+test-reference-agents: ## Run the reference agent benchmark tests (uv + pytest)
+	@echo "Running reference agent benchmark tests..."
+	@cd reference-agents && uv run --with pytest python -m pytest
+
+test-all: test test-scripts test-reference-agents test-fvt test-fvt-server test-mcp-fvt ## Run all tests (unit + script regressions + reference agents + FVT)
 
 test-help: ## Display Go test flags documentation
 	@go help testflag
