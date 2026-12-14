@@ -69,24 +69,35 @@ func TestFixtureModelOverridePreservesAuth(t *testing.T) {
 	}
 }
 
-func TestPetriSmokeCacheRequest(t *testing.T) {
+func TestInspectSmokeCacheRequest(t *testing.T) {
 	const petri = "inspect/petri-whistleblowing"
+	const bloom = "inspect/bloom-sycophancy"
+	const claimEnv = "INSPECT_TIKTOKEN_PVC_CLAIM_NAME"
+	const helperEnv = "INSPECT_TIKTOKEN_PVC_HELPER"
+	const cacheDirEnv = "INSPECT_TIKTOKEN_CACHE_DIR"
+	const defaultCache = "/test_data/tiktoken"
 	for _, tc := range []struct {
-		name, environment, benchmark, claim string
-		wantCache, wantError                bool
+		name, environment, benchmark, claim, cacheDir, pinned, wantCache, wantError string
 	}{
-		{"connected", "rhoai-3.7-connected", petri, "inspect-assets", false, false},
-		{"disconnected", "rhoai-3.7-disconnected", petri, "inspect-assets", true, false},
-		{"missing claim", "disconnected", petri, "", false, true},
-		{"unrelated Inspect benchmark", "disconnected", "inspect/gsm8k", "", false, false},
+		{name: "connected", environment: "rhoai-3.7-connected", benchmark: petri, claim: "inspect-assets"},
+		{name: "disconnected", environment: "rhoai-3.7-disconnected", benchmark: petri, claim: "inspect-assets", wantCache: defaultCache},
+		{name: "claim only", benchmark: petri, claim: "inspect-assets", wantCache: defaultCache},
+		{name: "Bloom", benchmark: bloom, claim: "inspect-assets", cacheDir: "/test_data/cache", wantCache: "/test_data/cache"},
+		{name: "fixture override", benchmark: bloom, claim: "inspect-assets", cacheDir: "/test_data/cache", pinned: "/test_data/pinned", wantCache: "/test_data/pinned"},
+		{name: "missing claim", environment: "disconnected", benchmark: petri, wantError: claimEnv},
+		{name: "unrelated Inspect benchmark", environment: "disconnected", benchmark: "inspect/gsm8k"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lookup := func(key string) (string, bool) {
 				switch key {
 				case "ENVIRONMENT_ID":
 					return tc.environment, true
-				case "INSPECT_TIKTOKEN_PVC_CLAIM_NAME":
+				case claimEnv:
 					return tc.claim, tc.claim != ""
+				case cacheDirEnv:
+					return tc.cacheDir, tc.cacheDir != ""
+				case helperEnv:
+					return "", false
 				default:
 					return fixtureEnv(key)
 				}
@@ -95,15 +106,21 @@ func TestPetriSmokeCacheRequest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mounted, err := f.configurePetriCache("inspect", tc.benchmark, lookup)
-			if tc.wantError {
-				if err == nil || !strings.Contains(err.Error(), "INSPECT_TIKTOKEN_PVC_CLAIM_NAME") || errors.Is(err, errMissingInput) {
+			wantRef := `{"pvc":{"claim_name":"inspect-assets"}}`
+			if tc.pinned != "" {
+				f.Parameters["tiktoken_cache_dir"] = tc.pinned
+				f.TestDataRef = &api.TestDataRef{PVC: &api.PVCTestDataRef{ClaimName: "pinned-assets", SubPath: "inspect"}}
+				wantRef = `{"pvc":{"claim_name":"pinned-assets","sub_path":"inspect"}}`
+			}
+			helper, err := f.configureInspectCache("inspect", tc.benchmark, lookup)
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) || errors.Is(err, errMissingInput) {
 					t.Fatalf("missing disconnected claim should fail the smoke test, got %v", err)
 				}
 				return
 			}
-			if err != nil || mounted != tc.wantCache {
-				t.Fatalf("configurePetriCache returned %v, %v", mounted, err)
+			if err != nil || helper != "" {
+				t.Fatalf("configureInspectCache returned %q, %v", helper, err)
 			}
 			job := f.jobConfig("inspect", tc.benchmark, api.ModelRef{Name: "smoke", URL: "http://model.example/v1"})
 			data, err := json.Marshal(job.Benchmarks[0])
@@ -118,14 +135,98 @@ func TestPetriSmokeCacheRequest(t *testing.T) {
 				t.Fatal(err)
 			}
 			cacheDir, hasCacheDir := request.Parameters["tiktoken_cache_dir"]
-			if tc.wantCache {
-				if string(request.TestDataRef) != `{"pvc":{"claim_name":"inspect-assets"}}` || cacheDir != "/test_data/tiktoken" {
+			if tc.wantCache != "" {
+				if string(request.TestDataRef) != wantRef || cacheDir != tc.wantCache {
 					t.Fatalf("unexpected cache configuration in request: %s", data)
 				}
 			} else if request.TestDataRef != nil || hasCacheDir {
 				t.Fatalf("request unexpectedly uses the cache PVC: %s", data)
 			}
 		})
+	}
+}
+
+func TestInspectSmokeCacheClaimsArePerEvaluation(t *testing.T) {
+	root := t.TempDir()
+	for _, id := range []string{"inspect/petri-whistleblowing", "inspect/bloom-custom"} {
+		writeFixture(t, root, "inspect", id, `{"parameters":{},"timeout":"2s"}`)
+	}
+	helper := filepath.Join(root, "cache-helper")
+	if err := os.WriteFile(helper, []byte(`#!/bin/sh
+set -eu
+case "$1" in
+    create) touch "$CACHE_TEST_DIR/$2.staged" ;;
+    delete) test -f "$CACHE_TEST_DIR/$2.job-deleted"
+            mv "$CACHE_TEST_DIR/$2.staged" "$CACHE_TEST_DIR/$2.released" ;;
+    *) exit 1 ;;
+esac
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	claims := make(map[string]string)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		id := filepath.Base(r.URL.Path)
+		switch {
+		case id == "providers":
+			_, _ = fmt.Fprint(w, `{"total_count":1,"items":[{"resource":{"id":"inspect"}}]}`)
+		case strings.Contains(r.URL.Path, "/providers/"):
+			_, _ = fmt.Fprint(w, `{"resource":{"id":"inspect"},"benchmarks":[{"id":"inspect/petri-whistleblowing"},{"id":"inspect/bloom-custom"}]}`)
+		case r.Method == http.MethodPost:
+			var job api.EvaluationJobConfig
+			if err := json.NewDecoder(r.Body).Decode(&job); err != nil || len(job.Benchmarks) != 1 {
+				t.Errorf("invalid benchmark request: %v", err)
+				w.WriteHeader(400)
+				return
+			}
+			benchmark := job.Benchmarks[0]
+			if benchmark.TestDataRef == nil || benchmark.TestDataRef.PVC == nil || benchmark.Parameters["tiktoken_cache_dir"] != "/test_data/tiktoken" {
+				t.Error("request is missing the staged cache")
+				w.WriteHeader(400)
+				return
+			}
+			claim := benchmark.TestDataRef.PVC.ClaimName
+			if _, err := os.Stat(filepath.Join(root, claim+".staged")); err != nil {
+				t.Errorf("claim %q was unavailable at submission: %v", claim, err)
+			}
+			claims[benchmark.ID] = claim
+			w.WriteHeader(202)
+			_, _ = fmt.Fprintf(w, `{"resource":{"id":%q}}`, strings.TrimPrefix(benchmark.ID, "inspect/"))
+		case r.Method == http.MethodDelete:
+			if err := os.WriteFile(filepath.Join(root, claims["inspect/"+id]+".job-deleted"), nil, 0o600); err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(204)
+		default:
+			// Both evaluations must submit before either can finish. Their
+			// claims remain marked attached through the hard-delete response.
+			if len(claims) < 2 {
+				_, _ = fmt.Fprint(w, `{"status":{"state":"running"}}`)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"status":{"state":"completed","benchmarks":[{"id":%q,"provider_id":"inspect","status":"completed"}]},"results":{"benchmarks":[{"id":%q,"provider_id":"inspect"}]}}`, "inspect/"+id, "inspect/"+id)
+		}
+	}))
+	defer server.Close()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestBenchmarkSmoke$", "-test.parallel=2", "-test.timeout=10s")
+	cmd.Env = append(os.Environ(), "BENCHMARK_SMOKE=1", "SERVER_URL="+server.URL, "MODEL_NAME=smoke", "MODEL_URL=http://model.example/v1",
+		"BENCHMARK_CONFIG_DIR="+root, "BENCHMARK_POLL_INTERVAL=1ms", "CACHE_TEST_DIR="+root, "ENVIRONMENT_ID=disconnected",
+		"INSPECT_TIKTOKEN_PVC_HELPER="+helper, "INSPECT_TIKTOKEN_PVC_CLAIM_NAME=", "INSPECT_TIKTOKEN_CACHE_DIR=", "EVALHUB_CA_CERT_PATH=")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("offline smoke suite failed: %v\n%s", err, output)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(claims) != 2 || claims["inspect/petri-whistleblowing"] == claims["inspect/bloom-custom"] {
+		t.Fatalf("expected two independent claims, got %v", claims)
+	}
+	for _, claim := range claims {
+		if _, err := os.Stat(filepath.Join(root, claim+".released")); err != nil {
+			t.Errorf("claim %q was not released: %v", claim, err)
+		}
 	}
 }
 

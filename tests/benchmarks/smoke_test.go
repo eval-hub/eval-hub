@@ -11,11 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -70,7 +70,6 @@ func TestBenchmarkSmoke(t *testing.T) {
 	}
 	progress := &benchmarkProgress{}
 	var configured, skipped, submitted atomic.Int64
-	var petriCache sync.Mutex
 	t.Cleanup(func() {
 		t.Logf("benchmarks: configured=%d skipped=%d submitted=%d", configured.Load(), skipped.Load(), submitted.Load())
 		t.Log(progress.line())
@@ -111,7 +110,7 @@ func TestBenchmarkSmoke(t *testing.T) {
 				if err != nil {
 					t.Fatalf("fixture %s: %v", path, err)
 				}
-				usesPetriCache, err := fixture.configurePetriCache(provider.Resource.ID, benchmark.ID, smokeEnv)
+				cacheHelper, err := fixture.configureInspectCache(provider.Resource.ID, benchmark.ID, smokeEnv)
 				if err != nil {
 					t.Fatalf("fixture %s: %v", path, err)
 				}
@@ -139,11 +138,8 @@ func TestBenchmarkSmoke(t *testing.T) {
 					}
 					t.Fatalf("invalid evaluation request: %v", err)
 				}
-				if usesPetriCache {
-					// The cache claim can use ReadWriteOnce storage. Keep one
-					// Petri job on it at a time, including job cleanup.
-					petriCache.Lock()
-					t.Cleanup(petriCache.Unlock)
+				if cacheHelper != "" {
+					stageInspectCache(t, cacheHelper, fixture.TestDataRef.PVC.ClaimName)
 				}
 				timeout, _ := positiveDuration(fixture.Timeout) // validated by loadFixture
 				ctx, cancel := context.WithTimeout(t.Context(), timeout)
@@ -483,26 +479,73 @@ func positiveDuration(value string) (time.Duration, error) {
 	return duration, nil
 }
 
-func (f *fixture) configurePetriCache(provider, benchmark string, lookup func(string) (string, bool)) (bool, error) {
-	if provider != "inspect" || !strings.HasPrefix(benchmark, "inspect/petri-") {
-		return false, nil
+// configureInspectCache returns the helper to invoke when this evaluation
+// needs its own claim. A caller can also supply a pre-staged claim.
+func (f *fixture) configureInspectCache(provider, benchmark string, lookup func(string) (string, bool)) (string, error) {
+	petri := strings.HasPrefix(benchmark, "inspect/petri-")
+	bloom := strings.HasPrefix(benchmark, "inspect/bloom-")
+	if provider != "inspect" || (!petri && !bloom) {
+		return "", nil
 	}
 	environment, _ := lookup("ENVIRONMENT_ID")
-	if !strings.Contains(strings.ToLower(environment), "disconnected") {
-		return false, nil
+	environment = strings.ToLower(environment)
+	disconnected := strings.Contains(environment, "disconnected")
+	if !disconnected && strings.Contains(environment, "connected") {
+		return "", nil
 	}
 	const claimEnv = "INSPECT_TIKTOKEN_PVC_CLAIM_NAME"
+	const helperEnv = "INSPECT_TIKTOKEN_PVC_HELPER"
 	claim, _ := lookup(claimEnv)
 	claim = strings.TrimSpace(claim)
-	if claim == "" {
-		return false, fmt.Errorf("%s is required for disconnected Petri smoke tests", claimEnv)
+	helper, _ := lookup(helperEnv)
+	helper = strings.TrimSpace(helper)
+	if claim == "" && helper == "" && !disconnected {
+		return "", nil
 	}
-	if f.TestDataRef != nil {
-		return false, fmt.Errorf("disconnected Petri smoke tests use %s and cannot also use fixture test data", claimEnv)
+	switch {
+	case f.TestDataRef != nil:
+		if f.TestDataRef.PVC == nil {
+			return "", errors.New("Inspect smoke cache requires a PVC test_data_ref")
+		}
+		helper = "" // A fixture can already name a staged claim and subpath.
+	case claim != "" && helper != "":
+		return "", fmt.Errorf("set only one of %s or %s", claimEnv, helperEnv)
+	case claim != "":
+		f.TestDataRef = &api.TestDataRef{PVC: &api.PVCTestDataRef{ClaimName: claim}}
+	case helper != "":
+		f.TestDataRef = &api.TestDataRef{PVC: &api.PVCTestDataRef{ClaimName: "evalhub-inspect-" + uuid.NewString()}}
+	default:
+		return "", fmt.Errorf("set %s or %s for disconnected Petri and Bloom smoke tests", claimEnv, helperEnv)
 	}
-	f.TestDataRef = &api.TestDataRef{PVC: &api.PVCTestDataRef{ClaimName: claim}}
-	f.Parameters["tiktoken_cache_dir"] = "/test_data/tiktoken"
-	return true, nil
+	if _, pinned := f.Parameters["tiktoken_cache_dir"]; !pinned {
+		cacheDir, _ := lookup("INSPECT_TIKTOKEN_CACHE_DIR")
+		cacheDir = strings.TrimSpace(cacheDir)
+		if cacheDir == "" {
+			cacheDir = "/test_data/tiktoken"
+		}
+		f.Parameters["tiktoken_cache_dir"] = cacheDir
+	}
+	return helper, nil
+}
+
+func stageInspectCache(t *testing.T, helper, claim string) {
+	t.Helper()
+	// Register claim cleanup before provisioning or submitting the job. Job
+	// deletion runs first, and PVC protection handles any terminating pods.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if output, err := exec.CommandContext(ctx, helper, "delete", claim).CombinedOutput(); err != nil {
+			t.Errorf("delete Inspect cache claim %s: %v\n%s", claim, err, output)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, helper, "create", claim).CombinedOutput()
+	if err != nil {
+		t.Fatalf("stage Inspect cache claim %s: %v\n%s", claim, err, output)
+	}
+	t.Logf("staged Inspect cache claim %s", claim)
 }
 
 func (f fixture) jobConfig(provider, benchmark string, model api.ModelRef) api.EvaluationJobConfig {
