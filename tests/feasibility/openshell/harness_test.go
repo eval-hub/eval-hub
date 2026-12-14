@@ -483,6 +483,71 @@ func TestStorageCleanPasses(t *testing.T) {
 	}
 }
 
+func writeTempFile(t *testing.T, name string, contents []byte) string {
+	t.Helper()
+	path := t.TempDir() + "/" + name
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestParseFlagsPlaintextHTTPRequiresNoAuth(t *testing.T) {
+	_, err := parseFlags([]string{"--endpoint", "http://127.0.0.1:8080", "--workspace", "ws"})
+	if err == nil || !strings.Contains(err.Error(), "--no-auth is required") {
+		t.Fatalf("plaintext endpoint without --no-auth must fail, got %v", err)
+	}
+}
+
+func TestParseFlagsPlaintextHTTPWithNoAuthOK(t *testing.T) {
+	cli, err := parseFlags([]string{"--endpoint", "http://127.0.0.1:8080", "--workspace", "ws", "--no-auth"})
+	if err != nil {
+		t.Fatalf("plaintext development gateway must be accepted with --no-auth: %v", err)
+	}
+	if cli.Transport != "plaintext" {
+		t.Fatalf("transport = %q, want plaintext", cli.Transport)
+	}
+}
+
+func TestParseFlagsPlaintextHTTPRejectsCACert(t *testing.T) {
+	ca := writeTempFile(t, "ca.pem", []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"))
+	_, err := parseFlags([]string{"--endpoint", "http://127.0.0.1:8080", "--workspace", "ws", "--no-auth", "--ca-cert", ca})
+	if err == nil || !strings.Contains(err.Error(), "meaningless") {
+		t.Fatalf("plaintext endpoint with --ca-cert must fail, got %v", err)
+	}
+}
+
+func TestParseFlagsHTTPSEndpointNeedsCA(t *testing.T) {
+	_, err := parseFlags([]string{"--endpoint", "https://gw.example.test:443", "--workspace", "ws", "--token-file", writeTempFile(t, "token", []byte("abc"))})
+	if err == nil || !strings.Contains(err.Error(), "--ca-cert") {
+		t.Fatalf("TLS endpoint must require --ca-cert, got %v", err)
+	}
+}
+
+func TestParseFlagsHTTPSEndpointOK(t *testing.T) {
+	ca := writeTempFile(t, "ca.pem", []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"))
+	tok := writeTempFile(t, "token", []byte("workspace-member-token"))
+	cli, err := parseFlags([]string{"--endpoint", "https://gw.example.test:443", "--workspace", "ws", "--ca-cert", ca, "--token-file", tok})
+	if err != nil {
+		t.Fatalf("TLS endpoint with CA and token must be accepted: %v", err)
+	}
+	if cli.Transport != "tls" {
+		t.Fatalf("transport = %q, want tls", cli.Transport)
+	}
+}
+
+func TestDryRunPlanRecordsPlaintextTransport(t *testing.T) {
+	cli, err := parseFlags([]string{"--endpoint", "http://127.0.0.1:8080", "--workspace", "ws", "--no-auth", "--dry-run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := dryRunPlan(cli.config)
+	transport, ok := plan["transport"].(string)
+	if !ok || !strings.Contains(transport, "plaintext") {
+		t.Fatalf("plan should record plaintext transport: %v", plan)
+	}
+}
+
 func TestDryRunPlanNeedsNoGateway(t *testing.T) {
 	cli, err := parseFlags([]string{"--dry-run"})
 	if err != nil {

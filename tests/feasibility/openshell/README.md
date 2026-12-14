@@ -74,6 +74,25 @@ recorded), `--sandbox-namespace`/`OPENSHELL_SANDBOX_NAMESPACE` (enables the
 PVC check), `--kubectl`, `--timeout`, `--policy-timeout`, `--ready-timeout`,
 `--poll-interval`, `--require-non-admin`, `--evidence`, `--dry-run`.
 
+`--endpoint` accepts `host:port` (TLS), `https://host:port` (TLS) or
+`http://host:port` (plaintext, **development gateways only**). A plaintext
+endpoint requires `--no-auth`, forbids `--ca-cert`, and is recorded as
+`transport: plaintext`, `auth: none` in the evidence; qualification on the
+target installation must use TLS. `--dry-run` prints the plan and contacts
+nothing. `--no-auth` exists only for development gateways; TLS verification
+cannot be disabled by this tool. On a Kind cluster (e.g. the one installed by
+`k8s-tests openshell`), the gateway serves plaintext on the Service port
+(default 8080) and is unauthenticated by default:
+
+```sh
+kubectl port-forward -n openshell statefulset/openshell 8080:8080
+go run ./tests/feasibility/openshell \
+  --endpoint http://127.0.0.1:8080 --workspace default --no-auth \
+  --image <reference-agent-image-or-ubi> --sandbox-namespace openshell --dry-run
+```
+
+Kind runs are development evidence only; RHAI-151053 and everything requiring
+OVN-Kubernetes/SCC/PSA remain unverifiable there.
 
 ## Evidence
 
@@ -84,6 +103,7 @@ PVC check), `--kubectl`, `--timeout`, `--policy-timeout`, `--ready-timeout`,
   "schema": "evalhub.openshell-feasibility.evidence/v1",
   "harness_version": "0.1.0",
   "workspace": "…",
+  "transport": "tls", "auth": "token-file",
   "started_at": "…", "completed_at": "…",
   "request_ids": {"create": "…", "exec": "…", "distinct": true, "mode": "…"},
   "checks": [{"name": "versions", "status": "pass", "duration_ms": 12, "detail": "…"}],

@@ -29,12 +29,23 @@ func (h *harness) Run(ctx context.Context) evidence {
 	for execID == createID {
 		execID = uuid.NewString()
 	}
+	transport := h.cfg.Transport
+	if transport == "" {
+		transport = "tls"
+	}
+	auth := "token-file"
+	if h.cfg.NoAuth {
+		auth = "none"
+	}
+
 	st := &runState{
 		cfg: h.cfg,
 		evidence: evidence{
 			Schema:         evidenceSchema,
 			HarnessVersion: harnessVersion,
 			Workspace:      h.cfg.Workspace,
+			Transport:      transport,
+			Auth:           auth,
 			StartedAt:      time.Now().UTC(),
 			RequestIDs:     requestIDEvidence{Create: createID, Exec: execID, Distinct: createID != execID, Mode: requestIDMode},
 		},

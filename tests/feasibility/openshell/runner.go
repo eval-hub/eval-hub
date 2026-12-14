@@ -30,10 +30,17 @@ func dryRunPlan(cfg config) map[string]any {
 	if name == "" {
 		name = "feas-<random>"
 	}
+	transport := "tls"
+	if strings.HasPrefix(cfg.Endpoint, "http://") {
+		transport = "plaintext (development gateways only)"
+	} else if strings.HasPrefix(cfg.Endpoint, "https://") {
+		transport = "tls"
+	}
 	plan := map[string]any{
 		"schema":    "evalhub.openshell-feasibility.plan/v1",
 		"workspace": cfg.Workspace,
 		"endpoint":  cfg.Endpoint,
+		"transport": transport,
 		"image":     cfg.Image,
 		"sandbox":   name,
 		"auth":      map[string]any{"token_file_set": cfg.TokenFile != "", "no_auth": cfg.TokenFile == ""},
@@ -94,7 +101,8 @@ func Main() int {
 	cfg := cli.config
 
 	var auth v1.AuthProvider
-	if cli.NoAuth {
+	if cfg.NoAuth {
+		// Development gateways only (recorded as auth=none in evidence).
 		auth = v1.NoAuth()
 	} else {
 		token, err := readToken(cfg.TokenFile)
@@ -105,12 +113,15 @@ func Main() int {
 		auth = v1.StaticToken(token)
 	}
 
-	client, err := v1.NewClient(v1.Config{
+	clientCfg := v1.Config{
 		Address: cfg.Endpoint,
 		Auth:    auth,
-		TLS:     &v1.TLSConfig{CAFile: cfg.CACert},
 		Timeout: cfg.ReadyTimeout,
-	})
+	}
+	if cfg.Transport != "plaintext" {
+		clientCfg.TLS = &v1.TLSConfig{CAFile: cfg.CACert}
+	}
+	client, err := v1.NewClient(clientCfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "connect to gateway: %v\n", err)
 		return 1

@@ -89,6 +89,8 @@ type evidence struct {
 	Schema         string            `json:"schema"`
 	HarnessVersion string            `json:"harness_version"`
 	Workspace      string            `json:"workspace"`
+	Transport      string            `json:"transport"` // "tls" (default) or "plaintext" (development gateways only)
+	Auth           string            `json:"auth"`      // "token-file" or "none" (development gateways only)
 	StartedAt      time.Time         `json:"started_at"`
 	CompletedAt    time.Time         `json:"completed_at"`
 	Checks         []checkResult     `json:"checks"`

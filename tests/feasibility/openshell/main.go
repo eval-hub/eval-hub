@@ -26,6 +26,50 @@ type cliConfig struct {
 	DryRun       bool
 }
 
+// resolveTransport validates the endpoint and its transport against the
+// credential flags. Plaintext (http://) is for development gateways only: it
+// requires --no-auth, forbids --ca-cert and is recorded in the evidence.
+// https:// and bare host:port both use verified TLS; a CA bundle is mandatory
+// there. Returns the transport, the address the SDK should dial (unchanged —
+// the SDK selects by scheme) and a list of problems.
+func resolveTransport(endpoint, caCert string, noAuth bool) (string, []string) {
+	var problems []string
+	transport := "tls"
+	switch {
+	case strings.HasPrefix(endpoint, "http://"):
+		transport = "plaintext"
+		host := strings.TrimPrefix(endpoint, "http://")
+		h, _, err := net.SplitHostPort(host)
+		if err != nil || h == "" {
+			problems = append(problems, fmt.Sprintf("--endpoint %q must be http://host:port", endpoint))
+		}
+		if caCert != "" {
+			problems = append(problems, "--ca-cert is meaningless with plaintext http:// endpoints")
+		}
+		if !noAuth {
+			problems = append(problems, "--no-auth is required with plaintext http:// endpoints (the SDK refuses tokens without transport security)")
+		}
+	case strings.HasPrefix(endpoint, "https://"):
+		host := strings.TrimPrefix(endpoint, "https://")
+		h, _, err := net.SplitHostPort(host)
+		if err != nil || h == "" {
+			problems = append(problems, fmt.Sprintf("--endpoint %q must be https://host:port", endpoint))
+		}
+		if caCert == "" {
+			problems = append(problems, "--ca-cert (or OPENSHELL_CA_CERT) is required for TLS endpoints")
+		}
+	default:
+		h, _, err := net.SplitHostPort(endpoint)
+		if err != nil || h == "" {
+			problems = append(problems, fmt.Sprintf("--endpoint %q must be host:port (or http://host:port for development gateways)", endpoint))
+		}
+		if caCert == "" {
+			problems = append(problems, "--ca-cert (or OPENSHELL_CA_CERT) is required; the harness never disables TLS verification")
+		}
+	}
+	return transport, problems
+}
+
 func parseFlags(args []string) (cliConfig, error) {
 	cfg := defaultConfig()
 	cli := cliConfig{}
@@ -59,18 +103,21 @@ func parseFlags(args []string) (cliConfig, error) {
 	}
 
 	var problems []string
+	var transport string
 	if cfg.Endpoint == "" {
 		problems = append(problems, "--endpoint (or OPENSHELL_ENDPOINT) is required")
-	} else if host, _, err := net.SplitHostPort(cfg.Endpoint); err != nil || host == "" {
-		problems = append(problems, fmt.Sprintf("--endpoint %q must be host:port", cfg.Endpoint))
+	} else {
+		transport, problems = resolveTransport(cfg.Endpoint, cfg.CACert, cli.NoAuth)
+		cfg.Transport = transport
+		cfg.NoAuth = cli.NoAuth
 	}
 	if cfg.Workspace == "" {
 		problems = append(problems, "--workspace (or OPENSHELL_WORKSPACE) is required")
 	}
-	if cfg.CACert == "" {
-		problems = append(problems, "--ca-cert (or OPENSHELL_CA_CERT) is required; the harness never disables TLS verification")
-	} else if info, err := os.Stat(cfg.CACert); err != nil || info.IsDir() {
-		problems = append(problems, fmt.Sprintf("--ca-cert %q is not a readable file", cfg.CACert))
+	if cfg.CACert != "" {
+		if info, err := os.Stat(cfg.CACert); err != nil || info.IsDir() {
+			problems = append(problems, fmt.Sprintf("--ca-cert %q is not a readable file", cfg.CACert))
+		}
 	}
 	if !cli.NoAuth {
 		if cfg.TokenFile == "" {
@@ -85,5 +132,6 @@ func parseFlags(args []string) (cliConfig, error) {
 	if len(problems) > 0 {
 		return cli, errors.New(strings.Join(problems, "; "))
 	}
+	cli.config = cfg
 	return cli, nil
 }

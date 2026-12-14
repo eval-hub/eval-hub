@@ -30,6 +30,8 @@ type config struct {
 	PollInterval    time.Duration
 	ReadyTimeout    time.Duration
 	RequireNonAdmin bool
+	Transport       string // "tls" (default) or "plaintext" (http:// endpoints, development gateways only)
+	NoAuth          bool   // connect without credentials; development gateways only
 }
 
 func defaultConfig() config {
