@@ -1,0 +1,52 @@
+---
+title: Agent evaluations in EvalHub — RHOAI 3.7 GA release (Developer Preview)
+config:
+  look: classic
+  flowchart:
+    wrappingWidth: 330
+    nodeSpacing: 70
+    rankSpacing: 36
+    diagramPadding: 22
+    titleTopMargin: 12
+  themeCSS: |
+    .flowchartTitleText { font-size: 22px !important; font-weight: bold; fill: #233d56 !important; }
+    .cluster-label span { font-weight: bold; }
+---
+flowchart TB
+    U(["User<br/>EvalHub REST API or SDK"])
+    U <-->|Submit, query or cancel<br/>X-Tenant = project name| E
+    A["Administrator<br/>One launcher namespace per instance<br/>One workspace per Tenant project<br/>Approved native OpenShell policies"] -.->|Bind project UID to workspace<br/>and permitted policy revisions| E
+    E["EvalHub API and Kubernetes runtime<br/>Authorize tenant and resolve benchmark<br/>Check policy_ref against tenant approvals"]
+    subgraph P["Launcher namespace"]
+        R[("Protected recovery ConfigMap<br/>One active run per Tenant project<br/>Run ID, sandbox ID and deadline<br/>Policy reference, hash and version")]
+        L["Trusted launcher Job and sidecar<br/>Tenant identity and launcher-only Secret<br/>Verify active policy before agent starts"]
+    end
+    T["Administrator recovery tool<br/>Inspect by run ID and verify ownership<br/>Release only after verified cleanup"]
+    R -.->|If cleanup is uncertain| T
+    E <-->|Reserve slot<br/>Track run| R
+    E <-->|Job and callbacks<br/>Original X-Tenant| L
+    L <-->|Create with approved policy<br/>Check loaded revision over TLS| G
+    G["OpenShell gateway and Kubernetes driver<br/>Create, execute, retrieve result and delete"]
+    T -.->|Reconcile abandoned run| G
+    G -->|Agent Sandbox controller| N
+    subgraph N["Dedicated sandbox namespace in shared mode"]
+        direction LR
+        B["Fresh sandbox per agent evaluation<br/>Agent loop, approved tools and scorer<br/>No gateway, cluster or model keys"]
+        V[("Per-run storage<br/>Reclaim on deletion")]
+        S["Per-sandbox supervisor<br/>Enforce this benchmark’s policy"]
+        V --- B
+        B <-->|Requests| S
+    end
+    N <-->|Supervisor only<br/>Cluster rules also apply| M(["Model and tool endpoints<br/>allowed for this evaluation"])
+    classDef trusted fill:#e3f3ed,stroke:#278163,color:#12392d,stroke-width:1.6px
+    classDef shell fill:#e4effb,stroke:#386999,color:#153657,stroke-width:1.6px
+    classDef admin fill:#fff3dc,stroke:#ab7123,color:#583b0c,stroke-width:1.6px
+    classDef run fill:#f1eafd,stroke:#8563b2,color:#372450,stroke-width:1.6px
+    classDef external fill:#243954,stroke:#243954,color:#ffffff
+    class A,T admin
+    class E,L,R trusted
+    class G,S shell
+    class B,V run
+    class U,M external
+    style P fill:#f5fbf9,stroke:#87b6a8
+    style N fill:#faf8ff,stroke:#b39ed2
