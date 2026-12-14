@@ -1,10 +1,13 @@
 package features
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/cucumber/godog"
@@ -72,17 +75,39 @@ func TestMain(m *testing.M) {
 
 	fmt.Printf("Running FVT tests with tags=%s and paths=%s from args %s\n", opts.Tags, opts.Paths, os.Args[1:])
 
+	if status := runFeatureSuite(); status != 0 {
+		os.Exit(status)
+	}
+}
+
+func runFeatureSuite() (status int) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// Restore default signal handling after cancellation so a second signal can stop a stuck step.
+	stopOnCancel := context.AfterFunc(ctx, stop)
+	defer stopOnCancel()
+
+	opts.DefaultContext = ctx
+	defer func() {
+		if apiFeat != nil {
+			if model := apiFeat.generationGuardrailFixture.currentModel(); model != nil {
+				if err := model.Close(context.WithoutCancel(ctx)); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					status = 1
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			status = 1
+		}
+	}()
 	suite := godog.TestSuite{
 		Name:                 "EvalHub Feature Tests",
 		TestSuiteInitializer: InitializeTestSuite,
 		ScenarioInitializer:  InitializeScenario,
 		Options:              &opts,
 	}
-
-	if st := suite.Run(); st != 0 {
-		// t.Fatal("non-zero status returned, failed to run feature tests", st)
-		os.Exit(st)
-	}
+	return suite.Run()
 }
 
 func splitPaths(raw string) []string {

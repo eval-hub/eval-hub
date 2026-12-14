@@ -89,7 +89,13 @@ fi
 # holds the incompatible dependency (for example opentelemetry-api 1.46), so it
 # must be reinstalled rather than reused: otherwise the install reports success
 # and the server keeps returning 500 from /health.
-PIN_STAMP="$(printf '%s\n' "${PINS[@]}" | LC_ALL=C sort | tr '\n' ' ')"
+# macOS /bin/bash is 3.2, where expanding "${PINS[@]}" on an empty array under
+# set -u is a fatal unbound-variable error, so expand the pins only when there are some.
+if ((${#PINS[@]})); then
+    PIN_STAMP="$(printf '%s\n' "${PINS[@]}" | LC_ALL=C sort | tr '\n' ' ')"
+else
+    PIN_STAMP=""
+fi
 PIN_STAMP_FILE="${VENV_DIR}/.mlflow-pins"
 
 # Report the installed distribution version without importing mlflow, which costs
@@ -122,9 +128,14 @@ if [[ -n "${REQUESTED_VERSION}" && "${MLFLOW_FORCE_INSTALL:-false}" != "true" ]]
 fi
 
 if [[ -n "${REQUESTED_VERSION}" ]]; then
-    uv pip install --python "${PYTHON}" "mlflow==${REQUESTED_VERSION}" "${PINS[@]}"
+    REQUESTED_PACKAGE="mlflow==${REQUESTED_VERSION}"
 else
-    uv pip install --python "${PYTHON}" mlflow "${PINS[@]}"
+    REQUESTED_PACKAGE="mlflow"
+fi
+if ((${#PINS[@]})); then
+    uv pip install --python "${PYTHON}" "${REQUESTED_PACKAGE}" "${PINS[@]}"
+else
+    uv pip install --python "${PYTHON}" "${REQUESTED_PACKAGE}"
 fi
 
 if [ -x "${VENV_DIR}/bin/mlflow" ]; then

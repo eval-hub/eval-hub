@@ -80,6 +80,9 @@ type apiFeature struct {
 	httpServer     *http.Server
 	metricsServer  *server.MetricsServer
 	client         *http.Client
+
+	generationGuardrailFixture collectionGenerationGuardrailFixture
+
 	// MCP-specific fields
 	mcpServer        *mcp.Server
 	mcpClientSession *mcp.ClientSession

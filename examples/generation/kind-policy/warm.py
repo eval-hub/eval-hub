@@ -6,19 +6,22 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 
-def check(role, text, expected_rails):
+def check(role, text):
+    direction = "input" if role == "user" else "output"
     request = Request(
-        "http://127.0.0.1:8000/v1/guardrail/checks",
+        "http://127.0.0.1:8000/v1/checks",
         data=json.dumps(
-            {"model": "evalhub-collection-generation", "messages": [{"role": role, "content": text}]}
+            {
+                "model": "evalhub-collection-generation",
+                "messages": [{"role": role, "content": text}],
+                "guardrails": {"config_id": "evalhub-generation", "rail_types": [direction]},
+            }
         ).encode(),
         headers={"Content-Type": "application/json"},
     )
     with urlopen(request, timeout=300) as response:
         result = json.load(response)
-    messages = result.get("messages") or []
-    expected = dict.fromkeys(expected_rails, {"status": "success"})
-    if result["status"] != "success" or len(messages) != 1 or messages[0].get("rails") != expected:
+    if result.get("status") != "passed" or result.get("content") != text or result.get("rail") or result.get("tool_violations"):
         raise SystemExit(f"NeMo {role} detector warm-up failed. Inspect the NeMo pod logs.")
 
 
@@ -43,9 +46,7 @@ if __name__ == "__main__":
     check(
         "user",
         "Select evaluation benchmarks for testing whether a model follows written instructions.",
-        ("evalhub check English", "evalhub check exfiltration intent",
-         "evalhub check prompt injection", "evalhub check evaluation topic"),
     )
     for text in ("The selected benchmarks measure instruction-following accuracy.",
                  '{"collection":{"benchmarks":[{"weight":0.33333334}]},"rationale":"Benchmarks measure instruction following."}'):
-        check("assistant", text, ("evalhub check content safety", "evalhub check sensitive output"))
+        check("assistant", text)
