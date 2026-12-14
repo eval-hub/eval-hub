@@ -81,7 +81,6 @@ development comes from `REFERENCE_AGENT_FIXTURE`.
 Unknown keys, wrong types, a non-HTTP(S) URL or a missing `lookup_url` are
 rejected before any model call; the process exits 3 with empty stdout.
 
-
 ### Result schema (`evalhub.reference-agent.result/v1`)
 
 ```json

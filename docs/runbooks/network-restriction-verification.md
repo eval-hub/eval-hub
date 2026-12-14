@@ -253,7 +253,6 @@ oc delete pod probe-workload probe-supervisor -n openshell-sandboxes
 oc get pods -n openshell-sandboxes
 ```
 
-
 ## Evidence checklist
 
 Record every row; attach the referenced outputs verbatim. Keep raw outputs in
