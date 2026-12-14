@@ -302,7 +302,12 @@ type ExperimentConfig struct {
 type DateTime string
 
 func DateTimeToString(date time.Time) DateTime {
-	return DateTime(date.Format("2006-01-02T15:04:05Z07:00"))
+	// RFC3339Nano prints the fraction only when it is non-zero and trims
+	// trailing zeros, so whole seconds serialize exactly as the API datetime
+	// format requires. DateTimeFromString parses the same inputs back without
+	// losing precision (time.Parse carries an optional fraction after the
+	// seconds field).
+	return DateTime(date.Format("2006-01-02T15:04:05.999999999Z07:00"))
 }
 
 func DateTimeFromString(date DateTime) (time.Time, error) {
