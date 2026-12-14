@@ -1,0 +1,39 @@
+# Allow egress to the approved remote lookup service, TCP port only.
+#
+# Required only for agent-remote-lookup. The agent-local-lookup policy must
+# not resolve this destination at all — that gate lives in the OpenShell
+# supervisor policy (model-only vs model-and-lookup), not in this file; this
+# floor re-opens the destination cluster-wide for the namespace so the
+# remote benchmark can reach it, and the OpenShell layer prevents the local
+# benchmark from using it.
+#
+# Replace LOOKUP_NAMESPACE/LOOKUP_PORT, or the CIDR block for an external
+# service. Record the chosen destination in the benchmark's onboarding
+# binding (reference-agents/catalog/reference-agent.yaml documents the
+# launcher-injected lookup_url parameter).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-lookup
+  namespace: openshell-sandboxes
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    # In-cluster approved lookup service.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              # kubernetes.io/metadata.name: <lookup-service-namespace>
+              kubernetes.io/metadata.name: lookup-system
+      ports:
+        - protocol: TCP
+          port: 8091 # LOOKUP_PORT
+    # External approved lookup service: comment out the block above.
+    # - to:
+    #     - ipBlock:
+    #         cidr: 198.51.100.0/28 # LOOKUP_ENDPOINT_CIDR
+    #   ports:
+    #     - protocol: TCP
+    #       port: 443

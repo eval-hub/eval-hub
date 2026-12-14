@@ -1,0 +1,30 @@
+# Default-deny for the sandbox namespace: no ingress, no egress.
+#
+# Selects every pod in the namespace (workloads and supervisors alike) because
+# NetworkPolicy cannot distinguish them reliably. The allow-list policies in
+# this directory re-open exactly what the benchmarks need:
+#
+#   11-networkpolicy-allow-dns.yaml     DNS to openshift-dns, UDP+TCP 53
+#   12-networkpolicy-allow-model.yaml   model endpoint, TCP MODEL_PORT
+#   13-networkpolicy-allow-lookup.yaml  approved lookup service, TCP lookup port
+#
+# The per-benchmark policy (which destination each agent may use) is enforced
+# by the OpenShell supervisor, not here. This floor exists so an unapproved
+# destination is unreachable even if the OpenShell policy is absent, failed
+# open, or misconfigured — and so the supervisor path is bounded too.
+#
+# Apply before any sandbox is created. Validate by running the probes from the
+# runbook; do not trust API object ordering as proof of enforcement.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: openshell-sandboxes
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  # No ingress or egress rules: everything is denied.
+  ingress: []
+  egress: []

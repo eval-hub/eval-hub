@@ -1,0 +1,110 @@
+# Backstop for RHAI-151053: a higher-priority, cluster-scoped egress control
+# for the sandbox namespace that holds even if the namespace NetworkPolicy
+# fails to bind the supervisor path.
+#
+# AdminNetworkPolicy is evaluated before namespace NetworkPolicies in the
+# OVN-Kubernetes tier order (AdminNetworkPolicy -> namespace NetworkPolicy ->
+# BaselineAdminNetworkPolicy). Its rules are self-sufficient here: DNS, the
+# model endpoint and the lookup service are passed through (Pass) to the next
+# tier, and EVERYTHING else is denied outright. Even if the NetworkPolicy
+# objects in this directory disappeared or silently failed to apply to the
+# supervisors, this policy alone would bound the namespace.
+#
+# IMPORTANT — verify against the target cluster before applying:
+#   oc api-resources | grep -i adminnetworkpolicy
+# On current OpenShift the kind is served as policy.networking.k8s.io/v1alpha1
+# (Tech Preview on some releases); if your cluster serves v1beta1, change only
+# the apiVersion line. Priority is an int in [0, 99] for the admin tier; 50
+# leaves room to order additional admin policies. If AdminNetworkPolicy is not
+# served at all, use 21-egressfirewall-backstop.yaml and record the gap.
+#
+# Actions:
+#   Pass — defer to the next tier (namespace NetworkPolicy). Requires the
+#          NetworkPolicy to exist and allow the destination.
+#   Deny — outright denial; nothing can pass through.
+#
+# SUBJECT: the whole sandbox namespace, selected by the label from
+# 00-sandbox-namespace.yaml. Do not narrow it to the workload pods: the point
+# is to bind supervisors the same way.
+#
+# DESTINATIONS TO REPLACE BEFORE APPLYING (see runbook "Fill in the
+# destinations"):
+#   MODEL_CIDR      model endpoint range (or use the namespaceSelector form
+#                   commented below)
+#   LOOKUP_CIDR     approved lookup service range
+#   MODEL_NAMESPACE/lookup namespace    if using namespaceSelector
+#
+# The Kubernetes API / node metadata hard denies are intentionally NOT passed:
+# sandbox pods and supervisors never need the API server, so it stays denied
+# even if a NetworkPolicy is misconfigured.
+#
+# This policy is cluster-scoped. RBAC: cluster-admin (or a delegated admin
+# binding) required. Record the applied policy in the change evidence.
+apiVersion: policy.networking.k8s.io/v1alpha1
+kind: AdminNetworkPolicy
+metadata:
+  name: openshell-sandbox-backstop
+spec:
+  priority: 50
+  subject:
+    namespaces:
+      matchLabels:
+        evalhub.io/sandbox-namespace: "true"
+  egress:
+    - name: pass-dns-to-openshift-dns
+      action: Pass
+      to:
+        - namespaces:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-dns
+      ports:
+        - protocol: UDP
+          portNumber: 53
+        - protocol: TCP
+          portNumber: 53
+    - name: pass-model-endpoint
+      action: Pass
+      to:
+        - networks:
+            - 203.0.113.0/28 # MODEL_CIDR — replace, or see namespaceSelector variant below
+        # namespaceSelector variant (in-cluster model serving):
+        # - namespaces:
+        #     matchLabels:
+        #       kubernetes.io/metadata.name: redhat-ods-applications
+      ports:
+        - protocol: TCP
+          portNumber: 8443 # MODEL_PORT
+    - name: pass-lookup-service
+      action: Pass
+      to:
+        - networks:
+            - 198.51.100.0/28 # LOOKUP_CIDR — replace, or see namespaceSelector variant below
+        # - namespaces:
+        #     matchLabels:
+        #       kubernetes.io/metadata.name: lookup-system
+      ports:
+        - protocol: TCP
+          portNumber: 8091 # LOOKUP_PORT
+    - name: deny-node-metadata
+      action: Deny
+      to:
+        - networks:
+            - 169.254.169.254/32
+            - fd00:ec2::254/128
+    - name: deny-kubernetes-api
+      action: Deny
+      to:
+        - networks:
+            - 172.30.0.1/32 # KUBERNETES_SERVICE_IP — replace with `oc get svc kubernetes -n default -o jsonpath=.spec.clusterIP`
+            # API server endpoint range, e.g. the platform API VIP:
+            # - 10.0.0.10/32
+    - name: deny-everything-else
+      action: Deny
+      to:
+        - networks:
+            - 0.0.0.0/0
+            - "::/0"
+  # No ingress rules: ingress falls through to the namespace NetworkPolicy
+  # tier, where the default-deny policy denies peer-pod traffic. ANP ingress
+  # rules use `from`, not `to` — deliberately omitted to avoid duplicating
+  # the default-deny.

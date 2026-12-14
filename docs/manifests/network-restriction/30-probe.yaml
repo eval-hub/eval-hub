@@ -1,0 +1,49 @@
+# Verification probes for the sandbox namespace. Two instances of the same
+# pod, distinguished by the evalhub.io/probe label, used by the runbook to
+# test effective egress for the workload path and the supervisor path. The
+# probes are short-lived (delete them after verification), share the
+# namespace's policy boundary, and carry no credentials.
+#
+# The image must be pullable from within the sandbox namespace policy set;
+# ubi9/ubi is recommended for OpenShift.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-workload
+  namespace: openshell-sandboxes
+  labels:
+    evalhub.io/probe: workload
+spec:
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: registry.access.redhat.com/ubi9/ubi:latest
+      command: ["sleep", "infinity"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-supervisor
+  namespace: openshell-sandboxes
+  labels:
+    evalhub.io/probe: supervisor
+spec:
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: registry.access.redhat.com/ubi9/ubi:latest
+      command: ["sleep", "infinity"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi

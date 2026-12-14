@@ -1,0 +1,51 @@
+# Backstop for RHAI-151053 (alternative or complement to AdminNetworkPolicy):
+# a namespace-scoped EgressFirewall evaluated by OVN-Kubernetes, independent
+# of the namespace's NetworkPolicy objects.
+#
+# Use this when AdminNetworkPolicy is not served by the cluster, or as a
+# second, independent layer beneath it. Note EgressFirewall rules have NO
+# port dimension — destinations are matched by CIDR or DNS name only. Scope
+# ports at the NetworkPolicy/OpenShell layers.
+#
+# Verify API availability first:
+#   oc api-resources | grep -i egressfirewall   # expect k8s.ovn.org/v1
+#
+# Rows are evaluated in order; the first matching row wins. Keep the explicit
+# catch-all Deny at the end and treat the live denial probes (see runbook) as
+# the arbiter of enforcement — `oc get egressfirewall` is not proof of a
+# programmed OVN flow.
+#
+# DNS MUST be reachable or nothing resolves: replace DNS_SERVICE_IP with
+#   oc get svc -n openshift-dns dns-default -o jsonpath=.spec.clusterIP
+# Alternatively use dnsName rows for the model/lookup FQDNs when they are
+# stable (dnsName rows re-resolve via cluster DNS).
+#
+# Replace MODEL_CIDR / LOOKUP_CIDR / DNS_SERVICE_IP before applying, record
+# the change in the RHAI-151053 evidence, and never add a row without an
+# approved binding.
+apiVersion: k8s.ovn.org/v1
+kind: EgressFirewall
+metadata:
+  name: default
+  namespace: openshell-sandboxes
+spec:
+  egress:
+    - type: Allow
+      to:
+        cidrSelector: 203.0.113.0/28 # MODEL_CIDR
+    - type: Allow
+      to:
+        cidrSelector: 198.51.100.0/28 # LOOKUP_CIDR
+    - type: Allow
+      to:
+        cidrSelector: 172.30.0.10/32 # DNS_SERVICE_IP
+    # dnsName variant (FQDN), when the endpoints are named:
+    # - type: Allow
+    #   to:
+    #     dnsName: model.apps.example.test
+    - type: Deny
+      to:
+        cidrSelector: 0.0.0.0/0
+    - type: Deny
+      to:
+        cidrSelector: "::/0"
