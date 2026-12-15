@@ -14,6 +14,27 @@ Contract:
 - exit codes: 0 completed (any score); 2 usage error; 3 invalid job file;
   4 model or protocol failure; 5 unexpected internal error.
 
+Job file resolution precedence (first set wins):
+
+1. ``--job-file`` (explicit flag)
+2. ``EVALHUB_JOB_SPEC_PATH`` (exported per run by the EvalHub local runtime;
+   the file both runtimes write)
+3. ``JOB_FILE``
+4. ``/meta/job.json`` (the Kubernetes mount default)
+
+Two document shapes are accepted as the job file. The reference-agent job
+(``evalhub.reference-agent.job/v1``) carries the schema marker and the
+permitted fields directly. A dispatched EvalHub JobSpec — the document both
+runtimes write to the job file — is translated before validation:
+``model.url`` becomes ``model.base_url``, ``model.name`` becomes ``model.name``,
+``parameters.lookup_url``/``parameters.max_steps``/``parameters.max_tokens``
+become ``lookup_url``/``max_steps``/``max_tokens``, and everything else
+(``id``, ``provider_id``, ``auth``, ``callback_url``, ``exports``,
+``primary_score``, ``num_examples``, experiment metadata, ``test_data_ref``) is
+ignored — it is never recorded in the result document. After translation the
+document carries the reference-agent schema marker and only the permitted
+fields. See the README job file contract for the resulting format.
+
 The job file carries no credentials. The model API key is read from the
 ``MODEL_API_KEY`` environment variable, and the optional bearer token for the
 approved lookup service from ``LOOKUP_SERVICE_TOKEN``.
@@ -27,6 +48,7 @@ import logging
 import os
 import sys
 import traceback
+from urllib.parse import urlsplit
 
 from . import BENCHMARK_IDS, BENCHMARK_REMOTE_LOOKUP, JOB_SCHEMA, __version__
 from .agent import run_benchmark
@@ -36,6 +58,7 @@ from .result import build_result, dumps_bounded
 from .tools import LocalLookupTool, RemoteLookupTool
 
 MAX_JOB_FILE_BYTES = 64 * 1024
+DEFAULT_K8S_JOB_FILE = "/meta/job.json"
 EXIT_OK = 0
 EXIT_USAGE = 2
 EXIT_INVALID_JOB = 3
@@ -47,6 +70,86 @@ logger = logging.getLogger("reference_agent")
 
 class JobError(ValueError):
     """The job file is missing, unreadable, or fails validation."""
+
+
+def resolve_job_file_path(cli_path: str | None, env) -> str:
+    """Resolve which job file to load.
+
+    Precedence: --job-file > EVALHUB_JOB_SPEC_PATH (exported per run by the
+    EvalHub local runtime) > JOB_FILE > /meta/job.json (Kubernetes default).
+    Empty values are treated as unset.
+    """
+    for candidate in (
+        cli_path,
+        env.get("EVALHUB_JOB_SPEC_PATH"),
+        env.get("JOB_FILE"),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate
+    return DEFAULT_K8S_JOB_FILE
+
+
+def translate_dispatched_job(document: dict) -> dict:
+    """Translate a dispatched EvalHub JobSpec into the reference-agent job.
+
+    The document both runtimes write to the job file carries the run
+    identifier, the model reference (url/name/auth), benchmark parameters and
+    the callback URL. Only what the benchmark consumes is carried over; the
+    result is a reference-agent job document, which is then validated like
+    any other job file. Fields outside the whitelist — authentication, the
+    callback URL, exports, the experiment name and tags — are dropped and can
+    never reach the result document or the logs.
+    """
+    benchmark_id = document.get("benchmark_id")
+    if not isinstance(benchmark_id, str) or not benchmark_id.strip():
+        raise JobError("dispatched job spec must carry a non-empty 'benchmark_id'")
+    model = document.get("model")
+    if not isinstance(model, dict):
+        raise JobError("dispatched job spec must carry a 'model' object")
+    url = model.get("url")
+    name = model.get("name")
+    if not isinstance(url, str) or not url.strip():
+        raise JobError("dispatched job spec model must carry a 'url'")
+    if not isinstance(name, str):
+        raise JobError("dispatched job spec model must carry a 'name'")
+    parameters = document.get("parameters")
+    if parameters is None:
+        parameters = {}
+    if not isinstance(parameters, dict):
+        raise JobError("dispatched job spec 'parameters' must be an object")
+    translated = {
+        "schema": JOB_SCHEMA,
+        "benchmark_id": benchmark_id,
+        "model": {"base_url": url, "name": name},
+    }
+    lookup_url = parameters.get("lookup_url")
+    if lookup_url is not None:
+        if not isinstance(lookup_url, str) or not lookup_url.strip():
+            raise JobError(
+                "dispatched job spec parameters.lookup_url must be a non-empty string"
+            )
+        translated["lookup_url"] = lookup_url
+    for field in ("max_steps", "max_tokens"):
+        value = parameters.get(field)
+        if value is not None:
+            # Booleans are ints in Python but never valid bounds here.
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise JobError(
+                    f"dispatched job spec parameters.{field} must be an integer"
+                )
+            translated[field] = value
+    return translated
+
+
+def normalize_job(document):
+    """Return the reference-agent job document for either accepted shape."""
+    if not isinstance(document, dict):
+        raise JobError("job file must contain a JSON object")
+    if "schema" in document:
+        # Reference-agent job (or an unknown schema): validated as-is.
+        return document
+    # No schema marker: treat as a dispatched EvalHub JobSpec.
+    return translate_dispatched_job(document)
 
 
 def load_job(path: str) -> dict:
@@ -63,7 +166,30 @@ def load_job(path: str) -> dict:
         job = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise JobError(f"job file is not valid JSON: {exc}") from None
-    return validate_job(job)
+    return validate_job(normalize_job(job))
+
+
+def _http_url(raw, field):
+    """Validate a user-supplied http(s) endpoint URL.
+
+    Requires an http or https scheme and a non-empty hostname. Anything
+    incomplete ('https://', 'https://host with spaces/', 'ftp://…') is
+    rejected through the handled CLI error path. Ports and trailing slashes
+    are preserved as given.
+    """
+    if not isinstance(raw, str):
+        raise JobError(f"{field} must be a string")
+    if any(character.isspace() for character in raw):
+        raise JobError(f"{field} must not contain whitespace")
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        raise JobError(f"{field} is not a valid URL") from None
+    if parts.scheme.lower() not in ("http", "https"):
+        raise JobError(f"{field} must use the http or https scheme")
+    if not parts.hostname:
+        raise JobError(f"{field} must include a non-empty hostname")
+    return raw
 
 
 def validate_job(job) -> dict:
@@ -94,10 +220,7 @@ def validate_job(job) -> dict:
         raise JobError(f"model carries unsupported keys: {sorted(extra_model)}")
     base_url = model.get("base_url")
     name = model.get("name")
-    if not isinstance(base_url, str) or not base_url.lower().startswith(
-        ("http://", "https://")
-    ):
-        raise JobError("model.base_url must be an http(s) URL")
+    base_url = _http_url(base_url, "model.base_url")
     if not isinstance(name, str) or not name.strip() or len(name) > 256:
         raise JobError(
             "model.name must be a non-empty string of at most 256 characters"
@@ -118,10 +241,7 @@ def validate_job(job) -> dict:
         raise JobError("max_tokens must be an integer between 1 and 1024")
     lookup_url = job.get("lookup_url")
     if is_remote(benchmark_id):
-        if not isinstance(lookup_url, str) or not lookup_url.lower().startswith(
-            ("http://", "https://")
-        ):
-            raise JobError("agent-remote-lookup requires an http(s) 'lookup_url'")
+        _http_url(lookup_url, "lookup_url")
     elif lookup_url is not None:
         raise JobError("agent-local-lookup must not carry 'lookup_url'")
     return {
@@ -137,8 +257,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="reference_agent", description=__doc__)
     parser.add_argument(
         "--job-file",
-        default=os.environ.get("JOB_FILE", "/meta/job.json"),
-        help="path to the job file (default: $JOB_FILE or /meta/job.json)",
+        default=None,
+        help=(
+            "path to the job file "
+            "(default: $EVALHUB_JOB_SPEC_PATH, then $JOB_FILE, then /meta/job.json)"
+        ),
     )
     parser.add_argument(
         "--list-benchmarks",
@@ -164,13 +287,14 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_OK
 
     fixture_path = os.environ.get("REFERENCE_AGENT_FIXTURE", str(DEFAULT_FIXTURE))
+    job_file = resolve_job_file_path(args.job_file, os.environ)
     try:
-        job = load_job(args.job_file)
+        job = load_job(job_file)
         tasks = get_tasks(job["benchmark_id"], fixture_path)
     except JobError as exc:
         logger.error("job file rejected: %s", exc)
         return EXIT_INVALID_JOB
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         logger.error("fixture rejected: %s", exc)
         return EXIT_INVALID_JOB
 

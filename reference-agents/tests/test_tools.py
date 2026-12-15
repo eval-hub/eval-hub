@@ -1,11 +1,14 @@
 import json
 import urllib.request
 
+from reference_agent.lookup_service import make_handler
 from reference_agent.tools import (
     ERROR_BAD_RESPONSE,
     ERROR_INVALID_KEY,
     ERROR_NOT_FOUND,
     ERROR_UNAVAILABLE,
+    MAX_RESPONSE_BYTES,
+    MAX_VALUE_LENGTH,
     RemoteLookupTool,
     validate_key,
 )
@@ -92,10 +95,40 @@ def test_remote_lookup_oversized_response(mock_lookup_factory, monkeypatch):
             return False
 
         def read(self, n=-1):
-            return b'{"key":"k","value":"' + b"v" * 2048 + b'"}'
+            return b'{"key":"k","value":"' + b"v" * (MAX_RESPONSE_BYTES + 1) + b'"}'
 
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: FakeResponse())
     assert tool("bell-rock-buoy")["error"] == ERROR_BAD_RESPONSE
+
+
+def test_remote_lookup_max_length_value_roundtrip():
+    # the actual service and client boundary: a valid maximum-length value,
+    # composed of characters that expand the most under JSON escaping (astral
+    # plane, 12 bytes per character), must succeed. The serialized response is
+    # larger than the old 1 KiB cap and comfortably inside MAX_RESPONSE_BYTES.
+    import json as _json
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    value = "𝄞" * MAX_VALUE_LENGTH  # U+1D11E; 1024 chars -> 12288 bytes escaped
+    body_size = len(
+        _json.dumps({"key": "boundary-key", "value": value}, separators=(",", ":"))
+    )
+    assert body_size <= MAX_RESPONSE_BYTES
+    assert body_size > 1024
+
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0), make_handler({"boundary-key": {"value": value}}, None)
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address
+        tool = RemoteLookupTool(f"http://{host}:{port}")
+        assert tool("boundary-key") == {"key": "boundary-key", "value": value}
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_healthz_is_unauthenticated(mock_lookup_factory):

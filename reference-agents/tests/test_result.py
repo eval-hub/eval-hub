@@ -98,14 +98,26 @@ def test_dumps_bounded_short_document():
 
 
 def test_dumps_bounded_drops_overflowing_tool_records():
-    # A record that passes build-time checks but balloons the document past
-    # the cap must be truncated, not serialized.
+    # Tool records that individually pass build_result's checks but together
+    # balloon the document past the cap must be replaced by the overflow
+    # marker: the payload stays within the cap and carries result_overflow.
     records = [
-        tool_record("lookup", True, {"key": "x" * 100_000}, 1) for _ in range(16)
+        {
+            "name": "lookup",
+            "ok": True,
+            "args_sha256": f"{i:016x}",
+            "duration_ms": 1,
+            "error_class": "x" * 2000,
+        }
+        for i in range(16)
     ]
-    result = make_result(records)  # digests only, so document is small anyway
+    assert sum(len(r["error_class"]) for r in records) > MAX_RESULT_BYTES
+    result = make_result(records)
     payload = dumps_bounded(result)
-    json.loads(payload)  # must still parse
+    assert len(payload) <= MAX_RESULT_BYTES
+    parsed = json.loads(payload)
+    assert parsed["tool_calls"][0]["error_class"] == "result_overflow"
+    assert len(parsed["tool_calls"]) == 1
 
 
 def test_dumps_bounded_rejects_unknown_top_level_keys():

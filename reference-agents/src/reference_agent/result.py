@@ -43,6 +43,11 @@ RESULT_KEYS = frozenset(
     }
 )
 
+# Tool names the benchmarks actually support; anything else the model calls is
+# recorded under a fixed label, never copied into the result.
+SUPPORTED_TOOL_NAMES = frozenset({"lookup"})
+UNKNOWN_TOOL_LABEL = "unknown"
+
 _METRIC_KEYS = frozenset({"name", "value"})
 _TOOL_KEYS = frozenset({"name", "ok", "args_sha256", "duration_ms", "error_class"})
 
@@ -68,7 +73,7 @@ def tool_record(
 ) -> dict[str, Any]:
     """Build one bounded tool-call record. Never contains raw values."""
     record: dict[str, Any] = {
-        "name": str(name)[:MAX_METRIC_NAME],
+        "name": name if name in SUPPORTED_TOOL_NAMES else UNKNOWN_TOOL_LABEL,
         "ok": bool(ok),
         "args_sha256": digest_args(arguments),
         "duration_ms": int(min(max(duration_ms, 0), 3_600_000)),

@@ -57,3 +57,19 @@ def test_score_answers_length_mismatch():
 
     with pytest.raises(ValueError):
         scorer.score_answers(["a"], [])
+
+
+def test_extract_answer_crlf_line_endings():
+    assert scorer.extract_answer("thinking\r\nAnswer: CRLF-1\r\n") == "CRLF-1"
+    assert scorer.extract_answer("Answer: CR-2\r") == "CR-2"
+    # the carriage return is not part of the capture
+    assert scorer.answers_match("CRLF-1", scorer.extract_answer("Answer: CRLF-1\r\n"))
+
+
+def test_extract_answer_empty_marker_does_not_consume_next_line():
+    # an answer marker with no value on its line must not capture a following line
+    assert scorer.extract_answer("Answer:\n\nNext line") is None
+    # horizontal whitespace around the marker is still accepted
+    assert scorer.extract_answer("  Answer  :  padded-line-ok  ") == "padded-line-ok"
+    # vertical whitespace may not separate the marker from the colon
+    assert scorer.extract_answer("Answer\n: detached-colon") is None

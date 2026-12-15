@@ -7,6 +7,7 @@ includes the API key in error messages.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -70,7 +71,12 @@ class ChatClient:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
             raise ModelError(f"model endpoint returned HTTP {exc.code}") from None
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            http.client.HTTPException,
+        ) as exc:
             raise ModelError(
                 f"model endpoint unavailable: {type(exc).__name__}"
             ) from None

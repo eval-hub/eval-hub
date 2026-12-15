@@ -25,7 +25,7 @@ package-dir = {"" = "src"}
 packages = ["reference_agent"]
 
 [tool.setuptools.package-data]
-reference_agent = []
+reference_agent = ["fixtures/lookup.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

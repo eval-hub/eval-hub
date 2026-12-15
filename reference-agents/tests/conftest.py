@@ -62,6 +62,24 @@ def _tool_call_message(key: str):
     }
 
 
+def _unknown_tool_call_message(key: str):
+    # A hallucinated tool name: there is no "not_a_tool".
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "call-1",
+                "type": "function",
+                "function": {
+                    "name": "not_a_tool",
+                    "arguments": json.dumps({"key": key}),
+                },
+            }
+        ],
+    }
+
+
 class MockModel:
     """Scripted OpenAI-compatible chat completions endpoint.
 
@@ -69,6 +87,7 @@ class MockModel:
 
     - ``perfect``: calls ``lookup`` once per question (key resolved from the
       bundled question map), then answers with the tool's ``value``.
+    - ``unknown_tool``: calls a tool named ``not_a_tool`` instead of ``lookup``.
     - ``always_tool``: never stops calling ``lookup`` (forces the step limit).
     - ``direct``: answers without calling the tool (wrong, by construction).
     - ``no_answer``: replies with no ``Answer:`` line.
@@ -76,7 +95,14 @@ class MockModel:
     """
 
     def __init__(self, mode: str):
-        known = {"perfect", "always_tool", "direct", "no_answer", "http_error"}
+        known = {
+            "perfect",
+            "unknown_tool",
+            "always_tool",
+            "direct",
+            "no_answer",
+            "http_error",
+        }
         if mode not in known:
             raise ValueError(f"unknown mock model mode {mode!r}")
         self.mode = mode
@@ -137,6 +163,11 @@ class MockModel:
                         _completion(
                             {"role": "assistant", "content": "I cannot determine this."}
                         ),
+                    )
+                    return
+                if mock.mode == "unknown_tool":
+                    self._reply(
+                        200, _completion(_unknown_tool_call_message(fallback_key))
                     )
                     return
                 question = ""

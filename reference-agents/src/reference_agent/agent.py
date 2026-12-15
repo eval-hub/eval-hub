@@ -118,7 +118,6 @@ def run_task(
             message = {}
         tool_calls = message.get("tool_calls")
         if isinstance(tool_calls, list) and tool_calls:
-            used_tool = True
             messages.append(
                 {
                     "role": "assistant",
@@ -135,6 +134,8 @@ def run_task(
                     result = {"key": "", "error": "unknown_tool"}
                     error_class: str | None = "unknown_tool"
                 else:
+                    # Only an actual lookup invocation counts as tool use.
+                    used_tool = True
                     try:
                         result = tool(arguments.get("key"))
                     except Exception:  # noqa: BLE001 - a tool bug must not crash the run; fail bounded

@@ -1,6 +1,6 @@
 # Sandbox image for the reference agent benchmarks.
 #
-# Build from the reference-agents/ directory:
+# Build from the repository root:
 #   podman build -t quay.io/evalhub/reference-agent:latest -f reference-agents/Containerfile reference-agents
 #
 # The image contains the benchmark implementation, the fixture and nothing

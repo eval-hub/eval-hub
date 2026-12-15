@@ -22,7 +22,7 @@ not be copied into `config/providers/`.
 ```text
 reference-agents/
 ├── catalog/reference-agent.yaml   # TEST-ONLY EvalHub provider registration
-├── fixtures/lookup.json           # the world: entries + task sets (source of truth)
+├── fixtures/lookup.json           # the world: entries + task sets (source of truth; symlink to the packaged copy in src/reference_agent/fixtures/)
 ├── src/reference_agent/           # the benchmark implementation (stdlib only)
 │   ├── agent.py                   # the agent loop (sequential, fixed prompts, step limit)
 │   ├── benchmarks.py              # task registry + strict fixture validation
@@ -52,6 +52,15 @@ key is not present in the question text.
 
 ### Job file contract (`evalhub.reference-agent.job/v1`)
 
+The benchmark reads whichever job file resolves. Resolution precedence (first
+set wins): `--job-file` > `EVALHUB_JOB_SPEC_PATH` (exported per run by the
+EvalHub local runtime; the file both runtimes write) > `JOB_FILE` >
+`/meta/job.json` (the Kubernetes mount default).
+
+Two document shapes are accepted:
+
+**A. The reference-agent job** (what you write by hand):
+
 ```json
 {
   "schema": "evalhub.reference-agent.job/v1",
@@ -61,6 +70,27 @@ key is not present in the question text.
   "max_tokens": 256
 }
 ```
+
+**B. A dispatched EvalHub JobSpec** (what both the Kubernetes and the local
+runtime write to the job file). The CLI translates it before validation:
+
+| JobSpec field | becomes | Notes |
+| --- | --- | --- |
+| `benchmark_id` | `benchmark_id` | must be a known benchmark |
+| `model.url` | `model.base_url` | sidecar-rewritten localhost URL in cluster mode |
+| `model.name` | `model.name` | |
+| `parameters.lookup_url` | `lookup_url` | required for `agent-remote-lookup` |
+| `parameters.max_steps` | `max_steps` | optional, integer 1–8 |
+| `parameters.max_tokens` | `max_tokens` | optional, integer 1–1024 |
+
+Everything else in the dispatched document (`id`, `provider_id`,
+`benchmark_index`, `model.auth`, `callback_url`, `exports`, `primary_score`,
+`num_examples`, `test_data_ref`, `experiment_name`, `tags`) is ignored and
+never reaches the result document, the logs or the scorer. After translation
+the document carries `schema: evalhub.reference-agent.job/v1` and only the
+permitted fields above. Field validation (including the `lookup_url`
+requirement for the remote benchmark and its absence for the local one) is
+identical for both shapes.
 
 | Field | Required | Notes |
 | --- | --- | --- |
@@ -80,6 +110,7 @@ development comes from `REFERENCE_AGENT_FIXTURE`.
 
 Unknown keys, wrong types, a non-HTTP(S) URL or a missing `lookup_url` are
 rejected before any model call; the process exits 3 with empty stdout.
+`https://` without a host and URLs containing whitespace are rejected as well.
 
 ### Result schema (`evalhub.reference-agent.result/v1`)
 
@@ -123,7 +154,7 @@ make test-reference-agents
 cd reference-agents && uv run --with pytest python -m pytest
 ```
 
-The suite (62 tests) uses a scripted mock model endpoint and a mock lookup service on
+The suite (76 tests) uses a scripted mock model endpoint and a mock lookup service on
 localhost; nothing touches the network beyond loopback.
 
 ## Editor setup (src layout)
@@ -154,13 +185,15 @@ record — never by the caller, and never by this repository. Set
 ## Sandbox image
 
 ```sh
-podman build -t quay.io/evalhub/reference-agent:latest -f reference-agents/Containerfile reference-agents
+podman build -t quay.io/evalhub/reference-agent:<tag> -f reference-agents/Containerfile reference-agents
 podman push quay.io/evalhub/reference-agent:<tag>
 ```
 
-Pin the resulting digest in the onboarding/binding records; do not use
-floating tags for qualification. The image contains the package, the fixture
-and nothing else — no model credentials, no callback wiring.
+Use the same `<tag>` for the build and the push. Then record the pushed image's
+digest (`podman inspect --format='{{.Digest}}' quay.io/evalhub/reference-agent:<tag>`)
+and pin it in the onboarding/binding records; do not use floating tags for
+qualification. The image contains the package, the fixture and nothing else —
+no model credentials, no callback wiring.
 
 ## Registering the benchmarks for a pilot run
 
@@ -170,6 +203,7 @@ directory so the shipped catalog is untouched:
 ```sh
 D=$(mktemp -d)
 mkdir -p "$D/providers" "$D/collections"
+cp config/config.yaml "$D/config.yaml"   # required: LoadConfig with an explicit --configdir does not fall back to the normal search paths
 cp -r config/providers/. "$D/providers/"
 cp -r config/collections/. "$D/collections/"
 cp reference-agents/catalog/reference-agent.yaml "$D/providers/"

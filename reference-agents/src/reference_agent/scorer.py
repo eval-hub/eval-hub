@@ -5,7 +5,10 @@ from __future__ import annotations
 import re
 import unicodedata
 
-_ANSWER_LINE = re.compile(r"(?im)^\s*answer\s*:\s*(?P<value>[^\r\n]+)$")
+# LF and CRLF line endings are accepted; the carriage return is not part of the
+# capture. Only horizontal whitespace is allowed around the marker and colon so
+# an empty marker cannot swallow a following line.
+_ANSWER_LINE = re.compile(r"(?im)^[ \t]*answer[ \t]*:[ \t]*(?P<value>[^\r\n]+)\r?$")
 
 
 def normalize(text: str) -> str:

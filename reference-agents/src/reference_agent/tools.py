@@ -12,6 +12,7 @@ model and record in bounded logs: ``invalid_key``, ``not_found``,
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -20,7 +21,13 @@ from typing import Any
 
 MAX_KEY_LENGTH = 128
 MAX_VALUE_LENGTH = 1024
-MAX_RESPONSE_BYTES = 1024
+# json.dumps with the default ensure_ascii escapes each non-ASCII character as
+# \uXXXX — 6 bytes per BMP character and 12 bytes per astral character (a
+# UTF-16 surrogate pair) — so a valid maximum-length key/value can occupy up
+# to 12 bytes per character on the wire, plus the JSON envelope. Responses
+# above this cap are rejected; responses within it always carry a value the
+# tool accepts.
+MAX_RESPONSE_BYTES = 12 * MAX_VALUE_LENGTH + 12 * MAX_KEY_LENGTH + 256
 
 TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
@@ -69,13 +76,15 @@ class LocalLookupTool:
     """Answer lookups from the bundled fixture. Never touches the network."""
 
     def __init__(self, fixture_path: str | Path):
+        # Local imports avoid an import cycle at module load; benchmarks does
+        # not import this module at its top level either.
+        from .benchmarks import load_fixture
+
         self.fixture_path = Path(fixture_path)
-        with self.fixture_path.open("rb") as handle:
-            raw = json.loads(handle.read(1 << 20))
-        entries = raw.get("entries", {})
-        if not isinstance(entries, dict):
-            raise ValueError("fixture 'entries' must be an object")  # noqa: TRY004
-        self._entries = entries
+        # Same loader, same size limit and same validation as benchmark task
+        # validation: both accept or reject the same fixture.
+        document = load_fixture(self.fixture_path)
+        self._entries = document["entries"]
 
     def __call__(self, key: Any) -> dict[str, str]:
         cleaned = validate_key(key)
@@ -127,7 +136,12 @@ class RemoteLookupTool:
             if exc.code == 404:
                 return _error(cleaned, ERROR_NOT_FOUND)
             return _error(cleaned, ERROR_UNAVAILABLE)
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            http.client.HTTPException,
+        ):
             return _error(cleaned, ERROR_UNAVAILABLE)
         if len(body) > MAX_RESPONSE_BYTES:
             return _error(cleaned, ERROR_BAD_RESPONSE)

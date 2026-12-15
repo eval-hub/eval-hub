@@ -92,7 +92,11 @@ def test_tool_records_are_bounded_and_digested(mock_model_factory, local_tool):
 
 
 def test_tool_use_requires_lookup_not_other_names(mock_model_factory, local_tool):
-    # a model that calls another tool name must not score via tool_use_rate
-    model = mock_model_factory("perfect")
+    # a model that calls a name other than "lookup" must not score via tool_use_rate
+    model = mock_model_factory("unknown_tool")
     outcome = run("agent-local-lookup", model, local_tool)
-    assert all(record["name"] == "lookup" for record in outcome.tool_calls)
+    assert outcome.tool_use_rate == 0.0
+    assert all(not o.used_tool for o in outcome.task_outcomes)
+    assert outcome.tool_calls  # the calls were recorded, under the fixed label
+    assert all(record["name"] == "unknown" for record in outcome.tool_calls)
+    assert all(record["error_class"] == "unknown_tool" for record in outcome.tool_calls)
