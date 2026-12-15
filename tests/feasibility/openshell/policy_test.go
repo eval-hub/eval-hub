@@ -125,6 +125,21 @@ func TestLoadPolicyFileYAMLMapsNativeSchema(t *testing.T) {
 	}
 }
 
+func TestLoadPolicyFileRejectsTrailingDocuments(t *testing.T) {
+	for name, contents := range map[string]string{
+		"yaml":      "version: 1\n---\nversion: 1\n",
+		"json":      validPolicyJSON + "\n---\nversion: 1\n",
+		"empty":     "version: 1\n---\n",
+		"malformed": "version: 1\n---\n[",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, _, err := loadPolicyFile(writePolicyFile(t, contents)); err == nil {
+				t.Fatal("expected trailing document to be rejected")
+			}
+		})
+	}
+}
+
 func TestLoadPolicyFileRejectsUnknownFields(t *testing.T) {
 	path := writePolicyFile(t, `{"version": 1, "filesystem_policy": {"read_onlye": ["/etc"]}}`)
 	_, _, _, err := loadPolicyFile(path)

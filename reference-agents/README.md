@@ -185,15 +185,16 @@ record — never by the caller, and never by this repository. Set
 ## Sandbox image
 
 ```sh
-podman build -t quay.io/evalhub/reference-agent:<tag> -f reference-agents/Containerfile reference-agents
-podman push quay.io/evalhub/reference-agent:<tag>
+image='quay.io/evalhub/reference-agent:<tag>'
+podman build -t "$image" -f reference-agents/Containerfile reference-agents &&
+  podman push --digestfile reference-agent.digest "$image" &&
+  cat reference-agent.digest
 ```
 
-Use the same `<tag>` for the build and the push. Then record the pushed image's
-digest (`podman inspect --format='{{.Digest}}' quay.io/evalhub/reference-agent:<tag>`)
-and pin it in the onboarding/binding records; do not use floating tags for
-qualification. The image contains the package, the fixture and nothing else —
-no model credentials, no callback wiring.
+Replace `<tag>` before building. After a successful push, pin the digest printed
+from `reference-agent.digest` in the onboarding/binding records as
+`quay.io/evalhub/reference-agent@sha256:<hash>`. The image contains only the
+package and fixture, with no model credentials or callback wiring.
 
 ## Registering the benchmarks for a pilot run
 

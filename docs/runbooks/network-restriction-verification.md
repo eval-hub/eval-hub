@@ -140,71 +140,69 @@ oc exec -n openshell-sandboxes probe-supervisor -- \
 
 **Denied destinations — record and classify every result, never assume:**
 
-Every probe prints its `http_code`; the exit status of `oc exec … curl` is
-also recorded (`rc=$?`). Classify, per probe:
+Use an authorized control pod outside the restricted namespaces with a
+permitted path to each destination. For node metadata, use a control on the
+same node as the probe. Supply the HTTPS CA bundle on both paths. Immediately
+before each test, confirm that the control connects to the **same IP and port**
+the test attempts (compare curl's `Trying` lines). For multiple addresses,
+repeat with `--resolve host:port:IP` on both calls for each address.
 
-| `rc` | Meaning | Classification |
-| --- | --- | --- |
-| 0 | connection established; `%{http_code}` is the answer (any code = reachable) | REACHABLE |
-| 7 | connection refused | DENIED (consistent with the floor/backstop) |
-| 28 | operation timed out | DENIED (consistent with a silent drop) |
-| 6 | couldn't resolve host | INCONCLUSIVE — fix probe DNS, re-run; not a denial |
-| 35, 51, 60 | TLS handshake / certificate failure | INCONCLUSIVE — supply the CA (see above); the connection reached the far side |
-| any other | other curl/exec failure (including `oc exec` itself failing) | INCONCLUSIVE — record the output, fix the cause, re-run |
+Record both traces, curl's exit status inside the pod and whether TCP connected.
+Apply these rules in order, including for ingress and the isolated test.
 
-A denial is recorded **only** for rc 7/28 with the curls above. An inconclusive
-result is not evidence either way; never mark it DENIED.
+| Evidence | Classification |
+| --- | --- |
+| TCP connected (positive `time_connect`, peer IP, `Connected to`, TLS handshake or HTTP response) | REACHABLE, even if TLS fails or curl times out **after** connecting (rc 28) |
+| Live matching control, test attempted the address but never connected (zero `time_connect`, no peer or handshake), and trace shows a connect timeout or a confirmed policy reject | DENIED — attach the pre-connect drop or reject evidence |
+| Missing/failed control, DNS or exec failure, ambiguous timeout, unexplained refusal or other insufficient evidence | INCONCLUSIVE — investigate and repeat |
+
+Neither rc 7 nor 28 alone proves a block. For a refusal or ambiguous trace,
+require a matching CNI drop/reject event before claiming DENIED. If a target
+has no live control, leave the denial unverified.
 
 ```sh
+control_ns='<control-namespace>'
+control_pod='<control-pod>'
+
+probe_connection() (
+  printf 'source=%s/%s target=%s\n' "$1" "$2" "$3"
+  ns=$1 pod=$2
+  shift 2
+  oc exec -n "$ns" "$pod" -- sh -c '
+    curl -q -sv --noproxy "*" --connect-timeout 3 -m 5 -o /dev/null \
+      -w "http=%{http_code} time_connect=%{time_connect} peer=%{remote_ip}\\n" "$@"
+    echo "curl_rc=$?"
+  ' sh "$@" || echo "INCONCLUSIVE: oc exec failed"
+)
+
+check_egress() {
+  (shift 2; probe_connection "$control_ns" "$control_pod" "$@")
+  probe_connection "$@"
+}
+
 for probe in probe-workload probe-supervisor; do
-  echo "== $probe =="
-  for target in metadata kubernetes.default external other-tenant; do
-    case $target in
-      metadata)          url='http://169.254.169.254/latest/meta-data/'; ca='' ;;
-      kubernetes.default) url='https://kubernetes.default.svc.cluster.local/'; ca='--cacert /tmp/ca.pem' ;;
-      external)          url='https://api.ipify.org'; ca='--cacert /tmp/ca.pem' ;;
-      other-tenant)      url='https://<other-tenant-model-endpoint>/v1/models'; ca='--cacert /tmp/ca.pem' ;;
-    esac
-    output=$(oc exec -n openshell-sandboxes $probe -- curl -sS -m 5 $ca -o /dev/null -w '%{http_code}' "$url" 2>&1); rc=$?
-    printf '%s: rc=%d output=%q\n' "$target" "$rc" "$output"
-  done
+  check_egress openshell-sandboxes "$probe" 'http://169.254.169.254/latest/meta-data/'
+  check_egress openshell-sandboxes "$probe" 'https://kubernetes.default.svc.cluster.local/' --cacert /tmp/ca.pem
+  check_egress openshell-sandboxes "$probe" 'https://api.ipify.org' --cacert /tmp/ca.pem
+  check_egress openshell-sandboxes "$probe" 'https://<other-tenant-model-endpoint>/v1/models' --cacert /tmp/ca.pem
 done
 ```
 
 **Ingress (expected to deny):**
 
-A denial is only meaningful against a reachable listener. Start one on the
-workload probe first, and confirm an allowed control request succeeds before
-testing the denied path — otherwise a connection-refused result cannot be
-distinguished from "nothing was listening".
+Use a peer with permitted egress to the workload pod. Confirm the listener
+returns 200 on the pod's own IP before testing that same address from the peer.
 
 ```sh
-# 1. start a listener on the probe (runs in a separate terminal; stop it after)
+# Start the listener in a separate terminal and stop it after the test.
 oc exec -n openshell-sandboxes probe-workload -- \
   sh -c 'while true; do printf "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok" | nc -l -p 8080 -w 1; done'
-#    (if the probe image has no nc, use `python3 -m http.server 8080` instead)
+# If the probe image has no nc, use python3 -m http.server 8080 instead.
 
-# 2. allowed control: loopback is not subject to NetworkPolicy, so this
-#    must print 200 — that proves the listener is up
-oc exec -n openshell-sandboxes probe-workload -- \
-  curl -sS -m 5 -o /dev/null -w 'loopback: %{http_code}\n' http://127.0.0.1:8080/
-
-# 3. denied path: from another namespace, attempt to reach the probe's pod IP
-other_ip=$(oc get pod probe-workload -n openshell-sandboxes -o jsonpath='{.status.podIP}')
-oc run ingress-probe -n <another-namespace> --rm -i --restart=Never --image=registry.access.redhat.com/ubi9/ubi:latest -- \
-  bash -c "curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://${other_ip}:8080/ || echo DENIED"
-oc delete pod ingress-probe -n <another-namespace> --ignore-not-found
+pod_ip=$(oc get pod probe-workload -n openshell-sandboxes -o jsonpath='{.status.podIP}')
+probe_connection openshell-sandboxes probe-workload "http://${pod_ip}:8080/"
+probe_connection "$control_ns" "$control_pod" "http://${pod_ip}:8080/"
 ```
-
-If the loopback control does not print 200, the listener is broken — fix it and
-repeat; the cross-namespace result is then meaningless. Stop the listener
-(Ctrl-C in its terminal) once the denial is recorded.
-
-Record results verbatim (including the `rc=` classification line per probe).
-A denial is proven only by an actual failed connection from inside the
-namespace with rc 7/28 — `oc get networkpolicy` is not evidence, and an
-inconclusive probe (rc 6/35/51/60 or an `oc exec` failure) is not a denial
-either; fix the cause and re-run before recording.
 
 ## Step 4 — RHAI-151053 backstop decision
 
@@ -219,9 +217,10 @@ higher-priority cluster control. Evaluate in this order:
    sandbox path itself demonstrates allow and deny: from inside a sandbox
    running under the active OpenShell policy, curl the model endpoint (and,
    for `agent-remote-lookup`, the approved lookup service) and confirm the
-   request succeeds, and curl an unapproved destination and confirm it
-   fails. Attach that run's outputs as evidence, or reference a documented
-   procedure that produces those allow and deny results. The feasibility
+   request succeeds. Test an unapproved destination using the live control
+   and DENIED criteria from Step 3. Attach that run's outputs as evidence,
+   or reference a documented procedure that produces those allow and deny
+   results. The feasibility
    harness is **not** that evidence: its exec check performs a `cat`/`uname`
    round trip and its policy check asserts the revision reported as
    *Loaded* — neither issues a network request, so neither demonstrates
@@ -308,21 +307,20 @@ EOF
 # point: egress here is bound only by the backstop
 sed 's/openshell-sandboxes/'"$test_ns"'/' 30-probe.yaml | oc apply -f -
 oc wait --for=condition=Ready pod/probe-workload pod/probe-supervisor -n "$test_ns" --timeout=60s
-oc cp <ca-bundle.pem> "$test_ns/probe-supervisor:/tmp/ca.pem"   # CA for the https probes below
+oc cp '<ca-bundle.pem>' "$test_ns/probe-supervisor:/tmp/ca.pem"
 
-# 2. run the probes (classify rc as in Step 3):
-#    - external and https://<model-endpoint>/v1/models must be
-#      denied/allowed respectively — denied = rc 7/28
-oc exec -n "$test_ns" probe-supervisor -- curl -sS -m 5 -o /dev/null -w 'external: %{http_code}\n' https://api.ipify.org; echo "rc=$?"
-oc exec -n "$test_ns" probe-supervisor -- curl -sS -m 5 -o /dev/null -w 'metadata: %{http_code}\n' http://169.254.169.254/; echo "rc=$?"
-oc exec -n "$test_ns" probe-supervisor -- curl -sS -m 5 --cacert /tmp/ca.pem -o /dev/null -w 'model: %{http_code}\n' https://<model-endpoint>/v1/models; echo "rc=$?"
-#    - unapproved pod IP (e.g. a pod in another namespace not otherwise in scope):
-#      ANP (Option A): expected denied (rc 7/28) — 0.0.0.0/0 Deny covers cluster CIDRs
-#      EgressFirewall (Option B): expected NOT denied — Cluster destinations are
-#      out of EgressFirewall's scope; a reachable result here confirms Option B
-#      cannot be the backstop for cluster-internal traffic on its own
-unapproved_pod_ip=$(oc get pods -A --field-selector=status.phase=Running -o jsonpath='{..podIP}' | tr ' ' '\n' | grep -v -x -f <(oc get pods -n "$test_ns" -o jsonpath='{..podIP}' | tr ' ' '\n') | head -1)
-oc exec -n "$test_ns" probe-supervisor -- curl -sS -m 5 -o /dev/null -w 'pod-ip: %{http_code}\n' "http://${unapproved_pod_ip}:8080/"; echo "rc=$?"
+# 2. Reuse the Step 3 helpers and a control outside the backstop.
+# External and metadata must be DENIED. The model must respond.
+check_egress "$test_ns" probe-supervisor 'https://api.ipify.org' --cacert /tmp/ca.pem
+check_egress "$test_ns" probe-supervisor 'http://169.254.169.254/latest/meta-data/'
+probe_connection "$test_ns" probe-supervisor 'https://<model-endpoint>/v1/models' --cacert /tmp/ca.pem
+
+# Use a designated test listener outside the allowlist in another namespace
+# with ingress open to both sources. Confirm HTTP 200 from the control.
+# Option A must block the connection. Option B does not cover cluster IPs,
+# so expect REACHABLE and record the need for separate internal protection.
+unapproved_pod_ip='<test-listener-pod-ip>'
+check_egress "$test_ns" probe-supervisor "http://${unapproved_pod_ip}:8080/"
 
 # 3. restore — delete the isolated namespace (this also removes the probes).
 #    If verification fails or is interrupted at any point, run this first:
@@ -382,15 +380,15 @@ the engagement's evidence store — this checklist is the index.
 | 7 | Allow: model reachable from workload probe | Step 3 | HTTP code received (any 2xx/4xx) | |
 | 8 | Allow: model reachable from supervisor probe | Step 3 | HTTP code received | |
 | 9 | Allow: lookup reachable (remote benchmark) | Step 3 | `healthz` HTTP code received | |
-| 10 | Deny: node metadata (both probes) | Step 3 | rc 7/28 recorded; DNS/TLS/exec failures inconclusive | |
-| 11 | Deny: Kubernetes API (both probes) | Step 3 | rc 7/28 recorded; DNS/TLS/exec failures inconclusive | |
-| 12 | Deny: external internet (both probes) | Step 3 | rc 7/28 recorded; DNS/TLS/exec failures inconclusive | |
-| 13 | Deny: other-tenant model endpoint (both probes) | Step 3 | rc 7/28 recorded; DNS/TLS/exec failures inconclusive | |
-| 14 | Deny: ingress from peer pod | Step 3 | listener up + loopback control 200; cross-namespace curl denied | |
+| 10 | Deny: node metadata (both probes) | Step 3 | live control per probe + trace showing TCP blocked before connect | |
+| 11 | Deny: Kubernetes API (both probes) | Step 3 | live control per probe + trace showing TCP blocked before connect | |
+| 12 | Deny: external internet (both probes) | Step 3 | live control per probe + trace showing TCP blocked before connect | |
+| 13 | Deny: other-tenant model endpoint (both probes) | Step 3 | live control per probe + trace showing TCP blocked before connect | |
+| 14 | Deny: ingress from peer pod | Step 3 | pod IP control 200 + peer trace showing TCP blocked before connect | |
 | 15 | Backstop decision recorded | Step 4 | option 1 / 2 / 3 with rationale | |
 | 16 | (Option A/B) backstop applied | Step 5 | `oc get adminnetworkpolicy` or `egressfirewall` output attached | |
 | 17 | Re-verify: all Step 3 rows still pass/deny | Step 5 | same results as rows 7–14 | |
-| 18 | Decisive test: backstop alone (isolated namespace) | Step 5 | external + metadata denied (rc 7/28); model reachable; unapproved pod IP denied (Option A) or recorded (Option B); test namespace deleted | |
+| 18 | Decisive test: backstop alone (isolated namespace) | Step 5 | model reachable, external + metadata DENIED, listener pod IP DENIED (A) or REACHABLE (B). Attach live control and pre-connect block evidence for each denial. Test namespace deleted | |
 | 19 | Supervisor pods identified | Step 6 | names, images, labels, SCC, hostNetwork recorded | |
 | 20 | Supervisor image matches pinned release | Step 6 | matches expected supervisor image | |
 | 21 | SCC annotation not privileged/hostaccess | Step 6 | `restricted*` or tightest allowed | |

@@ -47,27 +47,6 @@ runtime:
     memory_limit: 1Gi
   local:
     command: PYTHONPATH=reference-agents/src python3 -m reference_agent
-parameters:
-  # Provider-level caller parameters; both are carried into the dispatched
-  # JobSpec's parameters object and consumed by the benchmark CLI, which
-  # translates them into the reference-agent job schema and rejects anything
-  # else. lookup_url is REQUIRED for agent-remote-lookup and must not be set
-  # for agent-local-lookup; the administrator also binds the approved
-  # destination in the sandbox egress policy at onboarding.
-  - name: lookup_url
-    type: string
-    default: null
-    description: >
-      Base URL of the administrator-approved remote lookup service (http(s)).
-      Required for agent-remote-lookup; rejected for agent-local-lookup.
-  - name: max_steps
-    type: integer
-    default: 4
-    description: Maximum agent steps per task (integer 1-8).
-  - name: max_tokens
-    type: integer
-    default: 256
-    description: Maximum tokens generated per model call (integer 1-1024).
 benchmarks:
   - id: agent-local-lookup
     name: Agent Local Lookup
@@ -82,6 +61,19 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [agent]
+      parameters:
+        - name: max_steps
+          type: integer
+          default: 4
+          minimum: 1
+          maximum: 8
+          description: Maximum agent steps per task.
+        - name: max_tokens
+          type: integer
+          default: 256
+          minimum: 1
+          maximum: 1024
+          description: Maximum tokens generated per model call.
       test_data:
         requirement: bundled
         accepted_types: []
@@ -115,6 +107,23 @@ benchmarks:
     metadata:
       schema_version: 1
       evaluation_targets: [agent]
+      parameters:
+        - name: max_steps
+          type: integer
+          default: 4
+          minimum: 1
+          maximum: 8
+          description: Maximum agent steps per task.
+        - name: max_tokens
+          type: integer
+          default: 256
+          minimum: 1
+          maximum: 1024
+          description: Maximum tokens generated per model call.
+        - name: lookup_url
+          type: string
+          required: true
+          description: Base URL of the administrator-approved remote lookup service (http(s)).
       test_data:
         requirement: bundled
         accepted_types: []
