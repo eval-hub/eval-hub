@@ -1,0 +1,137 @@
+package collectiongenerationquality
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/eval-hub/eval-hub/pkg/api"
+)
+
+func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
+	const fixtureName, tenant = "Quality fixture collection", "fixture-tenant"
+	var created, cleanedUp atomic.Int64
+	providerBenchmarks := map[string]string{
+		"deepeval": "summarization", "lm_evaluation_harness": "ifeval", "ruler": "qa-squad",
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("X-Tenant") != tenant || req.Header.Get("Authorization") != "Bearer fixture-token" {
+			t.Errorf("request to %s lacked the fixture identity", req.URL.Path)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		reply := func(status int, value any) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			if err := json.NewEncoder(w).Encode(value); err != nil {
+				t.Errorf("write mock response: %v", err)
+			}
+		}
+		path := req.URL.Path
+		switch {
+		case req.Method == http.MethodGet && strings.HasPrefix(path, evaluationsPath+"/providers/"):
+			provider := strings.TrimPrefix(path, evaluationsPath+"/providers/")
+			reply(http.StatusOK, api.ProviderResource{
+				Resource: api.Resource{ID: provider},
+				ProviderConfig: api.ProviderConfig{Benchmarks: []api.BenchmarkResource{{
+					ID: providerBenchmarks[provider], Metrics: []string{"inst_level_strict_acc"},
+				}}},
+			})
+		case req.Method == http.MethodPost && path == generationPath:
+			var request api.CollectionGenerationRequest
+			if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
+				t.Errorf("decode generation POST: %v", err)
+			}
+			if request.CollectionName != fixtureName || request.MaxBenchmarks != maxBenchmarks ||
+				request.ProviderFilter != "deepeval,lm_evaluation_harness,ruler" || request.Model.Name != "fixture-model" ||
+				request.Model.Auth == nil || request.Model.Auth.SecretRef != "fixture-model-secret" {
+				t.Errorf("unexpected generation request: %+v", request)
+			}
+			id := fmt.Sprintf("fixture-%d", created.Add(1))
+			w.Header().Set("Location", generationPath+"/"+id)
+			reply(http.StatusAccepted, generationResponse{
+				Resource: api.Resource{ID: id, Tenant: api.Tenant(tenant)},
+				Status:   api.CollectionGenerationStatus{State: api.OverallStatePending},
+			})
+		case req.Method == http.MethodGet && strings.HasPrefix(path, generationPath+"/"):
+			id := strings.TrimPrefix(path, generationPath+"/")
+			// The timing fields are absent on the RHOAI 3.7 EA1 response.
+			reply(http.StatusOK, map[string]any{
+				"resource": api.Resource{ID: id, Tenant: api.Tenant(tenant)},
+				"status":   api.CollectionGenerationStatus{State: api.OverallStateCompleted},
+				"result": map[string]any{
+					"actions": []map[string]string{{"name": "finalize_proposal", "outcome": "success"}},
+					"collection": api.CollectionConfig{
+						Name: fixtureName, Domains: []string{"instruction_and_output_reliability"}, Tags: []string{"formatting"},
+						Benchmarks: []api.CollectionBenchmarkConfig{{
+							Ref: api.Ref{ID: "ifeval"}, ProviderID: "lm_evaluation_harness",
+							PrimaryScore: &api.PrimaryScore{Metric: "inst_level_strict_acc"},
+						}},
+					},
+				},
+			})
+		case req.Method == http.MethodGet && path == evaluationsPath+"/collections":
+			if req.URL.Query().Get("name") != fixtureName {
+				t.Errorf("dry-run lookup queried wrong collection name: %s", req.URL.RawQuery)
+			}
+			reply(http.StatusOK, map[string]any{"total_count": 0, "items": []any{}})
+		case req.Method == http.MethodGet && strings.HasPrefix(path, evaluationsPath+"/jobs/fixture-"):
+			w.WriteHeader(http.StatusNotFound)
+		case req.Method == http.MethodDelete && strings.HasPrefix(path, generationPath+"/fixture-"):
+			cleanedUp.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected fixture request %s %s", req.Method, path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("SERVER_URL", server.URL)
+	t.Setenv("X_TENANT", tenant)
+	t.Setenv("AUTH_TOKEN", "fixture-token")
+	t.Setenv("FVT_GENERATION_MODEL_NAME", "fixture-model")
+	t.Setenv("FVT_GENERATION_MODEL_URL", "http://fixture-model.invalid/v1")
+	t.Setenv("FVT_GENERATION_MODEL_SECRET_REF", "fixture-model-secret")
+	t.Setenv("FVT_GENERATION_WAIT_DEADLINE", "5s")
+	t.Setenv("FVT_GENERATION_WAIT_INTERVAL", "1ms")
+	t.Setenv("FVT_CA_CERT_PATH", "")
+
+	reportDir := t.TempDir()
+	run, err := newQualityRun(reportDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.request.CollectionName = fixtureName
+	runQualitySuite(t, run)
+	if created.Load() != 3 || cleanedUp.Load() != 3 {
+		t.Fatalf("want three created and cleaned-up generations, got %d and %d", created.Load(), cleanedUp.Load())
+	}
+	for _, artifact := range []string{
+		"junit-collection-generation-quality.xml", promptFile, ratingsFile, catalogFile,
+		"proposal-01.json", "proposal-02.json", "proposal-03.json", "scores.json",
+	} {
+		info, err := os.Stat(filepath.Join(reportDir, artifact))
+		if err != nil || info.Size() == 0 {
+			t.Fatalf("missing or empty %s: %v", artifact, err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(reportDir, "scores.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report runReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	coverage := report.Scores["coverage"]
+	if report.Failures != 0 || report.Unscorable != 0 || coverage.Count != 3 {
+		t.Fatalf("unexpected summary: %+v", report)
+	}
+	assertScore(t, "coverage mean", &coverage.Mean, 0.25)
+}

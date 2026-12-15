@@ -1,0 +1,14 @@
+{
+  "prompt_id": "customer_support_v1",
+  "evaluation_goal": "Design a benchmark collection for a customer-support assistant that summarizes conversations, answers questions using conversation context, and follows formatting instructions.",
+  "provider_ids": [
+    "deepeval",
+    "lm_evaluation_harness",
+    "ruler"
+  ],
+  "capabilities": [
+    {"id": "summarization", "weight": 1.0},
+    {"id": "contextual_qa", "weight": 1.0},
+    {"id": "formatting_instructions", "weight": 1.0}
+  ]
+}
