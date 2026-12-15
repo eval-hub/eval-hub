@@ -110,6 +110,8 @@ binding, ignoring trailing slashes. The model binding is mandatory whenever
 `MODEL_API_KEY` is set. The optional lookup credential is `LOOKUP_SERVICE_TOKEN`.
 Keep credentials out of the job file. Use HTTPS for credentials except for
 loopback tests on `127.0.0.1` or `::1`. Neither client follows redirects.
+Supply tokens as visible ASCII without spaces or trailing newlines. Invalid
+tokens exit 3 before inference. Diagnostics omit the token and exception text.
 
 For example, after provisioning the services, run the remote benchmark with
 a job like the example above and `benchmark_id` set to `agent-remote-lookup`.

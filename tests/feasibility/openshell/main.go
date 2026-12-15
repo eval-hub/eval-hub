@@ -77,6 +77,7 @@ func parseFlags(args []string) (cliConfig, error) {
 
 	fs.StringVar(&cfg.Endpoint, "endpoint", envOr("OPENSHELL_ENDPOINT", ""), "gateway address, host:port (env OPENSHELL_ENDPOINT); required")
 	fs.StringVar(&cfg.Workspace, "workspace", envOr("OPENSHELL_WORKSPACE", ""), "OpenShell workspace name (env OPENSHELL_WORKSPACE); required")
+	fs.StringVar(&cfg.DeniedWorkspace, "denied-workspace", envOr("OPENSHELL_DENIED_WORKSPACE", ""), "separate control workspace that must deny this caller (required for non-admin verification)")
 	fs.StringVar(&cfg.CACert, "ca-cert", envOr("OPENSHELL_CA_CERT", ""), "path to the gateway CA bundle PEM (env OPENSHELL_CA_CERT); required, verification is never disabled")
 	fs.StringVar(&cfg.TokenFile, "token-file", envOr("OPENSHELL_TOKEN_FILE", ""), "path to a file containing the bearer token (env OPENSHELL_TOKEN_FILE)")
 	fs.BoolVar(&cli.NoAuth, "no-auth", false, "connect without credentials against a development gateway; recorded as auth=none in evidence (never for qualification)")
@@ -89,7 +90,7 @@ func parseFlags(args []string) (cliConfig, error) {
 	fs.DurationVar(&cfg.PolicyTimeout, "policy-timeout", cfg.PolicyTimeout, "deadline for the policy to become active (e.g. 2m)")
 	fs.DurationVar(&cfg.PollInterval, "poll-interval", cfg.PollInterval, "poll interval for waits (e.g. 2s)")
 	fs.DurationVar(&cfg.ReadyTimeout, "ready-timeout", cfg.ReadyTimeout, "deadline for sandbox readiness and for deletion absence (e.g. 3m)")
-	fs.BoolVar(&cfg.RequireNonAdmin, "require-non-admin", true, "fail the versions check when the caller appears to hold an administrator role")
+	fs.BoolVar(&cfg.RequireNonAdmin, "require-non-admin", true, "verify workspace user membership and isolation (defaults off with --no-auth)")
 	fs.StringVar(&cli.EvidencePath, "evidence", envOr("FEASIBILITY_EVIDENCE", filepath.Join("bin", "feasibility", "openshell-evidence.json")), "evidence JSON output path")
 	fs.BoolVar(&cli.DryRun, "dry-run", false, "print the planned checks as JSON and exit without contacting any gateway")
 
@@ -100,6 +101,17 @@ func parseFlags(args []string) (cliConfig, error) {
 	// Record the credential plan on the config before any early return so the
 	// --dry-run plan reflects --no-auth accurately.
 	cfg.NoAuth = cli.NoAuth
+	if cfg.NoAuth {
+		explicit := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "require-non-admin" {
+				explicit = true
+			}
+		})
+		if !explicit {
+			cfg.RequireNonAdmin = false
+		}
+	}
 	cli.config = cfg
 	if cli.DryRun {
 		return cli, nil
@@ -115,6 +127,14 @@ func parseFlags(args []string) (cliConfig, error) {
 	}
 	if cfg.Workspace == "" {
 		problems = append(problems, "--workspace (or OPENSHELL_WORKSPACE) is required")
+	}
+	if cfg.RequireNonAdmin {
+		if cfg.NoAuth {
+			problems = append(problems, "--require-non-admin cannot be used with --no-auth")
+		}
+		if strings.TrimSpace(cfg.DeniedWorkspace) == "" || cfg.DeniedWorkspace == cfg.Workspace {
+			problems = append(problems, "--denied-workspace must name a different workspace for non-admin verification")
+		}
 	}
 	if cfg.CACert != "" {
 		if info, err := os.Stat(cfg.CACert); err != nil || info.IsDir() {

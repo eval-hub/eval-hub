@@ -37,15 +37,17 @@ func dryRunPlan(cfg config) map[string]any {
 		transport = "tls"
 	}
 	plan := map[string]any{
-		"schema":    "evalhub.openshell-feasibility.plan/v1",
-		"workspace": cfg.Workspace,
-		"endpoint":  cfg.Endpoint,
-		"transport": transport,
-		"image":     cfg.Image,
-		"sandbox":   name,
-		"auth":      map[string]any{"token_file_set": cfg.TokenFile != "", "no_auth": cfg.NoAuth},
+		"schema":            "evalhub.openshell-feasibility.plan/v1",
+		"workspace":         cfg.Workspace,
+		"denied_workspace":  cfg.DeniedWorkspace,
+		"require_non_admin": cfg.RequireNonAdmin,
+		"endpoint":          cfg.Endpoint,
+		"transport":         transport,
+		"image":             cfg.Image,
+		"sandbox":           name,
+		"auth":              map[string]any{"token_file_set": cfg.TokenFile != "", "no_auth": cfg.NoAuth},
 		"checks": []string{
-			"versions: health, gateway info (drivers/extensions), caller identity; require non-admin",
+			"versions: health, gateway info (drivers/extensions), caller identity and configured workspace checks",
 			"create: idle sandbox (sleep infinity), wait Ready (deadline " + cfg.ReadyTimeout.String() + ")",
 			"policy: wait for ActiveVersion == revision version and revision Loaded (deadline " + cfg.PolicyTimeout.String() + ")",
 			"exec: bounded JSON round trip via cat (<=1024 B in, <=4096 B out) and uname -srm",

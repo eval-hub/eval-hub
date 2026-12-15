@@ -196,3 +196,81 @@ func TestPolicyFileDigestIsStable(t *testing.T) {
 		t.Fatalf("digest unstable: %q != %q", digest1, digest2)
 	}
 }
+
+func TestRejectDuplicatePolicyKeys(t *testing.T) {
+	for name, raw := range map[string]string{
+		"root":     `{"version":2,"version":1}`,
+		"escaped":  `{"version":1,"process":{"run_as_user":"a","run_as_\u0075ser":"b"}}`,
+		"rule":     `{"version":1,"network_policies":{"r":{},"r":{}}}`,
+		"endpoint": `{"version":1,"network_policies":{"r":{"endpoints":[{"port":80,"port":443}]}}}`,
+		"config":   `{"version":1,"network_middlewares":{"m":{"config":{"key":1,"key":2}}}}`,
+		"yaml":     "version: 1\nprocess:\n  run_as_user: a\n  run_as_user: b\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, _, err := loadPolicyFile(writePolicyFile(t, raw)); err == nil {
+				t.Fatal("duplicate key accepted")
+			}
+		})
+	}
+}
+
+func TestNativeNetworkSchema(t *testing.T) {
+	const policy = `
+version: 1
+network_policies:
+  api:
+    name: approved-api
+    endpoints:
+      - host: api.example.test
+        port: 443
+        protocol: rest
+        rules:
+          - allow:
+              query: {repo: "org/*", branch: {any: [main, stable]}}
+      - host: rpc.example.test
+        port: 443
+        protocol: json-rpc
+        json_rpc: {max_body_bytes: 4096}
+      - host: tools.example.test
+        port: 443
+        protocol: mcp
+        mcp: {max_body_bytes: 8192, strict_tool_names: true}
+        deny_rules:
+          - method: tools/call
+            tool: private
+            params: {arguments: {scope: "internal*"}}
+`
+	got, _, _, err := loadPolicyFile(writePolicyFile(t, policy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := got.NetworkPolicies["api"]
+	if r.Name != "approved-api" || len(r.Endpoints) != 3 {
+		t.Fatalf("unexpected rule: %+v", r)
+	}
+	q := r.Endpoints[0].Rules[0].Allow.Query
+	if q["repo"].Glob != "org/*" || strings.Join(q["branch"].Any, ",") != "main,stable" {
+		t.Fatalf("query: %+v", q)
+	}
+	if r.Endpoints[1].JSONRPCMaxBodyBytes != 4096 || r.Endpoints[2].JSONRPCMaxBodyBytes != 8192 || r.Endpoints[2].Mcp == nil {
+		t.Fatal("missing RPC/MCP settings")
+	}
+	params := r.Endpoints[2].DenyRules[0].Params
+	if params["name"].Glob != "private" || params["arguments.scope"].Glob != "internal*" {
+		t.Fatalf("params: %+v", params)
+	}
+}
+
+func TestRejectAmbiguousMatchers(t *testing.T) {
+	for _, rule := range []string{
+		`{"query":{"repo":{"any":["a"],"unknown":"b"}}}`,
+		`{"query":{"repo":{"any":[1]}}}`,
+		`{"params":{"a.b":"one","a":{"b":"two"}}}`,
+		`{"tool":"one","params":{"name":"two"}}`,
+	} {
+		raw := `{"version":1,"network_policies":{"r":{"endpoints":[{"deny_rules":[` + rule + `]}]}}}`
+		if _, _, _, err := loadPolicyFile(writePolicyFile(t, raw)); err == nil {
+			t.Fatalf("accepted %s", rule)
+		}
+	}
+}

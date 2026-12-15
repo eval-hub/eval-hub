@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,19 +27,17 @@ func loadPolicyFile(path string) (*types.SandboxPolicy, string, string, error) {
 	}
 	digest := sha256.Sum256(raw)
 
-	// Both accepted formats — JSON and YAML — decode through the same
-	// strictly-typed native schema: unknown fields are rejected at every
-	// level, and decoder errors carry field/type diagnostics only, never
-	// values from the document.
+	// Classify syntax before schema validation. Never reinterpret rejected
+	// JSON (including duplicate keys) with YAML's scalar coercion rules.
+	if !json.Valid(raw) {
+		raw, err = yamlToJSON(raw)
+		if err != nil {
+			return nil, "", "", checkError("expected one valid JSON or YAML policy document")
+		}
+	}
 	policy, err := decodeNativePolicy(raw)
 	if err != nil {
-		converted, yamlErr := yamlToJSON(raw)
-		if yamlErr != nil {
-			return nil, "", "", fmt.Errorf("policy file is neither valid JSON nor valid YAML matching the policy schema: %v", err)
-		}
-		if policy, err = decodeNativePolicy(converted); err != nil {
-			return nil, "", "", fmt.Errorf("decode policy file: %w", err)
-		}
+		return nil, "", "", fmt.Errorf("decode policy file: %w", err)
 	}
 	mapped, mapErr := nativeToSDK(policy)
 	if mapErr != nil {

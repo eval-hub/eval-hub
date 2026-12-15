@@ -2,22 +2,25 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
+	"github.com/ai-openshell/sdk-go/openshell/v1/types"
 	"github.com/google/uuid"
 )
 
 const (
 	maxPolicyFileBytes = 256 * 1024
 	maxExecStdinBytes  = 1024
-	maxExecStdoutBytes = 4096
+	maxExecOutputBytes = 4096
 	maxKernelBytes     = 120
 )
 
 type config struct {
 	Endpoint        string
 	Workspace       string
+	DeniedWorkspace string
 	CACert          string
 	TokenFile       string
 	Image           string
@@ -51,6 +54,29 @@ func shortSandboxName() string {
 	return "feas-" + strings.ReplaceAll(id[:8], "-", "")
 }
 
+// Only harness-authored diagnostics may include text in shared evidence.
+// Remote messages, wrapped errors and decoder paths can contain policy data.
+type checkError string
+
+func (e checkError) Error() string { return string(e) }
+
+func failureDetail(err error) string {
+	if local, ok := errors.AsType[checkError](err); ok {
+		return string(local)
+	}
+	if status, ok := errors.AsType[*types.StatusError](err); ok {
+		return status.Code.String()
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline exceeded"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	default:
+		return "operation failed"
+	}
+}
+
 func (h *harness) record(name string, start time.Time, err error, detail string) checkResult {
 	result := checkResult{
 		Name:       name,
@@ -62,9 +88,9 @@ func (h *harness) record(name string, start time.Time, err error, detail string)
 	} else {
 		result.Status = "fail"
 		if result.Detail == "" {
-			result.Detail = err.Error()
+			result.Detail = failureDetail(err)
 		} else {
-			result.Detail = result.Detail + ": " + err.Error()
+			result.Detail = result.Detail + ": " + failureDetail(err)
 		}
 	}
 	return result

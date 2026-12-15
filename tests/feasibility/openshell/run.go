@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -208,13 +207,18 @@ func (h *harness) stageCreate(ctx context.Context, st *runState) {
 		return
 	}
 	st.evidence.Sandbox.Phase = sandboxPhaseString(ready.Status.Phase)
+	// sdk-go v0.1.12 also returns Completed from WaitReady without error.
+	if ready.Status.Phase != types.SandboxReady {
+		st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, checkError("expected Ready phase"), "sandbox did not reach Ready"))
+		return
+	}
 	st.evidence.Sandbox.CreatedAt = ready.CreatedAt.UTC()
 	st.evidence.Sandbox.CurrentPolicyVersion = ready.Status.CurrentPolicyVersion
 	detail := fmt.Sprintf("sandbox %s ready (id %s)", ready.Name, ready.ID)
 	st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, nil, detail))
 }
 
-var errOwnership = errors.New("sandbox identity or ownership marker does not match this run")
+const errOwnership = checkError("sandbox identity or ownership marker does not match this run")
 
 func (st *runState) owns(sb *types.Sandbox) bool {
 	return sb != nil && sb.Name == st.sandboxName && sb.ID != "" &&

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -47,23 +46,67 @@ func (h *harness) checkVersions(ctx context.Context) (*gatewayEvidence, *callerE
 		problems = append(problems, "gateway reports no version")
 	}
 	if h.cfg.RequireNonAdmin && callerEv.AppearsAdmin {
-		problems = append(problems, "caller appears to hold an administrator role (openshell-admin/platform-admin class); the feasibility run must use a non-admin workspace member")
+		problems = append(problems, "caller appears to hold an administrator role")
 	}
 	if len(problems) > 0 {
-		return gwEv, callerEv, errors.New(joinSemicolons(problems))
+		return gwEv, callerEv, checkError(strings.Join(problems, "; "))
+	}
+	if h.cfg.RequireNonAdmin {
+		if err := h.verifyWorkspaceAccess(ctx, callerEv); err != nil {
+			return gwEv, callerEv, err
+		}
 	}
 	return gwEv, callerEv, nil
 }
 
-func joinSemicolons(items []string) string {
-	out := ""
-	for i, item := range items {
-		if i > 0 {
-			out += "; "
-		}
-		out += item
+// Check the same read-only RPC in both workspaces. In v0.1.12 a platform
+// admin (including auth-only mode) bypasses workspace membership. A member
+// record alone therefore cannot establish restricted access.
+func (h *harness) verifyWorkspaceAccess(ctx context.Context, caller *callerEvidence) error {
+	if h.cfg.NoAuth || strings.TrimSpace(caller.Subject) == "" || strings.TrimSpace(h.cfg.DeniedWorkspace) == "" || h.cfg.DeniedWorkspace == h.cfg.Workspace {
+		return checkError("non-admin check requires an authenticated subject and a distinct control workspace")
 	}
-	return out
+	members, err := h.gw.ListMembers(h.cfg.Workspace)
+	if err != nil {
+		return err
+	}
+	for {
+		page, err := members.NextPage(ctx)
+		if err != nil {
+			return err
+		}
+		if page == nil {
+			return checkError("caller has no workspace membership")
+		}
+		for _, member := range page.Items {
+			if member != nil && member.PrincipalSubject == caller.Subject {
+				caller.WorkspaceRole = string(member.Role)
+				if member.Role != types.WorkspaceRoleUser {
+					caller.AppearsAdmin = member.Role == types.WorkspaceRoleAdmin
+					return checkError("caller must hold the User workspace role")
+				}
+				break
+			}
+		}
+		if caller.WorkspaceRole != "" {
+			break
+		}
+	}
+	caller.DeniedWorkspace = h.cfg.DeniedWorkspace
+	control, err := h.gw.ListMembers(h.cfg.DeniedWorkspace)
+	if err != nil {
+		return err
+	}
+	// ListMembers is lazy. Only the RPC made by NextPage proves denial.
+	_, err = control.NextPage(ctx)
+	if err == nil {
+		return checkError("caller can access the control workspace")
+	}
+	if !types.IsPermissionDenied(err) {
+		return checkError("control workspace did not return PermissionDenied")
+	}
+	caller.NonAdminVerified = true
+	return nil
 }
 
 func versionsDetail(gw *gatewayEvidence, caller *callerEvidence) string {
@@ -87,11 +130,11 @@ func (h *harness) waitForActivePolicy(ctx context.Context, sandboxName string) (
 			last = status
 			switch status.Revision.Status {
 			case types.PolicyLoadStatusFailed:
-				return last, fmt.Errorf("policy revision %d failed to load: %s", status.Revision.Version, status.Revision.LoadError)
+				return last, checkError("policy revision failed to load")
 			case types.PolicyLoadStatusLoaded:
 				if status.ActiveVersion == status.Revision.Version && status.ActiveVersion >= 1 {
 					if strings.TrimSpace(status.Revision.PolicyHash) == "" {
-						return last, errors.New("active policy has no hash")
+						return last, checkError("active policy has no hash")
 					}
 					return last, nil
 				}
@@ -100,10 +143,9 @@ func (h *harness) waitForActivePolicy(ctx context.Context, sandboxName string) (
 		select {
 		case <-ctx.Done():
 			if last != nil {
-				return last, fmt.Errorf("policy did not become active before the deadline (active=%d, revision=%d status=%s)",
-					last.ActiveVersion, last.Revision.Version, policyStatusString(last.Revision.Status))
+				return last, checkError("policy did not become active before the deadline")
 			}
-			return nil, fmt.Errorf("policy status unavailable before the deadline")
+			return nil, checkError("policy status unavailable before the deadline")
 		case <-time.After(h.cfg.PollInterval):
 		}
 	}

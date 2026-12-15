@@ -48,7 +48,6 @@ import logging
 import os
 import signal
 import sys
-import traceback
 from urllib.parse import urlsplit
 
 from . import BENCHMARK_IDS, BENCHMARK_REMOTE_LOOKUP, JOB_SCHEMA, __version__
@@ -196,15 +195,18 @@ def _http_url(raw, field):
 
 def _bound_endpoint(binding, credential, requested_url=None):
     """Only attach a process credential to its installation-bound base URL."""
+    token = os.environ.get(credential)
+    if token and any(not "!" <= char <= "~" for char in token):
+        raise JobError(f"{credential} must contain only visible ASCII without spaces")
     approved = os.environ.get(binding)
     if not approved:
-        if requested_url is None or os.environ.get(credential):
+        if requested_url is None or token:
             raise JobError(f"{binding} is required")
         return requested_url
     url = _http_url(approved, binding)
     if requested_url is not None and requested_url != url:
         raise JobError(f"endpoint does not match {binding}")
-    if os.environ.get(credential):
+    if token:
         parts = urlsplit(url)
         if parts.scheme != "https" and parts.hostname not in {"127.0.0.1", "::1"}:
             raise JobError(f"{binding} requires HTTPS outside loopback")
@@ -364,8 +366,8 @@ def main(argv: list[str] | None = None) -> int:
     except ModelError as exc:
         logger.error("model exchange failed: %s", exc)
         return EXIT_MODEL_FAILURE
-    except Exception:  # noqa: BLE001 - safety boundary: log the traceback, exit non-zero, never swallow
-        logger.error("unexpected failure:\n%s", traceback.format_exc())
+    except Exception as exc:  # noqa: BLE001 - keep private exception text out of logs
+        logger.error("unexpected benchmark failure (%s)", type(exc).__name__)
         return EXIT_INTERNAL
     finally:
         if hasattr(signal, "SIGALRM"):

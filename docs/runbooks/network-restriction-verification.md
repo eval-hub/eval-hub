@@ -37,7 +37,7 @@ network access. A healthy probe or a loaded policy alone cannot qualify either l
   nothing else (no launcher, no system components, no tenant workloads).
 - Cluster-admin (or a delegated admin binding) for the backstop step;
   namespace-scoped `admin` for the floor steps.
-- OVN-Kubernetes as the cluster CNI. Verify: `oc get network.operator cluster -o jsonpath='{.status.networkType}'` → `OVNKubernetes`.
+- OVN-Kubernetes as the cluster CNI. Verify: `oc get network.config/cluster -o jsonpath='{.status.networkType}'` → `OVNKubernetes`.
 - `oc` 4.14+ on PATH, authenticated, and the ability to create pods in the
   namespace.
 - The approved destinations recorded in the benchmark onboarding binding:
@@ -324,7 +324,10 @@ upstream access. Confirm the driver allows only the paired control connection.
 
 Run the [feasibility harness](../../tests/feasibility/openshell/README.md)
 after the final policies are in place, with verified TLS, a non-admin
-workspace member and the sandbox namespace. Require Ready, active policy
+workspace member and the sandbox namespace. Set `--denied-workspace` to an
+existing, separate test workspace that the caller cannot access. Verify its
+existence independently with the administrator. Require `non_admin_verified`
+to be true in the caller evidence. Require Ready, active policy
 with a nonempty hash, successful exec, deletion and storage checks. Its
 `cat` and `uname` commands do not test network access.
 
@@ -381,7 +384,7 @@ the engagement's evidence store — this checklist is the index.
 
 | # | Item | Command / source | Expected | Result |
 | --- | --- | --- | --- | --- |
-| 1 | CNI is OVN-Kubernetes | `oc get network.operator cluster -o jsonpath='{.status.networkType}'` | `OVNKubernetes` | |
+| 1 | CNI is OVN-Kubernetes | `oc get network.config/cluster -o jsonpath='{.status.networkType}'` | `OVNKubernetes` | |
 | 2 | Sandbox namespace dedicated + labelled | `oc get ns openshell-sandboxes -o jsonpath='{.metadata.labels}'` | contains `evalhub.io/sandbox-namespace: "true"`; no other workloads | |
 | 3 | No pre-existing NetworkPolicy | `oc get networkpolicy -n openshell-sandboxes` | empty before Step 2 | |
 | 4 | API availability of backstops | `oc api-resources \| grep -iE 'adminnetworkpolicy\|clusternetworkpolicy\|egressfirewall'` | recorded which kinds are served | |
@@ -395,7 +398,7 @@ the engagement's evidence store — this checklist is the index.
 | 12 | Supervisor allows | Step 6 | model, lookup, gateway and DNS work | |
 | 13 | Supervisor denials | Step 6 | internal, external, other tenant, API and metadata confirmed independently | |
 | 14 | Workload isolation | Step 6 | only paired control connection permitted directly | |
-| 15 | Fresh sandbox lifecycle | Step 6 | Ready, active policy, exec, deletion and storage pass | |
+| 15 | Fresh sandbox lifecycle | Step 6 | User membership, control workspace denial, Ready, active policy, exec, deletion and storage pass | |
 | 16 | Both agents | Step 6 | full matrix on same nodes, verified effective hashes | |
 | 17 | Bootstrap Secrets | Step 6 | ownership, access and reclamation verified | |
 | 18 | Cleanup | Step 7 | test sandboxes, storage and probes removed | |

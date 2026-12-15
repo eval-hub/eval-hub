@@ -2,8 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
+	json "encoding/json/v2"
 	"fmt"
 	"reflect"
 	"strings"
@@ -18,10 +17,9 @@ func (h *harness) stageExec(ctx context.Context, st *runState, execID string) {
 }
 
 // checkExec performs the bounded JSON round trip and records the node kernel.
-// The bound is enforced by construction (the command is `cat` of a bounded
-// stdin) and asserted post-hoc on both payloads.
+// The SDK gateway limits both streams while receiving each command.
 func (h *harness) checkExec(ctx context.Context, sandboxName, execID string) (*execEvidence, error) {
-	execEv := &execEvidence{BoundBytes: maxExecStdoutBytes, BoundMode: "post-hoc; pod-side command is cat of a bounded stdin"}
+	execEv := &execEvidence{BoundBytes: maxExecOutputBytes, BoundMode: "streaming; independent stdout and stderr byte limits"}
 
 	ping := map[string]any{
 		"schema": "evalhub.openshell-feasibility.exec/v1",
@@ -46,31 +44,37 @@ func (h *harness) checkExec(ctx context.Context, sandboxName, execID string) (*e
 	execEv.ExitCode = result.ExitCode
 	execEv.StdoutBytes = len(result.Stdout)
 	if result.ExitCode != 0 {
-		return execEv, fmt.Errorf("exec exited %d (stderr %d bytes)", result.ExitCode, len(result.Stderr))
+		return execEv, checkError(fmt.Sprintf("exec exited %d (stderr %d bytes)", result.ExitCode, len(result.Stderr)))
 	}
-	if len(result.Stdout) > maxExecStdoutBytes {
-		return execEv, fmt.Errorf("exec stdout exceeds %d bytes", maxExecStdoutBytes)
+	if len(result.Stdout) > maxExecOutputBytes {
+		return execEv, checkError("exec stdout exceeds byte limit")
 	}
 	var echoed map[string]any
 	if err := json.Unmarshal(result.Stdout, &echoed); err != nil {
-		return execEv, fmt.Errorf("exec stdout is not valid JSON: %w", err)
+		return execEv, checkError("exec stdout is not valid JSON")
 	}
 	if !reflect.DeepEqual(echoed, ping) {
-		return execEv, errors.New("exec stdout does not echo the sent document")
+		return execEv, checkError("exec stdout does not echo the sent document")
 	}
 	execEv.JSONEchoOK = true
 
 	kernelCtx, kernelCancel := context.WithTimeout(ctx, 30*time.Second)
 	defer kernelCancel()
 	kernel, err := h.gw.Exec(kernelCtx, h.cfg.Workspace, sandboxName, []string{"uname", "-srm"}, nil)
-	if err == nil && kernel.ExitCode == 0 {
-		line := strings.TrimSpace(string(kernel.Stdout))
-		if len(line) > maxKernelBytes {
-			line = line[:maxKernelBytes]
-		}
-		execEv.NodeKernel = line
-	} else if execEv.NodeKernel == "" {
-		execEv.NodeKernel = "unavailable"
+	if err != nil {
+		return execEv, fmt.Errorf("kernel check: %w", err)
+	}
+	if kernel.ExitCode != 0 {
+		return execEv, checkError("kernel check failed")
+	}
+
+	line := strings.TrimSpace(string(kernel.Stdout))
+	if len(line) > maxKernelBytes {
+		line = line[:maxKernelBytes]
+	}
+	execEv.NodeKernel = line
+	if line == "" {
+		return execEv, checkError("kernel check returned no output")
 	}
 	return execEv, nil
 }

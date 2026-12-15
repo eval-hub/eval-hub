@@ -69,7 +69,7 @@ func (h *harness) deleteAndWaitAbsent(ctx context.Context, st *runState) (*types
 		}
 		select {
 		case <-absentCtx.Done():
-			return del, time.Since(waitStart).Milliseconds(), errors.New("sandbox still present after delete deadline")
+			return del, time.Since(waitStart).Milliseconds(), checkError("sandbox still present after delete deadline")
 		case <-time.After(h.cfg.PollInterval):
 		}
 	}

@@ -38,6 +38,7 @@ type nativeProcessPolicy struct {
 }
 
 type nativeNetworkPolicyRule struct {
+	Name      string                        `json:"name"`
 	Endpoints []nativeNetworkPolicyEndpoint `json:"endpoints"`
 	Binaries  []nativePolicyNetworkBinary   `json:"binaries"`
 }
@@ -47,37 +48,38 @@ type nativePolicyNetworkBinary struct {
 }
 
 type nativeNetworkPolicyEndpoint struct {
-	Host                    string                            `json:"host"`
-	Port                    uint32                            `json:"port"`
-	Ports                   []uint32                          `json:"ports"`
-	Protocol                string                            `json:"protocol"`
-	TLS                     string                            `json:"tls"`
-	Enforcement             string                            `json:"enforcement"`
-	Access                  string                            `json:"access"`
-	Rules                   []nativeL7Rule                    `json:"rules"`
-	DenyRules               []nativeL7Criteria                `json:"deny_rules"`
-	AllowedIPs              []string                          `json:"allowed_ips"`
-	Path                    string                            `json:"path"`
-	AllowEncodedSlash       bool                              `json:"allow_encoded_slash"`
-	PersistedQueries        string                            `json:"persisted_queries"`
-	GraphqlPersistedQueries map[string]nativeGraphqlOperation `json:"graphql_persisted_queries"`
-	GraphqlMaxBodyBytes     *uint32                           `json:"graphql_max_body_bytes"`
-	// The published schema reference does not spell out this object's shape;
-	// unknown inner fields are rejected rather than dropped, so an unexpected
-	// document fails closed instead of silently weakening the policy.
-	JSONRPC                      *nativeJSONRPCOptions    `json:"json_rpc"`
-	Mcp                          *nativeMcpOptions        `json:"mcp"`
-	WebsocketCredentialRewrite   bool                     `json:"websocket_credential_rewrite"`
-	RequestBodyCredentialRewrite bool                     `json:"request_body_credential_rewrite"`
-	AllowUninspectedCredentials  bool                     `json:"allow_uninspected_credentials"`
-	CredentialBinding            *nativeCredentialBinding `json:"credential_binding"`
+	Host                         string                            `json:"host"`
+	Port                         uint32                            `json:"port"`
+	Ports                        []uint32                          `json:"ports"`
+	Protocol                     string                            `json:"protocol"`
+	TLS                          string                            `json:"tls"`
+	Enforcement                  string                            `json:"enforcement"`
+	Access                       string                            `json:"access"`
+	Rules                        []nativeL7Rule                    `json:"rules"`
+	DenyRules                    []nativeL7Criteria                `json:"deny_rules"`
+	AllowedIPs                   []string                          `json:"allowed_ips"`
+	Path                         string                            `json:"path"`
+	AllowEncodedSlash            bool                              `json:"allow_encoded_slash"`
+	PersistedQueries             string                            `json:"persisted_queries"`
+	GraphqlPersistedQueries      map[string]nativeGraphqlOperation `json:"graphql_persisted_queries"`
+	GraphqlMaxBodyBytes          *uint32                           `json:"graphql_max_body_bytes"`
+	CredentialSigning            string                            `json:"credential_signing"`
+	SigningService               string                            `json:"signing_service"`
+	SigningRegion                string                            `json:"signing_region"`
+	JSONRPC                      *nativeJSONRPCOptions             `json:"json_rpc"`
+	Mcp                          *nativeMcpOptions                 `json:"mcp"`
+	WebsocketCredentialRewrite   bool                              `json:"websocket_credential_rewrite"`
+	RequestBodyCredentialRewrite bool                              `json:"request_body_credential_rewrite"`
+	AllowUninspectedCredentials  bool                              `json:"allow_uninspected_credentials"`
+	CredentialBinding            *nativeCredentialBinding          `json:"credential_binding"`
 }
 
 type nativeJSONRPCOptions struct {
-	JSONRPCMaxBodyBytes *uint32 `json:"json_rpc_max_body_bytes"`
+	MaxBodyBytes uint32 `json:"max_body_bytes"`
 }
 
 type nativeMcpOptions struct {
+	MaxBodyBytes            uint32   `json:"max_body_bytes"`
 	StrictToolNames         *bool    `json:"strict_tool_names"`
 	AllowAllKnownMcpMethods *bool    `json:"allow_all_known_mcp_methods"`
 	Versions                []string `json:"versions"`
@@ -93,20 +95,16 @@ type nativeCredentialBinding struct {
 	Provider string `json:"provider"`
 }
 
-type nativeL7QueryMatcher struct {
-	Glob string   `json:"glob"`
-	Any  []string `json:"any"`
-}
-
 type nativeL7Criteria struct {
-	Method        string                          `json:"method"`
-	Path          string                          `json:"path"`
-	Command       string                          `json:"command"`
-	Query         map[string]nativeL7QueryMatcher `json:"query"`
-	OperationType string                          `json:"operation_type"`
-	OperationName string                          `json:"operation_name"`
-	Fields        []string                        `json:"fields"`
-	Params        map[string]nativeL7QueryMatcher `json:"params"`
+	Method        string         `json:"method"`
+	Path          string         `json:"path"`
+	Command       string         `json:"command"`
+	Query         map[string]any `json:"query"`
+	OperationType string         `json:"operation_type"`
+	OperationName string         `json:"operation_name"`
+	Fields        []string       `json:"fields"`
+	Tool          any            `json:"tool"`
+	Params        map[string]any `json:"params"`
 }
 
 type nativeL7Rule struct {

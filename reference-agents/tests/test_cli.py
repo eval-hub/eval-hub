@@ -414,3 +414,38 @@ def test_lookup_token_requires_tls_outside_loopback(tmp_path, mock_model_factory
     assert result.returncode == 3
     assert not result.stdout
     assert not model.requests
+
+
+def test_malformed_bearer_credentials_are_rejected_without_logging(tmp_path):
+    url = "https://127.0.0.1:1/v1"
+    for credential, job in (
+        ("MODEL_API_KEY", local_job(url)),
+        ("LOOKUP_SERVICE_TOKEN", remote_job(url)),
+    ):
+        for invalid in ("canary\n", "ca\rnary", "canary\t", "canary☃"):
+            result = run_cli(
+                ["--job-file", write_job(tmp_path, job)],
+                {
+                    "REFERENCE_AGENT_MODEL_URL": url,
+                    "REFERENCE_AGENT_LOOKUP_URL": "https://lookup.invalid",
+                    credential: invalid,
+                },
+            )
+            assert b"canary" not in result.stderr
+            assert b"Traceback" not in result.stderr
+            assert not result.stdout
+            assert result.returncode == 3
+
+
+def test_unexpected_error_text_is_private(monkeypatch, tmp_path, caplog):
+    from reference_agent import __main__ as cli
+
+    def fail(*args, **kwargs):
+        raise ValueError("private-canary")
+
+    monkeypatch.delenv("MODEL_API_KEY", raising=False)
+    monkeypatch.delenv("REFERENCE_AGENT_MODEL_URL", raising=False)
+    monkeypatch.setattr(cli, "run_benchmark", fail)
+    job = write_job(tmp_path, local_job("https://model.invalid"))
+    assert cli.main(["--job-file", job]) == 5
+    assert "private-canary" not in caplog.text

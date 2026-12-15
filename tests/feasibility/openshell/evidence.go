@@ -33,6 +33,9 @@ type callerEvidence struct {
 	Roles            []string `json:"roles"`
 	IdentityProvider string   `json:"identity_provider"`
 	AppearsAdmin     bool     `json:"appears_admin"`
+	WorkspaceRole    string   `json:"workspace_role,omitempty"`
+	DeniedWorkspace  string   `json:"denied_workspace,omitempty"`
+	NonAdminVerified bool     `json:"non_admin_verified"`
 }
 
 type sandboxEvidence struct {

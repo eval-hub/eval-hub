@@ -5,8 +5,10 @@ installation before any agent evaluation is admitted ([RHAI-152030](https://redh
 
 1. **versions** — gateway health and version, compute drivers, extensions, and
    the caller's identity (subject, roles, identity provider). The run fails
-   unless the gateway is healthy and the caller does **not** appear to hold an
-   administrator role (`--require-non-admin`, on by default).
+   unless the gateway is healthy. For authenticated runs the default
+   `--require-non-admin` check verifies the caller holds the `User` role in
+   the target workspace and receives `PermissionDenied` when listing members
+   in a second workspace. The harness discards other members' identities.
 2. **create** — an *idle* sandbox (`sleep infinity`, never agent code) is
    created with the configured workload image, and the harness waits for
    `Ready`.
@@ -17,7 +19,9 @@ installation before any agent evaluation is admitted ([RHAI-152030](https://redh
    recorded; policy contents are never logged.
 4. **bounded JSON exec in/out** — a `cat` round trip of a ≤ 1024-byte JSON
    document with a random nonce (stdout must be valid JSON echoing the exact
-   document, ≤ 4096 bytes, exit 0), plus `uname -srm` for the node kernel.
+   document, exit 0), plus `uname -srm` for the node kernel. Each command
+   streams stdout and stderr with separate 4096-byte limits. Exceeding either
+   limit cancels the stream and fails the check.
 5. **delete + absence/storage check** — deletes the sandbox, polls `Get`
    until the gateway reports not-found, and — when `--sandbox-namespace` is
    set — lists PVCs before create and after delete to catch orphaned storage
@@ -57,7 +61,7 @@ failures). They run in `make test`.
 ```sh
 bin/openshell-feasibility \
   --endpoint openshell-gateway.openshell.svc:443 \
-  --workspace tenant-ws \
+  --workspace tenant-ws --denied-workspace control-ws \
   --ca-cert /etc/openshell/gateway-ca.pem \
   --token-file /var/run/secrets/openshell/workspace-member-token \
   --image quay.io/evalhub/reference-agent@sha256:… \
@@ -65,7 +69,16 @@ bin/openshell-feasibility \
   --evidence bin/feasibility/evidence.json
 ```
 
-Flags (all overridable via environment): `--endpoint`/`OPENSHELL_ENDPOINT`,
+Before qualification, ask the administrator to confirm that the control
+workspace exists and that the caller has no membership there. Set
+`--denied-workspace` or `OPENSHELL_DENIED_WORKSPACE` to its name. A successful
+read, a missing resource error, or a transport failure blocks creation.
+This checks effective permissions even when the gateway uses custom role
+names. Development runs with `--no-auth` skip this check by default. Runs
+with the check disabled record `non_admin_verified: false` and cannot serve
+as qualification evidence.
+
+Flags and corresponding environment variables include `--endpoint`/`OPENSHELL_ENDPOINT`,
 `--workspace`/`OPENSHELL_WORKSPACE`, `--ca-cert`/`OPENSHELL_CA_CERT` (TLS
 verification is never disabled), `--token-file`/`OPENSHELL_TOKEN_FILE`,
 `--image`/`FEASIBILITY_IMAGE`, `--sandbox-name`, `--policy-file` (optional
@@ -108,10 +121,10 @@ OVN-Kubernetes/SCC/PSA remain unverifiable there.
   "request_ids": {"create": "…", "exec": "…", "distinct": true, "mode": "…"},
   "checks": [{"name": "versions", "status": "pass", "duration_ms": 12, "detail": "…"}],
   "gateway": {"healthy": true, "gateway_version": "v0.1.12", "compute_drivers": ["kubernetes:v0.1.12"], "extensions": ["…"], "sdk_version": "v0.1.12"},
-  "caller": {"subject": "…", "roles": ["openshell-user"], "identity_provider": "oidc", "appears_admin": false},
+  "caller": {"subject": "…", "roles": ["openshell-user"], "identity_provider": "oidc", "appears_admin": false, "workspace_role": "User", "denied_workspace": "control-ws", "non_admin_verified": true},
   "sandbox": {"name": "feas-…", "id": "…", "image": "…", "phase": "Ready", "current_policy_version": 1},
   "policy": {"active_version": 1, "revision_version": 1, "revision_status": "Loaded", "policy_hash": "sha256:…", "policy_file_sha256": "…"},
-  "exec": {"json_echo_ok": true, "stdout_bytes": 109, "exit_code": 0, "node_kernel": "Linux 5.14.0-… x86_64", "bound_bytes": 4096, "bound_mode": "post-hoc; …"},
+  "exec": {"json_echo_ok": true, "stdout_bytes": 109, "exit_code": 0, "node_kernel": "Linux 5.14.0-… x86_64", "bound_bytes": 4096, "bound_mode": "streaming; independent stdout and stderr byte limits"},
   "delete": {"outcome": "completed", "sandbox_id": "…", "absence_confirmed": true, "absence_wait_ms": 1200},
   "storage": {"status": "pass", "namespace": "openshell-sandboxes", "pvcs_checked": 3},
   "overall": "pass"
@@ -132,10 +145,6 @@ reuse it concurrently. A failed deletion or ownership check blocks qualification
 - **request_id**: not settable via sdk-go v0.1.12 (see above). Durable
   at-most-once admission via `request_id` therefore cannot be demonstrated by
   this harness; the correlation UUIDs are for log/evidence stitching only.
-- **Exec bounds are post-hoc**: the SDK collects stdout unbounded into memory;
-  the harness bounds the pod-side payload by construction (`cat` of a bounded
-  stdin) and rejects output > 4096 B. It does not stop a hostile or broken
-  remote command from streaming unbounded bytes beforehand.
 - **Storage check needs kubectl** and a namespace name; without them it is
   recorded as `skipped` (it fails the run if the PVC listing breaks midway
   or orphaned PVCs are found).
@@ -146,6 +155,12 @@ reuse it concurrently. A failed deletion or ownership check blocks qualification
 `--dry-run` prints the plan and contacts nothing. `--no-auth` exists only for
 development gateways (recorded as `auth: none`); never use it for
 qualification. TLS verification cannot be disabled by this tool.
+
+The harness rejects duplicate policy keys and unknown schema fields. It
+accepts native scalar globs and `any` lists, nested MCP parameters and
+`max_body_bytes` in the appropriate `json_rpc` or `mcp` section. It records
+gateway error codes and local check diagnostics. Raw gateway errors and
+policy load messages stay out of both stderr and the evidence file.
 
 The evidence file is written mode `0600` and contains no tokens, no policy
 contents and no Kubernetes credentials.

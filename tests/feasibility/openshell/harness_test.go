@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	v1 "github.com/ai-openshell/sdk-go/openshell/v1"
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
 )
 
@@ -22,6 +24,7 @@ func clearConnectionEnv(t *testing.T) {
 	for _, key := range []string{
 		"OPENSHELL_ENDPOINT",
 		"OPENSHELL_WORKSPACE",
+		"OPENSHELL_DENIED_WORKSPACE",
 		"OPENSHELL_CA_CERT",
 		"OPENSHELL_TOKEN_FILE",
 	} {
@@ -43,6 +46,9 @@ type stubGateway struct {
 	userErr        error
 	createErr      error
 	waitErr        error
+	waitPhase      types.SandboxPhase
+	memberRole     types.WorkspaceRole
+	deniedErr      error
 	getAlwaysFound bool
 	execStdout     map[string][]byte
 	execExit       map[string]int
@@ -60,6 +66,7 @@ type stubGateway struct {
 
 func healthyStub() *stubGateway {
 	return &stubGateway{
+		waitPhase: types.SandboxReady, memberRole: types.WorkspaceRoleUser, deniedErr: &types.StatusError{Code: types.ErrorPermissionDenied},
 		health: &types.HealthResult{Healthy: true, Version: "v0.1.12"},
 		info: &types.GatewayInfo{
 			Status:  types.ServiceStatusHealthy,
@@ -79,6 +86,7 @@ func fastConfig() config {
 	cfg := defaultConfig()
 	cfg.Endpoint = "gateway.example.test:443"
 	cfg.Workspace = "tenant-ws"
+	cfg.DeniedWorkspace = "other-ws"
 	cfg.Image = "registry.example.test/ubi9/ubi-minimal:9.6"
 	cfg.Timeout = 10 * time.Second
 	cfg.PolicyTimeout = 500 * time.Millisecond
@@ -124,7 +132,7 @@ func (s *stubGateway) WaitReady(ctx context.Context, workspace, name string, pol
 		Labels:    s.createLabels,
 		ID:        "sbx-0123456789abcdef",
 		CreatedAt: time.Now().UTC(),
-		Status:    types.SandboxStatus{Phase: types.SandboxReady, CurrentPolicyVersion: 1},
+		Status:    types.SandboxStatus{Phase: s.waitPhase, CurrentPolicyVersion: 1},
 	}, nil
 }
 
@@ -406,7 +414,7 @@ func TestExecInvalidJSONFails(t *testing.T) {
 
 func TestExecOversizeStdoutFails(t *testing.T) {
 	stub := passingStub()
-	stub.execStdout = map[string][]byte{"cat": make([]byte, maxExecStdoutBytes+1)}
+	stub.execStdout = map[string][]byte{"cat": make([]byte, maxExecOutputBytes+1)}
 	ev := runHarness(t, stub)
 	checks := checkMap(ev)
 	if checks["exec"].Status != "fail" {
@@ -434,6 +442,24 @@ func TestExecNonZeroExitFails(t *testing.T) {
 	checks := checkMap(ev)
 	if checks["exec"].Status != "fail" {
 		t.Fatalf("exec should fail on non-zero exit, got %q", checks["exec"].Status)
+	}
+}
+
+func TestKernelFailuresBlockQualification(t *testing.T) {
+	const kernel = "uname -srm"
+	for name, setup := range map[string]func(*stubGateway){
+		"stream failure":  func(s *stubGateway) { s.execErr = map[string]error{kernel: errors.New("stream failed")} },
+		"command failure": func(s *stubGateway) { s.execExit = map[string]int{kernel: 1} },
+		"blank output":    func(s *stubGateway) { s.execStdout = map[string][]byte{kernel: []byte(" \n")} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := passingStub()
+			setup(s)
+			ev := runHarness(t, s)
+			if ev.Overall != "fail" || checkMap(ev)["exec"].Status != "fail" || !s.deleted {
+				t.Fatalf("kernel check must fail and clean up: %+v", ev.Checks)
+			}
+		})
 	}
 }
 
@@ -531,6 +557,17 @@ func TestParseFlagsPlaintextHTTPWithNoAuthOK(t *testing.T) {
 	if cli.Transport != "plaintext" {
 		t.Fatalf("transport = %q, want plaintext", cli.Transport)
 	}
+	if cli.RequireNonAdmin {
+		t.Fatal("development runs should default to skipping non-admin verification")
+	}
+}
+
+func TestParseFlagsNoAuthRejectsExplicitNonAdmin(t *testing.T) {
+	clearConnectionEnv(t)
+	_, err := parseFlags([]string{"--endpoint", "http://127.0.0.1:8080", "--workspace", "ws", "--denied-workspace", "control", "--no-auth", "--require-non-admin"})
+	if err == nil || !strings.Contains(err.Error(), "--require-non-admin cannot be used with --no-auth") {
+		t.Fatalf("silently skipped explicit non-admin verification: %v", err)
+	}
 }
 
 func TestParseFlagsPlaintextHTTPRejectsCACert(t *testing.T) {
@@ -554,7 +591,7 @@ func TestParseFlagsHTTPSEndpointOK(t *testing.T) {
 	clearConnectionEnv(t)
 	ca := writeTempFile(t, "ca.pem", []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"))
 	tok := writeTempFile(t, "token", []byte("workspace-member-token"))
-	cli, err := parseFlags([]string{"--endpoint", "https://gw.example.test:443", "--workspace", "ws", "--ca-cert", ca, "--token-file", tok})
+	cli, err := parseFlags([]string{"--endpoint", "https://gw.example.test:443", "--workspace", "ws", "--denied-workspace", "other", "--ca-cert", ca, "--token-file", tok})
 	if err != nil {
 		t.Fatalf("TLS endpoint with CA and token must be accepted: %v", err)
 	}
@@ -777,5 +814,98 @@ func TestCleanupRefusesReplacement(t *testing.T) {
 				t.Fatalf("deletes=%d checks=%+v", deletes, ev.Checks)
 			}
 		})
+	}
+}
+
+func TestPrivateGatewayDiagnostics(t *testing.T) {
+	for _, stage := range []string{"create", "wait", "policy", "exec", "delete", "file"} {
+		t.Run(stage, func(t *testing.T) {
+			s := passingStub()
+			cfg := fastConfig()
+			private := "private-canary"
+			err := &types.StatusError{Code: types.ErrorInvalidArgument, Message: private}
+			switch stage {
+			case "create":
+				s.createErr = err
+			case "wait":
+				s.waitErr = errors.New(private)
+			case "policy":
+				s.policies = []*types.PolicyStatusResult{failedPolicy(1)}
+				s.policies[0].Revision.LoadError = private
+			case "exec":
+				s.execErr = map[string]error{"cat": err}
+			case "delete":
+				s.deleteFn = func(context.Context, string, string) (*types.DeletionResult, error) { return nil, err }
+			case "file":
+				cfg.PolicyFile = writePolicyFile(t, `{"version":1,"network_policies":{"private-canary":{"endpoints":[{"access":"invalid"}]}}}`)
+			}
+			ev := newHarness(cfg, s).Run(t.Context())
+			payload, marshalErr := json.Marshal(ev)
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
+			}
+			if ev.Overall != "fail" || strings.Contains(string(payload), private) {
+				t.Fatalf("unsafe or missing failure: %+v", ev.Checks)
+			}
+		})
+	}
+}
+
+func (s *stubGateway) ListMembers(workspace string) (*v1.Pager[*types.WorkspaceMember], error) {
+	return v1.NewPager("", func(ctx context.Context, token string) (*v1.Page[*types.WorkspaceMember], error) {
+		switch workspace {
+		case "other-ws":
+			return &v1.Page[*types.WorkspaceMember]{}, s.deniedErr
+		case "tenant-ws":
+			if token == "" {
+				return &v1.Page[*types.WorkspaceMember]{NextPageToken: "next"}, nil
+			}
+			return &v1.Page[*types.WorkspaceMember]{Items: []*types.WorkspaceMember{{PrincipalSubject: "workspace-user", Role: s.memberRole}}}, nil
+		default:
+			return nil, errors.New("unexpected workspace")
+		}
+	}), nil
+}
+
+func TestWorkspaceAdmission(t *testing.T) {
+	for name, setup := range map[string]func(*stubGateway){
+		"custom platform role":    func(s *stubGateway) { s.user.Roles = []string{"platform-operators"}; s.deniedErr = nil },
+		"auth only":               func(s *stubGateway) { s.user.Roles = nil; s.deniedErr = nil },
+		"workspace administrator": func(s *stubGateway) { s.memberRole = types.WorkspaceRoleAdmin },
+		"not a member":            func(s *stubGateway) { s.user.Subject = "unlisted" },
+		"missing control":         func(s *stubGateway) { s.deniedErr = &types.StatusError{Code: types.ErrorNotFound} },
+		"transport failure":       func(s *stubGateway) { s.deniedErr = context.DeadlineExceeded },
+		"invalid credentials":     func(s *stubGateway) { s.deniedErr = &types.StatusError{Code: types.ErrorUnauthenticated} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := passingStub()
+			setup(s)
+			ev := runHarness(t, s)
+			if ev.Overall != "fail" || s.createLabels != nil || ev.Caller.NonAdminVerified {
+				t.Fatalf("admission passed: %+v", ev)
+			}
+		})
+	}
+	if !runHarness(t, passingStub()).Caller.NonAdminVerified {
+		t.Fatal("missing positive evidence")
+	}
+}
+
+func TestRequireDistinctControlWorkspace(t *testing.T) {
+	clearConnectionEnv(t)
+	for _, other := range []string{"", "ws"} {
+		_, err := parseFlags([]string{"--endpoint", "gw:443", "--workspace", "ws", "--denied-workspace", other, "--token-file", writeTempFile(t, "token", []byte("token")), "--ca-cert", writeTempFile(t, "ca", []byte("ca"))})
+		if err == nil || !strings.Contains(err.Error(), "--denied-workspace") {
+			t.Fatalf("invalid control accepted: %v", err)
+		}
+	}
+}
+
+func TestCompletedBeforeReady(t *testing.T) {
+	s := passingStub()
+	s.waitPhase = types.SandboxCompleted
+	ev := runHarness(t, s)
+	if ev.Overall != "fail" || checkMap(ev)["create"].Status != "fail" || ev.Exec != nil || ev.Policy != nil || !s.deleted || ev.Sandbox.Phase != string(types.SandboxCompleted) {
+		t.Fatalf("unexpected result %+v", ev)
 	}
 }

@@ -1,11 +1,10 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 
@@ -16,15 +15,17 @@ import (
 // structs. Unknown fields at every level are rejected; the returned errors
 // never include values from the document.
 func decodeNativePolicy(raw []byte) (*nativePolicy, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
+	// JSON v2 rejects duplicate names throughout the document, including
+	// arbitrary middleware config maps, and matches struct fields exactly.
 	var policy nativePolicy
-	if err := dec.Decode(&policy); err != nil {
-		return nil, safeDecodeError(err)
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("policy file: unexpected content after the document")
+	if err := json.Unmarshal(raw, &policy, json.RejectUnknownMembers(true)); err != nil {
+		if errors.Is(err, jsontext.ErrDuplicateName) {
+			return nil, checkError("duplicate policy field")
+		}
+		if e, ok := errors.AsType[*json.SemanticError](err); ok && errors.Is(err, json.ErrUnknownName) {
+			return nil, fmt.Errorf("unknown field %q", e.JSONPointer.LastToken())
+		}
+		return nil, checkError("invalid policy field or type")
 	}
 	if policy.Version == nil {
 		return nil, fmt.Errorf("field version: required")
@@ -33,39 +34,6 @@ func decodeNativePolicy(raw []byte) (*nativePolicy, error) {
 		return nil, fmt.Errorf("field version: expected 1")
 	}
 	return &policy, nil
-}
-
-// safeDecodeError converts a decoder error into a diagnostic that identifies
-// the field or the expected type without echoing any value from the input.
-func safeDecodeError(err error) error {
-	var unmarshalType *json.UnmarshalTypeError
-	if errors.As(err, &unmarshalType) {
-		field := unmarshalType.Field
-		if unmarshalType.Struct != "" {
-			if field != "" {
-				field = unmarshalType.Struct + "." + field
-			} else {
-				field = unmarshalType.Struct
-			}
-		}
-		return fmt.Errorf("field %q: expected %s", field, unmarshalType.Type)
-	}
-	var syntax *json.SyntaxError
-	if errors.As(err, &syntax) {
-		return fmt.Errorf("policy file: invalid JSON syntax")
-	}
-	var invalid *json.InvalidUnmarshalError
-	if errors.As(err, &invalid) {
-		return fmt.Errorf("policy file: cannot decode document")
-	}
-	// DisallowUnknownFields reports `json: unknown field "name"`. The field
-	// name is a schema identifier, not a policy value; keep it and nothing else.
-	if msg := err.Error(); strings.HasPrefix(msg, "json: unknown field ") {
-		field := strings.TrimPrefix(msg, "json: unknown field ")
-		field = strings.Trim(field, "\"")
-		return fmt.Errorf("unknown field %q", field)
-	}
-	return fmt.Errorf("policy file does not match the policy schema")
 }
 
 func derefUint32(p *uint32) uint32 {
@@ -94,49 +62,94 @@ func lookupEnum[T ~int32](value string, allowed map[string]T, field string) (T, 
 	return zero, fmt.Errorf("field %s: expected one of %s", field, strings.Join(keys, ", "))
 }
 
-func mapL7Matcher(in map[string]nativeL7QueryMatcher) map[string]types.L7QueryMatcher {
-	if in == nil {
-		return nil
+// OpenShell v0.1.12 accepts a scalar glob or an object containing an
+// array of alternatives. Only params may contain nested objects.
+func matcher(value any) (types.L7QueryMatcher, error) {
+	if glob, ok := value.(string); ok && glob != "" {
+		return types.L7QueryMatcher{Glob: glob}, nil
 	}
-	out := make(map[string]types.L7QueryMatcher, len(in))
-	for k, v := range in {
-		out[k] = types.L7QueryMatcher{Glob: v.Glob, Any: v.Any}
+	object, _ := value.(map[string]any)
+	alternatives, _ := object["any"].([]any)
+	if len(object) != 1 || len(alternatives) == 0 {
+		return types.L7QueryMatcher{}, checkError("invalid matcher")
 	}
-	return out
+	patterns := make([]string, len(alternatives))
+	for i, value := range alternatives {
+		pattern, ok := value.(string)
+		if !ok || pattern == "" {
+			return types.L7QueryMatcher{}, checkError("invalid matcher alternative")
+		}
+		patterns[i] = pattern
+	}
+	return types.L7QueryMatcher{Any: patterns}, nil
 }
 
-func mapL7Criteria(in *nativeL7Criteria) *types.L7Allow {
-	if in == nil {
-		return nil
+// The wire format uses dot-separated parameter names. Never let a literal
+// dotted key overwrite an equivalent nested key (or vice versa).
+func flattenParams(out map[string]types.L7QueryMatcher, params map[string]any, prefix string, depth int) error {
+	if depth > 64 {
+		return checkError("parameter nesting exceeds limit")
 	}
-	return &types.L7Allow{
-		Method:        in.Method,
-		Path:          in.Path,
-		Command:       in.Command,
-		Query:         mapL7Matcher(in.Query),
-		OperationType: in.OperationType,
-		OperationName: in.OperationName,
-		Fields:        in.Fields,
-		Params:        mapL7Matcher(in.Params),
+	for key, value := range params {
+		path := prefix + key
+		if child, ok := value.(map[string]any); ok {
+			if _, leaf := child["any"]; !leaf && len(child) > 0 {
+				if err := flattenParams(out, child, path+".", depth+1); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if _, duplicate := out[path]; duplicate {
+			return checkError("duplicate parameter matcher")
+		}
+		match, err := matcher(value)
+		if err != nil {
+			return err
+		}
+		out[path] = match
 	}
+	return nil
 }
 
-func mapL7Deny(in nativeL7Criteria) types.L7DenyRule {
-	return types.L7DenyRule{
-		Method:        in.Method,
-		Path:          in.Path,
-		Command:       in.Command,
-		Query:         mapL7Matcher(in.Query),
-		OperationType: in.OperationType,
-		OperationName: in.OperationName,
-		Fields:        in.Fields,
-		Params:        mapL7Matcher(in.Params),
+func mapL7Criteria(in nativeL7Criteria) (types.L7Allow, error) {
+	out := types.L7Allow{
+		Method: in.Method, Path: in.Path, Command: in.Command,
+		OperationType: in.OperationType, OperationName: in.OperationName, Fields: in.Fields,
 	}
+	if len(in.Query) > 0 {
+		out.Query = make(map[string]types.L7QueryMatcher, len(in.Query))
+		for key, value := range in.Query {
+			match, err := matcher(value)
+			if err != nil {
+				return out, err
+			}
+			out.Query[key] = match
+		}
+	}
+	if len(in.Params) > 0 || in.Tool != nil {
+		out.Params = make(map[string]types.L7QueryMatcher, len(in.Params))
+		// The native MCP tool selector is shorthand for params.name.
+		if in.Tool != nil {
+			tool, err := matcher(in.Tool)
+			if err != nil {
+				return out, err
+			}
+			out.Params["name"] = tool
+		}
+		if err := flattenParams(out.Params, in.Params, "", 0); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 func mapEndpoint(ep nativeNetworkPolicyEndpoint) (*types.PolicyNetworkEndpoint, error) {
 	out := &types.PolicyNetworkEndpoint{
 		Host:                         ep.Host,
+		CredentialSigning:            ep.CredentialSigning,
+		SigningRegion:                ep.SigningRegion,
+		SigningService:               ep.SigningService,
 		Port:                         ep.Port,
 		Ports:                        ep.Ports,
 		Protocol:                     ep.Protocol,
@@ -164,10 +177,18 @@ func mapEndpoint(ep nativeNetworkPolicyEndpoint) (*types.PolicyNetworkEndpoint, 
 		if rule.Allow == nil {
 			return nil, fmt.Errorf("field rules[%d].allow: required", i)
 		}
-		out.Rules = append(out.Rules, types.L7Rule{Allow: mapL7Criteria(rule.Allow)})
+		allow, err := mapL7Criteria(*rule.Allow)
+		if err != nil {
+			return nil, err
+		}
+		out.Rules = append(out.Rules, types.L7Rule{Allow: &allow})
 	}
 	for i := range ep.DenyRules {
-		out.DenyRules = append(out.DenyRules, mapL7Deny(ep.DenyRules[i]))
+		deny, err := mapL7Criteria(ep.DenyRules[i])
+		if err != nil {
+			return nil, err
+		}
+		out.DenyRules = append(out.DenyRules, types.L7DenyRule(deny))
 	}
 	if ep.GraphqlPersistedQueries != nil {
 		out.GraphqlPersistedQueries = make(map[string]types.GraphqlOperation, len(ep.GraphqlPersistedQueries))
@@ -179,7 +200,15 @@ func mapEndpoint(ep nativeNetworkPolicyEndpoint) (*types.PolicyNetworkEndpoint, 
 			}
 		}
 	}
+	// Both native sections use the same SDK body limit.
 	if ep.Mcp != nil {
+		if ep.JSONRPC != nil {
+			return nil, checkError("use only one of mcp and json_rpc")
+		}
+		if ep.Mcp.Versions != nil && len(ep.Mcp.Versions) == 0 {
+			return nil, checkError("empty MCP version list")
+		}
+		out.JSONRPCMaxBodyBytes = ep.Mcp.MaxBodyBytes
 		out.Mcp = &types.McpOptions{
 			StrictToolNames:         ep.Mcp.StrictToolNames,
 			AllowAllKnownMcpMethods: ep.Mcp.AllowAllKnownMcpMethods,
@@ -190,12 +219,15 @@ func mapEndpoint(ep nativeNetworkPolicyEndpoint) (*types.PolicyNetworkEndpoint, 
 		out.CredentialBinding = &types.NetworkCredentialBinding{Provider: ep.CredentialBinding.Provider}
 	}
 	if ep.JSONRPC != nil {
-		out.JSONRPCMaxBodyBytes = derefUint32(ep.JSONRPC.JSONRPCMaxBodyBytes)
+		out.JSONRPCMaxBodyBytes = ep.JSONRPC.MaxBodyBytes
 	}
 	return out, nil
 }
 
 func mapNetworkRule(name string, rule nativeNetworkPolicyRule) (types.NetworkPolicyRule, error) {
+	if rule.Name != "" {
+		name = rule.Name
+	}
 	out := types.NetworkPolicyRule{Name: name}
 	for i := range rule.Endpoints {
 		mapped, err := mapEndpoint(rule.Endpoints[i])
@@ -236,7 +268,7 @@ func nativeToSDK(policy *nativePolicy) (*types.SandboxPolicy, error) {
 		for name, rule := range policy.NetworkPolicies {
 			mapped, err := mapNetworkRule(name, rule)
 			if err != nil {
-				return nil, fmt.Errorf("network rule %q: %w", name, err)
+				return nil, fmt.Errorf("network rule: %w", err)
 			}
 			out.NetworkPolicies[name] = mapped
 		}
