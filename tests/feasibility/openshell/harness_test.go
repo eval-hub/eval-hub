@@ -14,6 +14,21 @@ import (
 
 var errNotFound = errors.New("sandbox not found")
 
+// clearConnectionEnv makes flag parsing hermetic: the flags fall back to the
+// OPENSHELL_* environment variables, so a developer machine with any of them
+// exported must not leak into the tests.
+func clearConnectionEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"OPENSHELL_ENDPOINT",
+		"OPENSHELL_WORKSPACE",
+		"OPENSHELL_CA_CERT",
+		"OPENSHELL_TOKEN_FILE",
+	} {
+		t.Setenv(key, "")
+	}
+}
+
 func TestMain(m *testing.M) {
 	isNotFound = func(err error) bool { return errors.Is(err, errNotFound) }
 	os.Exit(m.Run())
@@ -35,6 +50,10 @@ type stubGateway struct {
 	execErr        map[string]error
 	deleteFn       func(ctx context.Context, workspace, name string) (*types.DeletionResult, error)
 	policies       []*types.PolicyStatusResult
+
+	createLabels map[string]string
+	getFn        func(ctx context.Context, workspace, name string) (*types.Sandbox, error)
+	respectCtx   bool
 
 	createdName string
 	deleted     bool
@@ -82,6 +101,7 @@ func (s *stubGateway) CurrentUser(ctx context.Context) (*types.CurrentUser, erro
 }
 
 func (s *stubGateway) Create(ctx context.Context, workspace, name string, spec *types.SandboxSpec, labels map[string]string) (*types.Sandbox, error) {
+	s.createLabels = labels
 	if s.createErr != nil {
 		return nil, s.createErr
 	}
@@ -108,6 +128,9 @@ func (s *stubGateway) WaitReady(ctx context.Context, workspace, name string, pol
 }
 
 func (s *stubGateway) Get(ctx context.Context, workspace, name string) (*types.Sandbox, error) {
+	if s.getFn != nil {
+		return s.getFn(ctx, workspace, name)
+	}
 	if s.getAlwaysFound {
 		return &types.Sandbox{Name: name, ID: "sbx-0123456789abcdef"}, nil
 	}
@@ -324,6 +347,9 @@ func TestWaitReadyFailureStillDeletes(t *testing.T) {
 }
 
 func (s *stubGateway) Delete(ctx context.Context, workspace, name string) (*types.DeletionResult, error) {
+	if s.respectCtx && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if s.deleteFn != nil {
 		return s.deleteFn(ctx, workspace, name)
 	}
@@ -493,6 +519,7 @@ func writeTempFile(t *testing.T, name string, contents []byte) string {
 }
 
 func TestParseFlagsPlaintextHTTPRequiresNoAuth(t *testing.T) {
+	clearConnectionEnv(t)
 	_, err := parseFlags([]string{"--endpoint", "http://127.0.0.1:8080", "--workspace", "ws"})
 	if err == nil || !strings.Contains(err.Error(), "--no-auth is required") {
 		t.Fatalf("plaintext endpoint without --no-auth must fail, got %v", err)
@@ -500,6 +527,7 @@ func TestParseFlagsPlaintextHTTPRequiresNoAuth(t *testing.T) {
 }
 
 func TestParseFlagsPlaintextHTTPWithNoAuthOK(t *testing.T) {
+	clearConnectionEnv(t)
 	cli, err := parseFlags([]string{"--endpoint", "http://127.0.0.1:8080", "--workspace", "ws", "--no-auth"})
 	if err != nil {
 		t.Fatalf("plaintext development gateway must be accepted with --no-auth: %v", err)
@@ -510,6 +538,7 @@ func TestParseFlagsPlaintextHTTPWithNoAuthOK(t *testing.T) {
 }
 
 func TestParseFlagsPlaintextHTTPRejectsCACert(t *testing.T) {
+	clearConnectionEnv(t)
 	ca := writeTempFile(t, "ca.pem", []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"))
 	_, err := parseFlags([]string{"--endpoint", "http://127.0.0.1:8080", "--workspace", "ws", "--no-auth", "--ca-cert", ca})
 	if err == nil || !strings.Contains(err.Error(), "meaningless") {
@@ -518,6 +547,7 @@ func TestParseFlagsPlaintextHTTPRejectsCACert(t *testing.T) {
 }
 
 func TestParseFlagsHTTPSEndpointNeedsCA(t *testing.T) {
+	clearConnectionEnv(t)
 	_, err := parseFlags([]string{"--endpoint", "https://gw.example.test:443", "--workspace", "ws", "--token-file", writeTempFile(t, "token", []byte("abc"))})
 	if err == nil || !strings.Contains(err.Error(), "--ca-cert") {
 		t.Fatalf("TLS endpoint must require --ca-cert, got %v", err)
@@ -525,6 +555,7 @@ func TestParseFlagsHTTPSEndpointNeedsCA(t *testing.T) {
 }
 
 func TestParseFlagsHTTPSEndpointOK(t *testing.T) {
+	clearConnectionEnv(t)
 	ca := writeTempFile(t, "ca.pem", []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"))
 	tok := writeTempFile(t, "token", []byte("workspace-member-token"))
 	cli, err := parseFlags([]string{"--endpoint", "https://gw.example.test:443", "--workspace", "ws", "--ca-cert", ca, "--token-file", tok})
@@ -537,6 +568,7 @@ func TestParseFlagsHTTPSEndpointOK(t *testing.T) {
 }
 
 func TestDryRunPlanRecordsPlaintextTransport(t *testing.T) {
+	clearConnectionEnv(t)
 	cli, err := parseFlags([]string{"--endpoint", "http://127.0.0.1:8080", "--workspace", "ws", "--no-auth", "--dry-run"})
 	if err != nil {
 		t.Fatal(err)
@@ -549,6 +581,7 @@ func TestDryRunPlanRecordsPlaintextTransport(t *testing.T) {
 }
 
 func TestDryRunPlanNeedsNoGateway(t *testing.T) {
+	clearConnectionEnv(t)
 	cli, err := parseFlags([]string{"--dry-run"})
 	if err != nil {
 		t.Fatalf("dry-run must not require endpoint/ca/token: %v", err)
@@ -564,6 +597,7 @@ func TestDryRunPlanNeedsNoGateway(t *testing.T) {
 }
 
 func TestParseFlagsRequiresEndpointAndCA(t *testing.T) {
+	clearConnectionEnv(t)
 	_, err := parseFlags([]string{"--workspace", "ws"})
 	if err == nil {
 		t.Fatal("missing endpoint and ca-cert must fail")
@@ -579,5 +613,101 @@ func TestPolicyFileOversizeRejected(t *testing.T) {
 	_, _, _, err := loadPolicyFile(big)
 	if err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("oversize policy file must be rejected, got %v", err)
+	}
+}
+
+func TestCreateAmbiguousFailureAdoptsOwnedSandbox(t *testing.T) {
+	stub := passingStub()
+	stub.createErr = errors.New("transport: connection reset by peer")
+	stub.getFn = func(ctx context.Context, workspace, name string) (*types.Sandbox, error) {
+		return &types.Sandbox{
+			Name:   name,
+			ID:     "sbx-ambiguous",
+			Labels: stub.createLabels, // this run's ownership marker
+			Status: types.SandboxStatus{Phase: types.SandboxReady, CurrentPolicyVersion: 1},
+		}, nil
+	}
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["create"].Status != "fail" {
+		t.Fatalf("create should fail with the ambiguous error, got %q", checks["create"].Status)
+	}
+	if !stub.deleted {
+		t.Fatal("a sandbox owned by this run must be marked for cleanup after an ambiguous create failure")
+	}
+	if ev.Sandbox == nil || ev.Sandbox.ID != "sbx-ambiguous" {
+		t.Fatalf("sandbox identity after ambiguous create must be recorded: %+v", ev.Sandbox)
+	}
+}
+
+func TestCreateAmbiguousFailureLeavesForeignSandboxAlone(t *testing.T) {
+	stub := passingStub()
+	stub.createErr = errors.New("transport: connection reset by peer")
+	stub.getFn = func(ctx context.Context, workspace, name string) (*types.Sandbox, error) {
+		// same name, but not owned by this run: a pre-existing sandbox that
+		// collides on the requested name must never be deleted
+		labels := map[string]string{}
+		for k, v := range stub.createLabels {
+			labels[k] = v
+		}
+		labels[runIDLabel] = "some-other-run"
+		return &types.Sandbox{Name: name, ID: "sbx-foreign", Labels: labels}, nil
+	}
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["create"].Status != "fail" {
+		t.Fatalf("create should fail, got %q", checks["create"].Status)
+	}
+	if stub.deleted {
+		t.Fatal("a sandbox not owned by this run must not be deleted")
+	}
+}
+
+func TestCreateAmbiguousFailureSandboxNotFound(t *testing.T) {
+	stub := passingStub()
+	stub.createErr = errors.New("transport: context deadline exceeded")
+	// no getFn: the lookup reports not-found, so there is nothing to clean up
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["create"].Status != "fail" {
+		t.Fatalf("create should fail, got %q", checks["create"].Status)
+	}
+	if stub.deleted {
+		t.Fatal("no sandbox must be marked for cleanup when the gateway reports none")
+	}
+}
+
+func TestWaitReadyFailureRecordsSandboxIdentity(t *testing.T) {
+	stub := passingStub()
+	stub.waitErr = errors.New("not ready before deadline")
+	ev := runHarness(t, stub)
+	checks := checkMap(ev)
+	if checks["create"].Status != "fail" {
+		t.Fatalf("create should fail, got %q", checks["create"].Status)
+	}
+	if ev.Sandbox == nil {
+		t.Fatal("sandbox identity must be recorded before readiness is waited on")
+	}
+	if ev.Sandbox.Name == "" || ev.Sandbox.ID != "sbx-0123456789abcdef" {
+		t.Fatalf("sandbox name/ID must be saved immediately after create: %+v", ev.Sandbox)
+	}
+	if !stub.deleted {
+		t.Fatal("the sandbox must still be deleted")
+	}
+}
+
+func TestCleanupAfterRunContextCancelled(t *testing.T) {
+	stub := passingStub()
+	stub.respectCtx = true // delete fails when the passed context is cancelled
+	h := newHarness(fastConfig(), stub)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the run context is already dead when the run ends
+	ev := h.Run(ctx)
+	if !stub.deleted {
+		t.Fatal("cleanup must be attempted with a fresh bounded context even when the run context is cancelled")
+	}
+	checks := checkMap(ev)
+	if checks["delete"].Status != "pass" {
+		t.Fatalf("delete must succeed via the fresh context, got %q (%s)", checks["delete"].Status, checks["delete"].Detail)
 	}
 }

@@ -562,7 +562,7 @@ test-coverage: $(BIN_DIR) ## Run unit tests with coverage
 test-race: ## Run unit tests with race detector but without coverage
 	@echo "Running unit tests with race detector..."
 	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) ./internal/... ./cmd/... ./pkg/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
-	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/features/... -run "^Test" ./tests/feasibility/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
+	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) ./tests/features/... -run "^Test" ./tests/feasibility/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
 	@echo "Race tests complete"
 
 test-fvt-race: start-service ## Run FVT (API + MCP) with race detector but without coverage

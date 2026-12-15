@@ -43,7 +43,7 @@ func dryRunPlan(cfg config) map[string]any {
 		"transport": transport,
 		"image":     cfg.Image,
 		"sandbox":   name,
-		"auth":      map[string]any{"token_file_set": cfg.TokenFile != "", "no_auth": cfg.TokenFile == ""},
+		"auth":      map[string]any{"token_file_set": cfg.TokenFile != "", "no_auth": cfg.NoAuth},
 		"checks": []string{
 			"versions: health, gateway info (drivers/extensions), caller identity; require non-admin",
 			"create: idle sandbox (sleep infinity), wait Ready (deadline " + cfg.ReadyTimeout.String() + ")",
@@ -147,8 +147,39 @@ func Main() int {
 		return 1
 	}
 	payload = append(payload, '\n')
-	if err := os.WriteFile(cli.EvidencePath, payload, 0o600); err != nil {
+
+	// Replace the destination atomically with a private temporary file: a
+	// pre-existing evidence file may be world-readable, and os.WriteFile's
+	// mode argument only applies at creation time, so permissions are set
+	// before the contents are written and the rename enforces 0600.
+	tmp, err := os.CreateTemp(filepath.Dir(cli.EvidencePath), ".openshell-evidence-*")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "create temporary evidence file: %v\n", err)
+		return 1
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }() // no-op once renamed
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		fmt.Fprintf(os.Stderr, "set evidence file permissions: %v\n", err)
+		return 1
+	}
+	if _, err := tmp.Write(payload); err != nil {
+		_ = tmp.Close()
 		fmt.Fprintf(os.Stderr, "write evidence to %s: %v\n", cli.EvidencePath, err)
+		return 1
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		fmt.Fprintf(os.Stderr, "sync evidence file: %v\n", err)
+		return 1
+	}
+	if err := tmp.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "close evidence file: %v\n", err)
+		return 1
+	}
+	if err := os.Rename(tmpName, cli.EvidencePath); err != nil {
+		fmt.Fprintf(os.Stderr, "replace evidence file %s: %v\n", cli.EvidencePath, err)
 		return 1
 	}
 

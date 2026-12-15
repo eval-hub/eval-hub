@@ -10,10 +10,17 @@ import (
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
 )
 
+// runIDLabel is the per-run ownership marker attached to every sandbox the
+// harness creates. It is the only thing an ambiguous Create failure may
+// reconcile against: a sandbox without this exact run ID is never ours to
+// delete.
+const runIDLabel = "evalhub.io/feasibility-run-id"
+
 type runState struct {
 	evidence    evidence
 	cfg         config
 	sandboxName string
+	createID    string
 	created     bool
 	deleted     bool
 	pvcsBefore  []string
@@ -39,7 +46,8 @@ func (h *harness) Run(ctx context.Context) evidence {
 	}
 
 	st := &runState{
-		cfg: h.cfg,
+		cfg:      h.cfg,
+		createID: createID,
 		evidence: evidence{
 			Schema:         evidenceSchema,
 			HarnessVersion: harnessVersion,
@@ -77,7 +85,7 @@ func (h *harness) Run(ctx context.Context) evidence {
 			st.evidence.Checks = append(st.evidence.Checks, h.skip("exec", "policy verification did not pass; execution not attempted"))
 		}
 		if st.created {
-			h.stageDelete(ctx, st)
+			h.stageDelete(st)
 		} else {
 			st.evidence.Checks = append(st.evidence.Checks, h.skip("delete", "no sandbox was created"))
 		}
@@ -86,7 +94,11 @@ func (h *harness) Run(ctx context.Context) evidence {
 
 	if st.created && !st.deleted {
 		cleanupStart := time.Now()
-		_, _, err := h.deleteAndWaitAbsent(ctx, st.sandboxName)
+		// Fresh bounded context: the run context may already be cancelled or
+		// expired when the run fails; cleanup still gets its own budget.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), h.cfg.ReadyTimeout)
+		_, _, err := h.deleteAndWaitAbsent(cleanupCtx, st.sandboxName)
+		cancel()
 		st.evidence.Checks = append(st.evidence.Checks, h.record("cleanup", cleanupStart, err, "best-effort delete after failure"))
 	}
 	st.evidence.CompletedAt = time.Now().UTC()
@@ -143,30 +155,73 @@ func (h *harness) stageCreate(ctx context.Context, st *runState) {
 		"app.kubernetes.io/name":       "evalhub-feasibility",
 		"app.kubernetes.io/component":  "phase1-qualification",
 		"app.kubernetes.io/managed-by": "evalhub",
+		runIDLabel:                     st.createID,
 	}
-	if _, err := h.gw.Create(ctx, st.cfg.Workspace, st.sandboxName, spec, labels); err != nil {
-		st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, err, "sandbox create failed"))
+	sandbox, createErr := h.gw.Create(ctx, st.cfg.Workspace, st.sandboxName, spec, labels)
+	if createErr != nil {
+		// An ambiguous failure (transport error, deadline exceeded) may mean
+		// the gateway created the sandbox but the response was lost. Reconcile
+		// against the gateway in a fresh bounded context before deciding
+		// there is nothing to clean up. A sandbox is adopted for cleanup only
+		// when it provably belongs to this run; anything else — including a
+		// pre-existing sandbox that collides on the requested name — is left
+		// alone.
+		if owned := h.reconcileCreatedSandbox(st); owned != nil {
+			st.created = true
+			st.evidence.Sandbox = &sandboxEvidence{
+				Name:  owned.Name,
+				ID:    owned.ID,
+				Image: h.cfg.Image,
+				Phase: sandboxPhaseString(owned.Status.Phase),
+			}
+			if owned.Name != "" {
+				st.sandboxName = owned.Name
+			}
+			st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, createErr, "create result ambiguous; gateway reports the sandbox as created — marked for cleanup"))
+			return
+		}
+		st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, createErr, "sandbox create failed"))
 		return
 	}
 	st.created = true
+	// Save the identity immediately — before WaitReady — so stageStorage can
+	// attribute orphaned PVCs even if readiness fails.
+	st.evidence.Sandbox = &sandboxEvidence{
+		Name:  sandbox.Name,
+		ID:    sandbox.ID,
+		Image: h.cfg.Image,
+	}
 
 	waitCtx, cancel := context.WithTimeout(ctx, h.cfg.ReadyTimeout)
-	sandbox, err := h.gw.WaitReady(waitCtx, st.cfg.Workspace, st.sandboxName, h.cfg.PollInterval)
+	ready, err := h.gw.WaitReady(waitCtx, st.cfg.Workspace, st.sandboxName, h.cfg.PollInterval)
 	cancel()
 	if err != nil {
 		st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, err, "sandbox did not reach Ready"))
 		return
 	}
-	st.evidence.Sandbox = &sandboxEvidence{
-		Name:                 sandbox.Name,
-		ID:                   sandbox.ID,
-		Image:                h.cfg.Image,
-		Phase:                sandboxPhaseString(sandbox.Status.Phase),
-		CreatedAt:            sandbox.CreatedAt.UTC(),
-		CurrentPolicyVersion: sandbox.Status.CurrentPolicyVersion,
-	}
-	detail := fmt.Sprintf("sandbox %s ready (id %s)", sandbox.Name, sandbox.ID)
+	st.evidence.Sandbox.Phase = sandboxPhaseString(ready.Status.Phase)
+	st.evidence.Sandbox.CreatedAt = ready.CreatedAt.UTC()
+	st.evidence.Sandbox.CurrentPolicyVersion = ready.Status.CurrentPolicyVersion
+	detail := fmt.Sprintf("sandbox %s ready (id %s)", ready.Name, ready.ID)
 	st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, nil, detail))
+}
+
+// reconcileCreatedSandbox handles an ambiguous Create failure. It looks the
+// sandbox up in a fresh bounded context and returns it only when it carries
+// this run's ownership marker. A not-found result, a lookup error or a
+// foreign sandbox all mean "not ours": nothing is marked for cleanup and no
+// existing sandbox is deleted.
+func (h *harness) reconcileCreatedSandbox(st *runState) *types.Sandbox {
+	reconcileCtx, cancel := context.WithTimeout(context.Background(), h.cfg.ReadyTimeout)
+	defer cancel()
+	sandbox, err := h.gw.Get(reconcileCtx, st.cfg.Workspace, st.sandboxName)
+	if err != nil {
+		return nil
+	}
+	if sandbox == nil || sandbox.Labels[runIDLabel] != st.createID {
+		return nil
+	}
+	return sandbox
 }
 
 func overallStatus(checks []checkResult) string {

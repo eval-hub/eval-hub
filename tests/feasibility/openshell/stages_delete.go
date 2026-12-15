@@ -10,9 +10,13 @@ import (
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
 )
 
-func (h *harness) stageDelete(ctx context.Context, st *runState) {
+func (h *harness) stageDelete(st *runState) {
 	start := time.Now()
-	del, waitMS, err := h.deleteAndWaitAbsent(ctx, st.sandboxName)
+	// Fresh bounded context: the run context may already be cancelled or
+	// expired when the run fails; cleanup must not inherit that.
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), h.cfg.ReadyTimeout)
+	defer cancel()
+	del, waitMS, err := h.deleteAndWaitAbsent(cleanupCtx, st.sandboxName)
 	st.deleted = err == nil
 	ev := &deleteEvidence{AbsenceWaitMS: waitMS, AbsenceConfirmed: err == nil, Outcome: deleteOutcomeStringSafe(del)}
 	if del != nil {

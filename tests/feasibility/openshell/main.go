@@ -97,6 +97,9 @@ func parseFlags(args []string) (cliConfig, error) {
 		cli.config = cfg
 		return cli, err
 	}
+	// Record the credential plan on the config before any early return so the
+	// --dry-run plan reflects --no-auth accurately.
+	cfg.NoAuth = cli.NoAuth
 	cli.config = cfg
 	if cli.DryRun {
 		return cli, nil
@@ -109,7 +112,6 @@ func parseFlags(args []string) (cliConfig, error) {
 	} else {
 		transport, problems = resolveTransport(cfg.Endpoint, cfg.CACert, cli.NoAuth)
 		cfg.Transport = transport
-		cfg.NoAuth = cli.NoAuth
 	}
 	if cfg.Workspace == "" {
 		problems = append(problems, "--workspace (or OPENSHELL_WORKSPACE) is required")

@@ -22,22 +22,31 @@ func loadPolicyFile(path string) (*types.SandboxPolicy, string, string, error) {
 		return nil, "", "", fmt.Errorf("policy file exceeds %d bytes", maxPolicyFileBytes)
 	}
 	digest := sha256.Sum256(raw)
-	var policy types.SandboxPolicy
-	if err := json.Unmarshal(raw, &policy); err != nil {
+
+	// Both accepted formats — JSON and YAML — decode through the same
+	// strictly-typed native schema: unknown fields are rejected at every
+	// level, and decoder errors carry field/type diagnostics only, never
+	// values from the document.
+	policy, err := decodeNativePolicy(raw)
+	if err != nil {
 		converted, yamlErr := yamlToJSON(raw)
 		if yamlErr != nil {
-			return nil, "", "", fmt.Errorf("policy file is neither JSON nor YAML: %w", err)
+			return nil, "", "", fmt.Errorf("policy file is neither valid JSON nor valid YAML matching the policy schema: %v", err)
 		}
-		if err := json.Unmarshal(converted, &policy); err != nil {
+		if policy, err = decodeNativePolicy(converted); err != nil {
 			return nil, "", "", fmt.Errorf("decode policy file: %w", err)
 		}
 	}
-	return &policy, path, hex.EncodeToString(digest[:]), nil
+	mapped, mapErr := nativeToSDK(policy)
+	if mapErr != nil {
+		return nil, "", "", fmt.Errorf("decode policy file: %w", mapErr)
+	}
+	return mapped, path, hex.EncodeToString(digest[:]), nil
 }
 
 func yamlToJSON(raw []byte) ([]byte, error) {
 	var document any
-	if err := yaml.Unmarshal(raw, &document); err != nil {
+	if err := yaml.UnmarshalStrict(raw, &document); err != nil {
 		return nil, err
 	}
 	return json.Marshal(document)
