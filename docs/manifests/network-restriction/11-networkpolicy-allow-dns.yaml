@@ -5,6 +5,10 @@
 # This is additive with 10-networkpolicy-default-deny.yaml (policies cannot
 # subtract), which is why DNS is the only thing re-opened here besides the
 # model and lookup rules.
+#
+# Both port pairs are required: the dns-default Service exposes port 53, but
+# the CoreDNS pods behind it listen on containerPort 5353, and CNI enforcement
+# matches pod-to-pod traffic after service DNAT.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -24,3 +28,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+        - protocol: UDP
+          port: 5353
+        - protocol: TCP
+          port: 5353

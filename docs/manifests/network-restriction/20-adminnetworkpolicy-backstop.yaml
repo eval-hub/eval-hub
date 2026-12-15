@@ -11,12 +11,19 @@
 # supervisors, this policy alone would bound the namespace.
 #
 # IMPORTANT — verify against the target cluster before applying:
-#   oc api-resources | grep -i adminnetworkpolicy
-# On current OpenShift the kind is served as policy.networking.k8s.io/v1alpha1
-# (Tech Preview on some releases); if your cluster serves v1beta1, change only
-# the apiVersion line. Priority is an int in [0, 99] for the admin tier; 50
-# leaves room to order additional admin policies. If AdminNetworkPolicy is not
-# served at all, use 21-egressfirewall-backstop.yaml and record the gap.
+#   oc api-resources | grep -iE 'adminnetworkpolicy|clusternetworkpolicy'
+# On current OpenShift the kind is typically served as
+# policy.networking.k8s.io/v1alpha1 (Tech Preview on some releases), which is
+# what this manifest targets. The upstream project renamed the kind to
+# ClusterNetworkPolicy in the newer API (policy.networking.k8s.io/v1beta1 and
+# v1alpha2) with a different spec — a `tier`, and protocol-keyed ports such as
+# `tcp: {destinationPort: {number: 53}}` — so swapping only the apiVersion
+# line is NOT a valid migration. If the cluster serves ClusterNetworkPolicy
+# instead, rewrite the spec to that schema (and kind) before applying; do not
+# apply this v1alpha1 document with an apiVersion edit. Priority is an int
+# in [0, 99] for the admin tier; 50 leaves room to order additional admin
+# policies. If neither AdminNetworkPolicy nor ClusterNetworkPolicy is served,
+# use 21-egressfirewall-backstop.yaml and record the gap.
 #
 # Actions:
 #   Pass — defer to the next tier (namespace NetworkPolicy). Requires the
@@ -58,10 +65,20 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: openshift-dns
       ports:
-        - protocol: UDP
-          portNumber: 53
-        - protocol: TCP
-          portNumber: 53
+        # The dns-default Service exposes 53; the CoreDNS pods behind it
+        # listen on 5353. Both are passed through to the namespace floor.
+        - portNumber:
+            protocol: UDP
+            port: 53
+        - portNumber:
+            protocol: TCP
+            port: 53
+        - portNumber:
+            protocol: UDP
+            port: 5353
+        - portNumber:
+            protocol: TCP
+            port: 5353
     - name: pass-model-endpoint
       action: Pass
       to:
@@ -72,8 +89,9 @@ spec:
         #     matchLabels:
         #       kubernetes.io/metadata.name: redhat-ods-applications
       ports:
-        - protocol: TCP
-          portNumber: 8443 # MODEL_PORT
+        - portNumber:
+            protocol: TCP
+            port: 8443 # MODEL_PORT
     - name: pass-lookup-service
       action: Pass
       to:
@@ -83,8 +101,9 @@ spec:
         #     matchLabels:
         #       kubernetes.io/metadata.name: lookup-system
       ports:
-        - protocol: TCP
-          portNumber: 8091 # LOOKUP_PORT
+        - portNumber:
+            protocol: TCP
+            port: 8091 # LOOKUP_PORT
     - name: deny-node-metadata
       action: Deny
       to:

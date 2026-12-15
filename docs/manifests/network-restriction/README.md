@@ -8,11 +8,11 @@ sandbox namespace (`openshell-sandboxes`):
 | --- | --- | --- |
 | `00-sandbox-namespace.yaml` | Namespace | Creates the dedicated sandbox namespace with the `evalhub.io/sandbox-namespace: "true"` label the backstops select on. Must be shared with nothing else. |
 | `10-networkpolicy-default-deny.yaml` | CNI / namespace | Ingress+egress default-deny for every pod in the namespace. |
-| `11-networkpolicy-allow-dns.yaml` | CNI / namespace | Re-open DNS to `openshift-dns` only (UDP+TCP 53). |
+| `11-networkpolicy-allow-dns.yaml` | CNI / namespace | Re-open DNS to `openshift-dns` only (UDP+TCP 53 and 5353). |
 | `12-networkpolicy-allow-model.yaml` | CNI / namespace | Re-open the approved model endpoint (namespaceSelector or CIDR; edit before applying). |
 | `13-networkpolicy-allow-lookup.yaml` | CNI / namespace | Re-open the approved lookup service for `agent-remote-lookup`. |
 | `20-adminnetworkpolicy-backstop.yaml` | Cluster (OVN-K, admin tier) | RHAI-151053 backstop: Pass for DNS/model/lookup, explicit Deny for node metadata, the Kubernetes API and everything else. Holds even if the namespace policies fail to bind the supervisors. |
-| `21-egressfirewall-backstop.yaml` | Namespace (OVN-K) | Complement or alternative backstop when AdminNetworkPolicy is not served; destination-only rows, catch-all Deny last. |
+| `21-egressfirewall-backstop.yaml` | Namespace (OVN-K) | Complement or alternative backstop when AdminNetworkPolicy is not served; intentionally destination-only rows, catch-all Deny last; does not match cluster pod destinations, so a separate control is required for pod-to-pod traffic. |
 | `30-probe.yaml` | Verification | Short-lived workload/supervisor probe pods used by the runbook's denial and allow tests. |
 
 ## Apply order
@@ -41,10 +41,11 @@ directory. Never apply a placeholder as-is.
   enforced by the OpenShell supervisor policy, not by these manifests; the
   `allow-lookup` rule exists so the remote benchmark can pass the namespace
   floor at all.
-- API versions for `AdminNetworkPolicy` vary by OpenShift release
-  (`policy.networking.k8s.io/v1alpha1` vs `/v1beta1`): check
-  `oc api-resources | grep -i adminnetworkpolicy` and record what the cluster serves.
-- `EgressFirewall` rows carry no port dimension; ports are scoped by the
-  NetworkPolicy and the OpenShell policy.
+- `AdminNetworkPolicy` comes in two shapes by generation: the `v1alpha1`
+  API this `20-*.yaml` targets (preserved on the `release-0.1` branch of
+  `kubernetes-sigs/network-policy-api`, and current on OpenShift Tech Preview),
+  and the renamed `ClusterNetworkPolicy` kind (`v1beta1`/`v1alpha2`) with a
+  different spec. Check `oc api-resources | grep -iE 'adminnetworkpolicy|clusternetworkpolicy'` and apply the document whose kind and schema the cluster serves; do not migrate between them by editing only the apiVersion.
+- `EgressFirewall` rules can match ports, but the rows in `21-egressfirewall-backstop.yaml` are intentionally destination-only; ports are scoped by the NetworkPolicy and the OpenShell policy. EgressFirewall does not match cluster pod destinations, so it cannot be the only backstop for cluster-internal traffic — pair it with the AdminNetworkPolicy backstop or the namespace floor.
 - Kind/kindnet does not enforce NetworkPolicy and cannot serve ANP or
   EgressFirewall. These manifests qualify on OpenShift/OVN-Kubernetes only.

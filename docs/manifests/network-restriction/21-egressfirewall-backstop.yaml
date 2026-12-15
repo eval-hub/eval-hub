@@ -3,9 +3,19 @@
 # of the namespace's NetworkPolicy objects.
 #
 # Use this when AdminNetworkPolicy is not served by the cluster, or as a
-# second, independent layer beneath it. Note EgressFirewall rules have NO
-# port dimension — destinations are matched by CIDR or DNS name only. Scope
-# ports at the NetworkPolicy/OpenShell layers.
+# second, independent layer beneath it. Two scoping facts to plan around:
+#
+#   1. The rows below are intentionally destination-only. EgressFirewall
+#      rules CAN match ports (a rule may carry a `ports` list of
+#      {protocol, port}); this backstop deliberately pins destinations only
+#      and leaves port scoping to the NetworkPolicy and OpenShell layers.
+#   2. EgressFirewall evaluates traffic to IPs outside the cluster only. It
+#      does NOT match destinations on cluster CIDRs — including other pods'
+#      IPs — so even the catch-all Deny below does not bound pod-to-pod
+#      traffic. A separate control covering cluster pod destinations
+#      (for example the AdminNetworkPolicy backstop, or the namespace
+#      NetworkPolicy floor with its ingress isolation) is required; do not
+#      accept this EgressFirewall alone as the RHAI-151053 backstop.
 #
 # Verify API availability first:
 #   oc api-resources | grep -i egressfirewall   # expect k8s.ovn.org/v1

@@ -4,7 +4,7 @@
 # NetworkPolicy cannot distinguish them reliably. The allow-list policies in
 # this directory re-open exactly what the benchmarks need:
 #
-#   11-networkpolicy-allow-dns.yaml     DNS to openshift-dns, UDP+TCP 53
+#   11-networkpolicy-allow-dns.yaml     DNS to openshift-dns, UDP+TCP 53 and 5353
 #   12-networkpolicy-allow-model.yaml   model endpoint, TCP MODEL_PORT
 #   13-networkpolicy-allow-lookup.yaml  approved lookup service, TCP lookup port
 #

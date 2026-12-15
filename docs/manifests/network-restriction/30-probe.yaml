@@ -14,6 +14,7 @@ metadata:
   labels:
     evalhub.io/probe: workload
 spec:
+  automountServiceAccountToken: false
   restartPolicy: Never
   containers:
     - name: probe
@@ -35,6 +36,7 @@ metadata:
   labels:
     evalhub.io/probe: supervisor
 spec:
+  automountServiceAccountToken: false
   restartPolicy: Never
   containers:
     - name: probe
