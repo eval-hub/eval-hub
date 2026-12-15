@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
@@ -89,6 +90,9 @@ func (h *harness) waitForActivePolicy(ctx context.Context, sandboxName string) (
 				return last, fmt.Errorf("policy revision %d failed to load: %s", status.Revision.Version, status.Revision.LoadError)
 			case types.PolicyLoadStatusLoaded:
 				if status.ActiveVersion == status.Revision.Version && status.ActiveVersion >= 1 {
+					if strings.TrimSpace(status.Revision.PolicyHash) == "" {
+						return last, errors.New("active policy has no hash")
+					}
 					return last, nil
 				}
 			}

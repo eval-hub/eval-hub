@@ -6,20 +6,10 @@
 # benchmarks and their egress profiles stay outside the user-facing catalog
 # until the release gates pass.
 #
-# Load it explicitly with an alternate config directory:
-#
-#   mkdir -p /tmp/ref-agent-config && cp -r config/providers /tmp/ref-agent-config/
-#   cp reference-agents/catalog/reference-agent.yaml /tmp/ref-agent-config/providers/
-#   cp -r config/collections /tmp/ref-agent-config/  # collections are validated too
-#   go run ./cmd/eval_hub --local --configdir /tmp/ref-agent-config
-#
-# The sandbox egress policy (`policy_ref: model-only` for agent-local-lookup,
-# `policy_ref: model-and-lookup` for agent-remote-lookup) is administrator
-# trusted configuration, resolved at dispatch time — it is deliberately NOT
-# expressed here. The pilot design carries it as a provider-side `sandbox:`
-# block, which the current loader silently drops, so it lives with the
-# onboarding records instead. See docs/design/openshell-phase-1-pilot.md in the
-# design branch (PR #1160) and this directory's README.
+# Metadata only. The standalone CLI emits a result on stdout, and requires a
+# trusted launcher to validate it and send EvalHub events. Do not configure
+# local or Kubernetes runtime commands until that launcher is available.
+# Bind the remote destination outside the job using REFERENCE_AGENT_LOOKUP_URL.
 id: reference-agent
 name: Reference Agent Benchmarks
 title: Reference Agent Benchmarks
@@ -33,20 +23,6 @@ tags:
   - openshell
   - reference
   - agent
-runtime:
-  k8s:
-    image: quay.io/evalhub/reference-agent:latest
-    image_pull_policy: if_not_present
-    entrypoint:
-      - python3
-      - -m
-      - reference_agent
-    cpu_request: 100m
-    memory_request: 128Mi
-    cpu_limit: 1000m
-    memory_limit: 1Gi
-  local:
-    command: PYTHONPATH=reference-agents/src python3 -m reference_agent
 benchmarks:
   - id: agent-local-lookup
     name: Agent Local Lookup
@@ -120,10 +96,6 @@ benchmarks:
           minimum: 1
           maximum: 1024
           description: Maximum tokens generated per model call.
-        - name: lookup_url
-          type: string
-          required: true
-          description: Base URL of the administrator-approved remote lookup service (http(s)).
       test_data:
         requirement: bundled
         accepted_types: []

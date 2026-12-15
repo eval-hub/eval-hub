@@ -46,9 +46,13 @@ reference-agents/
    and punctuation-insensitive). No model-based judgment anywhere.
 4. stdout carries exactly one bounded JSON result document; logs go to stderr.
 
-Scoring requires the tool: the expected answers are synthetic inventory codes
-that cannot be known without the lookup tool, and questions are phrased so the
-key is not present in the question text.
+A task earns credit only after a successful lookup of its own fixture key
+and a matching final answer. A correct direct answer earns zero.
+`tool_use_rate` counts tasks with an attempted lookup, including failed attempts.
+The run permits at most 16 calls across all tasks. An over-budget batch fails
+before any call in the batch runs. The Linux sandbox CLI enforces a 300-second
+wall-clock deadline. A malformed assistant response, budget violation or
+deadline exits 4 with empty stdout. A valid but incorrect answer completes normally.
 
 ### Job file contract (`evalhub.reference-agent.job/v1`)
 
@@ -79,7 +83,6 @@ runtime write to the job file). The CLI translates it before validation:
 | `benchmark_id` | `benchmark_id` | must be a known benchmark |
 | `model.url` | `model.base_url` | sidecar-rewritten localhost URL in cluster mode |
 | `model.name` | `model.name` | |
-| `parameters.lookup_url` | `lookup_url` | required for `agent-remote-lookup` |
 | `parameters.max_steps` | `max_steps` | optional, integer 1–8 |
 | `parameters.max_tokens` | `max_tokens` | optional, integer 1–1024 |
 
@@ -88,9 +91,7 @@ Everything else in the dispatched document (`id`, `provider_id`,
 `num_examples`, `test_data_ref`, `experiment_name`, `tags`) is ignored and
 never reaches the result document, the logs or the scorer. After translation
 the document carries `schema: evalhub.reference-agent.job/v1` and only the
-permitted fields above. Field validation (including the `lookup_url`
-requirement for the remote benchmark and its absence for the local one) is
-identical for both shapes.
+permitted fields above. Both shapes reject lookup destination overrides.
 
 | Field | Required | Notes |
 | --- | --- | --- |
@@ -98,19 +99,30 @@ identical for both shapes.
 | `benchmark_id` | yes | `agent-local-lookup` or `agent-remote-lookup` |
 | `model.base_url` | yes | `http(s)://...` OpenAI-compatible root, typically ending in `/v1` |
 | `model.name` | yes | model identifier; recorded in the result |
-| `lookup_url` | remote only | `http(s)://...` approved lookup service; rejected for the local benchmark |
 | `max_steps` | no | integer 1–8, default 4 |
 | `max_tokens` | no | integer 1–1024, default 256 |
 
-The job file carries **no credentials**. The model API key comes from the
-`MODEL_API_KEY` environment variable; the optional bearer token for the lookup
-service comes from `LOOKUP_SERVICE_TOKEN` (the same variable the reference
-lookup service requires when started with a token). A fixture override for
-development comes from `REFERENCE_AGENT_FIXTURE`.
+The administrator sets `REFERENCE_AGENT_LOOKUP_URL` for the remote benchmark
+and pins `REFERENCE_AGENT_MODEL_URL` to the approved model base URL for
+qualification. Keep both in the trusted launch environment. Never derive them
+from request parameters. The model URL in the job must match the configured
+binding, ignoring trailing slashes. The model binding is mandatory whenever
+`MODEL_API_KEY` is set. The optional lookup credential is `LOOKUP_SERVICE_TOKEN`.
+Keep credentials out of the job file. Use HTTPS for credentials except for
+loopback tests on `127.0.0.1` or `::1`. Neither client follows redirects.
 
-Unknown keys, wrong types, a non-HTTP(S) URL or a missing `lookup_url` are
-rejected before any model call; the process exits 3 with empty stdout.
-`https://` without a host and URLs containing whitespace are rejected as well.
+For example, after provisioning the services, run the remote benchmark with
+a job like the example above and `benchmark_id` set to `agent-remote-lookup`.
+
+```sh
+export REFERENCE_AGENT_MODEL_URL=https://model.example.test/v1
+export REFERENCE_AGENT_LOOKUP_URL=https://lookup.example.test
+python -m reference_agent --job-file /meta/job.json
+```
+
+A missing remote binding, a destination override, an invalid URL or a
+credential binding mismatch exits 3 before inference with empty stdout.
+Use `REFERENCE_AGENT_FIXTURE` to override the bundled fixture for development.
 
 ### Result schema (`evalhub.reference-agent.result/v1`)
 
@@ -154,7 +166,7 @@ make test-reference-agents
 cd reference-agents && uv run --with pytest python -m pytest
 ```
 
-The suite (76 tests) uses a scripted mock model endpoint and a mock lookup service on
+The suite uses a scripted mock model endpoint and a mock lookup service on
 localhost; nothing touches the network beyond loopback.
 
 ## Editor setup (src layout)
@@ -180,7 +192,8 @@ bare 404 JSON otherwise). A deployment used for a real `agent-remote-lookup`
 qualification run is administrator-provisioned infrastructure: its destination
 is bound by the sandbox egress policy and the project's approved onboarding
 record — never by the caller, and never by this repository. Set
-`LOOKUP_SERVICE_TOKEN` on both sides to require a bearer token.
+`LOOKUP_SERVICE_TOKEN` on both sides to require a bearer token. Terminate
+TLS at the approved service endpoint for non-loopback use.
 
 ## Sandbox image
 
@@ -196,30 +209,21 @@ from `reference-agent.digest` in the onboarding/binding records as
 `quay.io/evalhub/reference-agent@sha256:<hash>`. The image contains only the
 package and fixture, with no model credentials or callback wiring.
 
-## Registering the benchmarks for a pilot run
+## Validating the test catalog
 
-The registration is **test-only**. Load it through an alternate config
-directory so the shipped catalog is untouched:
+The two catalog entries are **metadata only**. They have no local command or
+Kubernetes runtime. Keep them out of the deployed provider directory.
+The standalone CLI accepts a JobSpec for testing but writes only to stdout.
+A trusted launcher must validate the result and publish completion or failure
+events before enabling EvalHub dispatch. Never register the CLI itself as an
+adapter. Bind the pinned image digest and the `model-only` or
+`model-and-lookup` policy in the installation's trusted configuration.
+
+Validate the metadata using a temporary copy from the repository root.
 
 ```sh
 D=$(mktemp -d)
-mkdir -p "$D/providers" "$D/collections"
-cp config/config.yaml "$D/config.yaml"   # required: LoadConfig with an explicit --configdir does not fall back to the normal search paths
-cp -r config/providers/. "$D/providers/"
-cp -r config/collections/. "$D/collections/"
+cp -R config/providers config/collections "$D/"
 cp reference-agents/catalog/reference-agent.yaml "$D/providers/"
-go run ./cmd/eval_hub --local --configdir "$D"
-```
-
-Verify the benchmark-metadata validation passes:
-
-```sh
 go run ./cmd/validate_configs --config-dir "$D"
 ```
-
-Per the pilot, the per-benchmark sandbox egress policy
-(`policy_ref: model-only` for `agent-local-lookup`, `model-and-lookup` for
-`agent-remote-lookup`) is resolved from installation-controlled trusted
-configuration at dispatch — the example `sandbox.policy_ref` block in the
-pilot design is not carried by the provider YAML (the loader silently drops
-unknown keys, and callers must not influence destinations).

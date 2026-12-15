@@ -19,6 +19,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from .client import open_endpoint
+
 MAX_KEY_LENGTH = 128
 MAX_VALUE_LENGTH = 1024
 # json.dumps with the default ensure_ascii escapes each non-ASCII character as
@@ -128,9 +130,7 @@ class RemoteLookupTool:
         if self.token:
             request.add_header("Authorization", f"Bearer {self.token}")
         try:
-            with urllib.request.urlopen(
-                request, timeout=self.timeout_seconds
-            ) as response:
+            with open_endpoint(request, timeout=self.timeout_seconds) as response:
                 body = response.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
@@ -149,7 +149,9 @@ class RemoteLookupTool:
             payload = json.loads(body)
         except (json.JSONDecodeError, UnicodeDecodeError):
             return _error(cleaned, ERROR_BAD_RESPONSE)
-        value = payload.get("value") if isinstance(payload, dict) else None
+        if not isinstance(payload, dict) or payload.get("key") != cleaned:
+            return _error(cleaned, ERROR_BAD_RESPONSE)
+        value = payload.get("value")
         if not isinstance(value, str) or not value or len(value) > MAX_VALUE_LENGTH:
             return _error(cleaned, ERROR_BAD_RESPONSE)
         return {"key": cleaned, "value": value}

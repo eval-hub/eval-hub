@@ -100,3 +100,41 @@ def test_tool_use_requires_lookup_not_other_names(mock_model_factory, local_tool
     assert outcome.tool_calls  # the calls were recorded, under the fixed label
     assert all(record["name"] == "unknown" for record in outcome.tool_calls)
     assert all(record["error_class"] == "unknown_tool" for record in outcome.tool_calls)
+
+
+def test_correct_answer_requires_successful_matching_lookup(local_tool):
+    from unittest.mock import Mock
+
+    from reference_agent.agent import run_task
+
+    task = get_tasks("agent-local-lookup", FIXTURE)[0]
+    answer = {"content": f"Answer: {task.expected}"}
+    for key in (None, "missing", "bell-rock-buoy", task.tool_key):
+        replies = [answer]
+        if key:
+            function = {"name": "lookup", "arguments": json.dumps({"key": key})}
+            replies.insert(0, {"tool_calls": [{"id": "call", "function": function}]})
+        chat = Mock()
+        chat.complete.side_effect = [{"choices": [{"message": m}]} for m in replies]
+        outcome = run_task(task, chat, local_tool, 2, 128, [])
+        assert outcome.passed == (key == task.tool_key)
+
+
+def test_over_budget_batch_rejected_before_tool_execution():
+    from unittest.mock import Mock
+
+    import pytest
+    from reference_agent.agent import run_task
+    from reference_agent.client import ModelError
+
+    task = get_tasks("agent-local-lookup", FIXTURE)[0]
+    function = {"name": "lookup", "arguments": json.dumps({"key": task.tool_key})}
+    batch = [{"id": str(i), "function": function} for i in range(25)]
+    chat, tool = (
+        Mock(),
+        Mock(return_value={"key": task.tool_key, "value": task.expected}),
+    )
+    chat.complete.return_value = {"choices": [{"message": {"tool_calls": batch}}]}
+    with pytest.raises(ModelError):
+        run_task(task, chat, tool, 1, 128, [])
+    tool.assert_not_called()

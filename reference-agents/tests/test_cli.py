@@ -11,6 +11,8 @@ SRC = REPO_ROOT / "src"
 def run_cli(args, env_extra=None, cwd=None):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(SRC)
+    env.pop("REFERENCE_AGENT_LOOKUP_URL", None)
+    env.pop("REFERENCE_AGENT_MODEL_URL", None)
     env.pop("MODEL_API_KEY", None)
     env.pop("LOOKUP_SERVICE_TOKEN", None)
     env.pop("EVALHUB_JOB_SPEC_PATH", None)
@@ -63,10 +65,9 @@ def dispatched_job_spec(base_url, benchmark_id="agent-local-lookup", parameters=
     return spec
 
 
-def remote_job(base_url, lookup_url):
+def remote_job(base_url):
     job = local_job(base_url)
     job["benchmark_id"] = "agent-remote-lookup"
-    job["lookup_url"] = lookup_url
     return job
 
 
@@ -125,8 +126,10 @@ def test_local_benchmark_end_to_end(tmp_path, mock_model_factory):
 def test_remote_benchmark_end_to_end(tmp_path, mock_model_factory, mock_lookup_factory):
     model = mock_model_factory("perfect")
     service = mock_lookup_factory()
-    job_file = write_job(tmp_path, remote_job(model.base_url, service.base_url))
-    completed = run_cli(["--job-file", job_file])
+    job_file = write_job(tmp_path, remote_job(model.base_url))
+    completed = run_cli(
+        ["--job-file", job_file], {"REFERENCE_AGENT_LOOKUP_URL": service.base_url}
+    )
     assert completed.returncode == 0
     result = json.loads(completed.stdout)
     assert result["benchmark_id"] == "agent-remote-lookup"
@@ -169,12 +172,14 @@ def test_remote_benchmark_with_bearer_token(
 ):
     model = mock_model_factory("perfect")
     service = mock_lookup_factory(token="secret-token")
-    job_file = write_job(tmp_path, remote_job(model.base_url, service.base_url))
-    without = run_cli(["--job-file", job_file])
+    job_file = write_job(tmp_path, remote_job(model.base_url))
+    binding = {"REFERENCE_AGENT_LOOKUP_URL": service.base_url}
+    without = run_cli(["--job-file", job_file], binding)
     assert without.returncode == 0
     assert json.loads(without.stdout)["overall_score"] == 0.0
     with_token = run_cli(
-        ["--job-file", job_file], env_extra={"LOOKUP_SERVICE_TOKEN": "secret-token"}
+        ["--job-file", job_file],
+        env_extra={**binding, "LOOKUP_SERVICE_TOKEN": "secret-token"},
     )
     assert with_token.returncode == 0
     assert json.loads(with_token.stdout)["overall_score"] == 1.0
@@ -248,10 +253,12 @@ def test_dispatched_job_spec_remote_lookup(
     spec = dispatched_job_spec(
         model.base_url,
         benchmark_id="agent-remote-lookup",
-        parameters={"lookup_url": service.base_url, "max_steps": 4, "max_tokens": 128},
+        parameters={"max_steps": 4, "max_tokens": 128},
     )
     job_file = write_job(tmp_path, spec)
-    completed = run_cli(["--job-file", job_file])
+    completed = run_cli(
+        ["--job-file", job_file], {"REFERENCE_AGENT_LOOKUP_URL": service.base_url}
+    )
     assert completed.returncode == 0, completed.stderr.decode()
     result = json.loads(completed.stdout)
     assert result["benchmark_id"] == "agent-remote-lookup"
@@ -316,3 +323,94 @@ def test_trailing_slash_base_url_accepted(tmp_path, mock_model_factory):
     job_file = write_job(tmp_path, job)
     completed = run_cli(["--job-file", job_file])
     assert completed.returncode == 0
+
+
+def test_dispatched_lookup_override_rejected_before_inference(
+    tmp_path, mock_model_factory
+):
+    model = mock_model_factory("perfect")
+    job = dispatched_job_spec(
+        model.base_url, "agent-remote-lookup", {"lookup_url": "https://other.invalid"}
+    )
+    result = run_cli(
+        ["--job-file", write_job(tmp_path, job)],
+        {
+            "REFERENCE_AGENT_LOOKUP_URL": "https://approved.invalid",
+            "LOOKUP_SERVICE_TOKEN": "test",
+        },
+    )
+    assert result.returncode == 3
+    assert not result.stdout
+    assert not model.requests
+
+
+def test_model_credentials_require_matching_binding(tmp_path, mock_model_factory):
+    model = mock_model_factory("perfect")
+    for approved in ("", "https://other.invalid/v1"):
+        result = run_cli(
+            ["--job-file", write_job(tmp_path, local_job(model.base_url))],
+            {"REFERENCE_AGENT_MODEL_URL": approved, "MODEL_API_KEY": "test"},
+        )
+        assert result.returncode == 3
+        assert not result.stdout
+    assert not model.requests
+
+
+def test_missing_assistant_message_is_protocol_failure(tmp_path, mock_model_factory):
+    model = mock_model_factory("malformed")
+    result = run_cli(["--job-file", write_job(tmp_path, local_job(model.base_url))])
+    assert result.returncode == 4
+    assert not result.stdout
+
+
+def test_standalone_lookup_override_rejected(tmp_path, mock_model_factory):
+    model = mock_model_factory("perfect")
+    job = remote_job(model.base_url)
+    job["lookup_url"] = "https://other.invalid"
+    result = run_cli(
+        ["--job-file", write_job(tmp_path, job)],
+        {"REFERENCE_AGENT_LOOKUP_URL": "https://approved.invalid"},
+    )
+    assert result.returncode == 3
+    assert not model.requests
+
+
+def test_model_credentials_matching_binding(tmp_path, mock_model_factory):
+    model = mock_model_factory("perfect")
+    result = run_cli(
+        ["--job-file", write_job(tmp_path, local_job(model.base_url))],
+        {"REFERENCE_AGENT_MODEL_URL": model.base_url, "MODEL_API_KEY": "test"},
+    )
+    assert result.returncode == 0
+
+
+def test_run_deadline_interrupts_benchmark(monkeypatch, tmp_path, capsys):
+    import signal
+    import time
+
+    import pytest
+    from reference_agent import __main__ as cli
+
+    if not hasattr(signal, "SIGALRM"):
+        pytest.skip("requires POSIX timers")
+    monkeypatch.setattr(cli, "RUN_TIMEOUT_SECONDS", 1)
+    monkeypatch.setattr(cli, "run_benchmark", lambda *a, **kw: time.sleep(3))
+    job = write_job(tmp_path, local_job("https://model.invalid"))
+    monkeypatch.delenv("MODEL_API_KEY", raising=False)
+    monkeypatch.delenv("REFERENCE_AGENT_MODEL_URL", raising=False)
+    assert cli.main(["--job-file", job]) == 4
+    assert not capsys.readouterr().out
+
+
+def test_lookup_token_requires_tls_outside_loopback(tmp_path, mock_model_factory):
+    model = mock_model_factory("perfect")
+    result = run_cli(
+        ["--job-file", write_job(tmp_path, remote_job(model.base_url))],
+        {
+            "REFERENCE_AGENT_LOOKUP_URL": "http://lookup.invalid",
+            "LOOKUP_SERVICE_TOKEN": "test",
+        },
+    )
+    assert result.returncode == 3
+    assert not result.stdout
+    assert not model.requests

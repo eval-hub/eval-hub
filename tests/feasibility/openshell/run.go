@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,8 +29,7 @@ type runState struct {
 }
 
 // Run executes the ordered feasibility checks and returns the evidence
-// document. The sandbox is always deleted when one was created, regardless
-// of where the flow fails.
+// document. Cleanup requires proof of this run's ownership.
 func (h *harness) Run(ctx context.Context) evidence {
 	createID := uuid.NewString()
 	execID := uuid.NewString()
@@ -77,7 +77,7 @@ func (h *harness) Run(ctx context.Context) evidence {
 		if sandboxReady {
 			policyOK = h.stagePolicy(ctx, st)
 		} else {
-			st.evidence.Checks = append(st.evidence.Checks, h.skip("policy", "sandbox was not created"))
+			st.evidence.Checks = append(st.evidence.Checks, h.skip("policy", "sandbox readiness was not confirmed"))
 		}
 		if policyOK {
 			h.stageExec(ctx, st, execID)
@@ -87,7 +87,7 @@ func (h *harness) Run(ctx context.Context) evidence {
 		if st.created {
 			h.stageDelete(st)
 		} else {
-			st.evidence.Checks = append(st.evidence.Checks, h.skip("delete", "no sandbox was created"))
+			st.evidence.Checks = append(st.evidence.Checks, h.skip("delete", "no verified sandbox identity"))
 		}
 		h.stageStorage(ctx, st)
 	}
@@ -97,7 +97,7 @@ func (h *harness) Run(ctx context.Context) evidence {
 		// Fresh bounded context: the run context may already be cancelled or
 		// expired when the run fails; cleanup still gets its own budget.
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), h.cfg.ReadyTimeout)
-		_, _, err := h.deleteAndWaitAbsent(cleanupCtx, st.sandboxName)
+		_, _, err := h.deleteAndWaitAbsent(cleanupCtx, st)
 		cancel()
 		st.evidence.Checks = append(st.evidence.Checks, h.record("cleanup", cleanupStart, err, "best-effort delete after failure"))
 	}
@@ -166,7 +166,13 @@ func (h *harness) stageCreate(ctx context.Context, st *runState) {
 		// when it provably belongs to this run; anything else — including a
 		// pre-existing sandbox that collides on the requested name — is left
 		// alone.
-		if owned := h.reconcileCreatedSandbox(st); owned != nil {
+		if types.IsInvalidArgument(createErr) || types.IsPermissionDenied(createErr) ||
+			types.IsUnauthenticated(createErr) || types.IsAlreadyExists(createErr) {
+			st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, createErr, "sandbox create rejected"))
+			return
+		}
+		owned, err := h.reconcileCreatedSandbox(st)
+		if err == nil {
 			st.created = true
 			st.evidence.Sandbox = &sandboxEvidence{
 				Name:  owned.Name,
@@ -174,13 +180,11 @@ func (h *harness) stageCreate(ctx context.Context, st *runState) {
 				Image: h.cfg.Image,
 				Phase: sandboxPhaseString(owned.Status.Phase),
 			}
-			if owned.Name != "" {
-				st.sandboxName = owned.Name
-			}
 			st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, createErr, "create result ambiguous; gateway reports the sandbox as created — marked for cleanup"))
 			return
 		}
-		st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, createErr, "sandbox create failed"))
+		st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, createErr, "sandbox create failed"),
+			h.record("reconcile", start, err, fmt.Sprintf("sandbox %q, run %s; manual reconciliation required", st.sandboxName, st.createID)))
 		return
 	}
 	st.created = true
@@ -199,6 +203,10 @@ func (h *harness) stageCreate(ctx context.Context, st *runState) {
 		st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, err, "sandbox did not reach Ready"))
 		return
 	}
+	if !st.owns(ready) {
+		st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, errOwnership, "ready sandbox identity mismatch"))
+		return
+	}
 	st.evidence.Sandbox.Phase = sandboxPhaseString(ready.Status.Phase)
 	st.evidence.Sandbox.CreatedAt = ready.CreatedAt.UTC()
 	st.evidence.Sandbox.CurrentPolicyVersion = ready.Status.CurrentPolicyVersion
@@ -206,22 +214,36 @@ func (h *harness) stageCreate(ctx context.Context, st *runState) {
 	st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, nil, detail))
 }
 
-// reconcileCreatedSandbox handles an ambiguous Create failure. It looks the
-// sandbox up in a fresh bounded context and returns it only when it carries
-// this run's ownership marker. A not-found result, a lookup error or a
-// foreign sandbox all mean "not ours": nothing is marked for cleanup and no
-// existing sandbox is deleted.
-func (h *harness) reconcileCreatedSandbox(st *runState) *types.Sandbox {
-	reconcileCtx, cancel := context.WithTimeout(context.Background(), h.cfg.ReadyTimeout)
+var errOwnership = errors.New("sandbox identity or ownership marker does not match this run")
+
+func (st *runState) owns(sb *types.Sandbox) bool {
+	return sb != nil && sb.Name == st.sandboxName && sb.ID != "" &&
+		sb.Labels[runIDLabel] == st.createID &&
+		(st.evidence.Sandbox == nil || sb.ID == st.evidence.Sandbox.ID)
+}
+
+// A timed-out Create can commit after the first Get. Keep looking through
+// transient errors and not-found, but never adopt a foreign sandbox.
+func (h *harness) reconcileCreatedSandbox(st *runState) (*types.Sandbox, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), h.cfg.ReadyTimeout)
 	defer cancel()
-	sandbox, err := h.gw.Get(reconcileCtx, st.cfg.Workspace, st.sandboxName)
-	if err != nil {
-		return nil
+	for {
+		sb, err := h.gw.Get(ctx, st.cfg.Workspace, st.sandboxName)
+		if err == nil {
+			if !st.owns(sb) {
+				return nil, errOwnership
+			}
+			return sb, nil
+		}
+		if types.IsPermissionDenied(err) || types.IsUnauthenticated(err) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("create outcome unresolved before deadline: %w", err)
+		case <-time.After(h.cfg.PollInterval):
+		}
 	}
-	if sandbox == nil || sandbox.Labels[runIDLabel] != st.createID {
-		return nil
-	}
-	return sandbox
 }
 
 func overallStatus(checks []checkResult) string {

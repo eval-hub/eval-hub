@@ -14,7 +14,8 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from . import scorer
-from .result import tool_record
+from .client import ModelError
+from .result import MAX_TOOL_RECORDS, tool_record
 from .tools import ERROR_BAD_RESPONSE, TOOL_SCHEMA
 
 SYSTEM_PROMPT = (
@@ -110,6 +111,7 @@ def run_task(
         {"role": "user", "content": USER_TEMPLATE.format(question=task.question)},
     ]
     used_tool = False
+    matched_lookup = False
     for step in range(1, max_steps + 1):
         response = chat.complete(messages, tools=[TOOL_SCHEMA], max_tokens=max_tokens)
         choice = response["choices"][0]
@@ -118,6 +120,8 @@ def run_task(
             message = {}
         tool_calls = message.get("tool_calls")
         if isinstance(tool_calls, list) and tool_calls:
+            if len(tool_calls) > MAX_TOOL_RECORDS - len(tool_records):
+                raise ModelError("benchmark tool call budget exceeded")
             messages.append(
                 {
                     "role": "assistant",
@@ -138,17 +142,20 @@ def run_task(
                     used_tool = True
                     try:
                         result = tool(arguments.get("key"))
+                    except ModelError:
+                        raise
                     except Exception:  # noqa: BLE001 - a tool bug must not crash the run; fail bounded
                         result = {"key": "", "error": ERROR_BAD_RESPONSE}
                     error_class = result.get("error")
                 duration_ms = int((time.monotonic() - call_started) * 1000)
                 ok = "error" not in result
-                if len(tool_records) < 16:
-                    tool_records.append(
-                        tool_record(
-                            name or "unknown", ok, arguments, duration_ms, error_class
-                        )
+                if ok and name == "lookup" and result.get("key") == task.tool_key:
+                    matched_lookup = True
+                tool_records.append(
+                    tool_record(
+                        name or "unknown", ok, arguments, duration_ms, error_class
                     )
+                )
                 messages.append(
                     {
                         "role": "tool",
@@ -160,7 +167,7 @@ def run_task(
             continue
         content = message.get("content")
         answer = scorer.extract_answer(content if isinstance(content, str) else "")
-        passed = scorer.answers_match(task.expected, answer)
+        passed = matched_lookup and scorer.answers_match(task.expected, answer)
         return TaskOutcome(
             task_id=task.id,
             passed=passed,

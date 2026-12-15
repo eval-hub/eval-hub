@@ -20,6 +20,40 @@ class ModelError(Exception):
     """The model endpoint could not be reached or returned an unusable reply."""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def open_endpoint(request, timeout):
+    """Never follow a redirect away from the approved endpoint."""
+    return urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout)
+
+
+def _validate_message(choice):
+    message = choice.get("message") if isinstance(choice, dict) else None
+    if not isinstance(message, dict) or message.get("role") != "assistant":
+        raise ModelError("model endpoint returned no assistant message")
+    calls = message.get("tool_calls")
+    if calls is not None:
+        if not isinstance(calls, list):
+            raise ModelError("invalid tool call list")
+        for call in calls:
+            function = call.get("function") if isinstance(call, dict) else None
+            if (
+                not isinstance(function, dict)
+                or not isinstance(function.get("name"), str)
+                or not function["name"]
+                or not isinstance(function.get("arguments"), (str, dict))
+                or not isinstance(call.get("id"), str)
+                or not call["id"]
+            ):
+                raise ModelError("invalid tool call")
+    content = message.get("content")
+    if not isinstance(content, str) and not (calls and content is None):
+        raise ModelError("invalid assistant content")
+
+
 class ChatClient:
     def __init__(
         self,
@@ -65,9 +99,7 @@ class ChatClient:
         if self.api_key:
             request.add_header("Authorization", f"Bearer {self.api_key}")
         try:
-            with urllib.request.urlopen(
-                request, timeout=self.timeout_seconds
-            ) as response:
+            with open_endpoint(request, timeout=self.timeout_seconds) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
             raise ModelError(f"model endpoint returned HTTP {exc.code}") from None
@@ -91,4 +123,5 @@ class ChatClient:
         choices = parsed.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ModelError("model endpoint returned no choices")
+        _validate_message(choices[0])
         return parsed

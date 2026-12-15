@@ -43,7 +43,6 @@ type stubGateway struct {
 	userErr        error
 	createErr      error
 	waitErr        error
-	getResults     []error // successive Get errors; NotFound once exhausted
 	getAlwaysFound bool
 	execStdout     map[string][]byte
 	execExit       map[string]int
@@ -108,6 +107,7 @@ func (s *stubGateway) Create(ctx context.Context, workspace, name string, spec *
 	s.createdName = name
 	return &types.Sandbox{
 		Name:      name,
+		Labels:    s.createLabels,
 		ID:        "sbx-0123456789abcdef",
 		CreatedAt: time.Now().UTC(),
 		Spec:      *spec,
@@ -121,6 +121,7 @@ func (s *stubGateway) WaitReady(ctx context.Context, workspace, name string, pol
 	}
 	return &types.Sandbox{
 		Name:      name,
+		Labels:    s.createLabels,
 		ID:        "sbx-0123456789abcdef",
 		CreatedAt: time.Now().UTC(),
 		Status:    types.SandboxStatus{Phase: types.SandboxReady, CurrentPolicyVersion: 1},
@@ -131,15 +132,10 @@ func (s *stubGateway) Get(ctx context.Context, workspace, name string) (*types.S
 	if s.getFn != nil {
 		return s.getFn(ctx, workspace, name)
 	}
-	if s.getAlwaysFound {
-		return &types.Sandbox{Name: name, ID: "sbx-0123456789abcdef"}, nil
+	if s.getAlwaysFound || (s.createdName == name && !s.deleted) {
+		return &types.Sandbox{Name: name, ID: "sbx-0123456789abcdef", Labels: s.createLabels}, nil
 	}
-	if len(s.getResults) == 0 {
-		return nil, errNotFound
-	}
-	result := s.getResults[0]
-	s.getResults = s.getResults[1:]
-	return nil, result
+	return nil, errNotFound
 }
 
 func (s *stubGateway) PolicyStatus(ctx context.Context, workspace, name string) (*types.PolicyStatusResult, error) {
@@ -319,7 +315,7 @@ func TestVersionsAdminAllowedWithFlag(t *testing.T) {
 
 func TestCreateFailureSkipsRestAndReportsFail(t *testing.T) {
 	stub := passingStub()
-	stub.createErr = errors.New("gateway rejected create")
+	stub.createErr = &types.StatusError{Code: types.ErrorInvalidArgument, Message: "gateway rejected create"}
 	ev := runHarness(t, stub)
 	checks := checkMap(ev)
 	if ev.Overall != "fail" {
@@ -620,12 +616,19 @@ func TestCreateAmbiguousFailureAdoptsOwnedSandbox(t *testing.T) {
 	stub := passingStub()
 	stub.createErr = errors.New("transport: connection reset by peer")
 	stub.getFn = func(ctx context.Context, workspace, name string) (*types.Sandbox, error) {
+		if stub.deleted {
+			return nil, errNotFound
+		}
 		return &types.Sandbox{
 			Name:   name,
 			ID:     "sbx-ambiguous",
 			Labels: stub.createLabels, // this run's ownership marker
 			Status: types.SandboxStatus{Phase: types.SandboxReady, CurrentPolicyVersion: 1},
 		}, nil
+	}
+	stub.deleteFn = func(context.Context, string, string) (*types.DeletionResult, error) {
+		stub.deleted = true
+		return &types.DeletionResult{Outcome: types.DeletionCompleted, SandboxID: "sbx-ambiguous"}, nil
 	}
 	ev := runHarness(t, stub)
 	checks := checkMap(ev)
@@ -666,11 +669,14 @@ func TestCreateAmbiguousFailureLeavesForeignSandboxAlone(t *testing.T) {
 func TestCreateAmbiguousFailureSandboxNotFound(t *testing.T) {
 	stub := passingStub()
 	stub.createErr = errors.New("transport: context deadline exceeded")
-	// no getFn: the lookup reports not-found, so there is nothing to clean up
+	// Persistent not-found cannot exclude a late completion.
 	ev := runHarness(t, stub)
 	checks := checkMap(ev)
 	if checks["create"].Status != "fail" {
 		t.Fatalf("create should fail, got %q", checks["create"].Status)
+	}
+	if checks["reconcile"].Status != "fail" || !strings.Contains(checks["reconcile"].Detail, ev.RequestIDs.Create) {
+		t.Fatalf("missing unresolved create evidence: %+v", checks)
 	}
 	if stub.deleted {
 		t.Fatal("no sandbox must be marked for cleanup when the gateway reports none")
@@ -709,5 +715,67 @@ func TestCleanupAfterRunContextCancelled(t *testing.T) {
 	checks := checkMap(ev)
 	if checks["delete"].Status != "pass" {
 		t.Fatalf("delete must succeed via the fresh context, got %q (%s)", checks["delete"].Status, checks["delete"].Detail)
+	}
+}
+
+func TestMissingPolicyHashBlocksExec(t *testing.T) {
+	for _, hash := range []string{"", "  "} {
+		stub := passingStub()
+		stub.policies = []*types.PolicyStatusResult{activePolicy(1, hash)}
+		ev := runHarness(t, stub)
+		if ev.Overall != "fail" || ev.Exec != nil || !stub.deleted || checkMap(ev)["policy"].Status != "fail" {
+			t.Fatalf("missing hash must block execution and clean up: %+v", ev)
+		}
+	}
+}
+
+func TestLateCreateReconciliation(t *testing.T) {
+	stub := passingStub()
+	stub.createErr = context.DeadlineExceeded
+	calls := 0
+	stub.getFn = func(ctx context.Context, workspace, name string) (*types.Sandbox, error) {
+		calls++
+		switch calls {
+		case 1:
+			return nil, errors.New("gateway unavailable")
+		case 2:
+			return nil, errNotFound
+		}
+		if stub.deleted {
+			return nil, errNotFound
+		}
+		return &types.Sandbox{Name: name, ID: "sbx-0123456789abcdef", Labels: stub.createLabels}, nil
+	}
+	ev := runHarness(t, stub)
+	if ev.Overall != "fail" || !stub.deleted || ev.Exec != nil || ev.Delete == nil || !ev.Delete.AbsenceConfirmed {
+		t.Fatalf("late create was not cleaned up: %+v", ev)
+	}
+}
+
+func TestCleanupRefusesReplacement(t *testing.T) {
+	for _, change := range []string{"id", "marker"} {
+		t.Run(change, func(t *testing.T) {
+			stub := passingStub()
+			deletes := 0
+			stub.deleteFn = func(context.Context, string, string) (*types.DeletionResult, error) {
+				deletes++
+				return nil, context.DeadlineExceeded
+			}
+			stub.getFn = func(ctx context.Context, workspace, name string) (*types.Sandbox, error) {
+				current := &types.Sandbox{Name: name, ID: "sbx-0123456789abcdef", Labels: stub.createLabels}
+				if deletes > 0 {
+					if change == "id" {
+						current.ID = "replacement"
+					} else {
+						current.Labels = nil
+					}
+				}
+				return current, nil
+			}
+			ev := runHarness(t, stub)
+			if deletes != 1 || checkMap(ev)["cleanup"].Status != "fail" {
+				t.Fatalf("deletes=%d checks=%+v", deletes, ev.Checks)
+			}
+		})
 	}
 }

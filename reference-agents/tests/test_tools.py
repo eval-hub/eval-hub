@@ -97,7 +97,9 @@ def test_remote_lookup_oversized_response(mock_lookup_factory, monkeypatch):
         def read(self, n=-1):
             return b'{"key":"k","value":"' + b"v" * (MAX_RESPONSE_BYTES + 1) + b'"}'
 
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: FakeResponse())
+    monkeypatch.setattr(
+        "reference_agent.tools.open_endpoint", lambda *a, **k: FakeResponse()
+    )
     assert tool("bell-rock-buoy")["error"] == ERROR_BAD_RESPONSE
 
 
@@ -137,3 +139,50 @@ def test_healthz_is_unauthenticated(mock_lookup_factory):
         urllib.request.urlopen(f"{service.base_url}/healthz", timeout=2).read()
     )
     assert payload == {"status": "ok"}
+
+
+def test_endpoint_redirect_is_never_followed(mock_lookup_factory):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import pytest
+    from reference_agent.client import ChatClient, ModelError
+
+    other = mock_lookup_factory()
+
+    class Redirect(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", other.base_url + "/lookup/bell-rock-buoy")
+            self.end_headers()
+
+        do_POST = do_GET
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Redirect) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            assert (
+                RemoteLookupTool(url, token="test")("bell-rock-buoy")["error"]
+                == ERROR_UNAVAILABLE
+            )
+            with pytest.raises(ModelError, match="HTTP 302"):
+                ChatClient(url, "mock", api_key="test").complete([])
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def test_remote_lookup_rejects_mismatched_response_key(monkeypatch):
+    from unittest.mock import MagicMock
+
+    response = MagicMock()
+    response.__enter__.return_value.read.return_value = (
+        b'{"key":"other","value":"unexpected"}'
+    )
+    monkeypatch.setattr("reference_agent.tools.open_endpoint", lambda *a, **k: response)
+    assert (
+        RemoteLookupTool("https://lookup.invalid")("requested")["error"]
+        == ERROR_BAD_RESPONSE
+    )

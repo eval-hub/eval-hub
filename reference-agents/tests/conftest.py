@@ -102,6 +102,7 @@ class MockModel:
             "direct",
             "no_answer",
             "http_error",
+            "malformed",
         }
         if mode not in known:
             raise ValueError(f"unknown mock model mode {mode!r}")
@@ -125,6 +126,9 @@ class MockModel:
                     self._reply(400, {"error": "bad_request"})
                     return
                 mock.requests.append(body)
+                if mock.mode == "malformed":
+                    self._reply(200, {"choices": [{}]})
+                    return
                 if mock.mode == "http_error":
                     self._reply(500, {"error": "boom"})
                     return

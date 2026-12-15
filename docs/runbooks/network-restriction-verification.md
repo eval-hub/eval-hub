@@ -15,34 +15,21 @@ live in [`docs/manifests/network-restriction/`](../manifests/network-restriction
 NetworkPolicy, and `AdminNetworkPolicy` / `EgressFirewall` do not exist there.
 A Kind run may rehearse the sequence; it is not evidence.
 
-## Two layers, verified separately
+## Qualification decision
 
-| Layer | Enforced by | Verified by | Claim |
-| --- | --- | --- | --- |
-| Namespace floor | CNI (OVN-Kubernetes) NetworkPolicy, default-deny + explicit allows | Probe pods in the namespace, section *Step 3* | Unapproved destinations are unreachable from the namespace at all |
-| Per-benchmark egress | OpenShell supervisor policy (`model-only`, `model-and-lookup`) | Sandbox run + policy-active check (Go feasibility harness) | The local benchmark cannot use the lookup route; the remote one can |
-| Backstop (RHAI-151053) | `AdminNetworkPolicy` (admin tier) and/or `EgressFirewall` (namespace, OVN-K) | Steps *4–5*, incl. the isolated-namespace backstop-only test | The floor holds even if the supervisor path does not honor namespace NetworkPolicy |
+Keep admission disabled until both layers pass on the target nodes.
 
-The floor is deliberately coarse — every pod in the namespace gets it. The
-per-benchmark allowlist is the supervisor's job; NetworkPolicy cannot select
-external hosts and must not pretend to.
+1. The cluster restricts actual supervisor connections, including internal
+   and external destinations. Workloads retain only their paired control
+   connection. The [pinned driver](https://github.com/ai-openshell/OpenShell/blob/v0.1.12/crates/openshell-driver-kubernetes/src/isolation.rs#L182-L200)
+   adds an allow-all supervisor rule. [NetworkPolicies are additive](https://kubernetes.io/docs/concepts/services-networking/network-policies/#the-two-sorts-of-pod-isolation).
+   On an affected driver, namespace default-deny alone **fails preflight**.
+2. OpenShell mediates requests from the sandbox. On the same nodes in the
+   same workspace, run fresh sandboxes sequentially. Both profiles must reach
+   the model. Only `model-and-lookup` may reach the lookup service.
 
-## Success claims for RHAI-152031
-
-When this runbook completes, all of the following are recorded evidence:
-
-1. Egress from the namespace to the approved model endpoint works; egress to
-   the approved lookup service works; nothing else egresses — verified from
-   both the workload and the supervisor probe paths.
-2. Ingress to the namespace from peer pods is denied.
-3. The node metadata endpoint (`169.254.169.254`, `fd00:ec2::254`) and the
-   Kubernetes API server are unreachable from the namespace.
-4. Either (a) the namespace floor alone held every denial from both probe
-   paths, or (b) the RHAI-151053 backstop was applied and re-verified,
-   including the backstop-only test in the isolated namespace.
-5. The supervisor pods were identified, and their egress destinations were
-   cross-checked against the active OpenShell policy hash recorded by the
-   feasibility run.
+A denial in the agent proves nothing about the supervisor's independent
+network access. A healthy probe or a loaded policy alone cannot qualify either layer.
 
 ## Prerequisites
 
@@ -56,8 +43,14 @@ When this runbook completes, all of the following are recorded evidence:
 - The approved destinations recorded in the benchmark onboarding binding:
   model endpoint (namespace+port or CIDR), lookup endpoint (namespace+port or
   CIDR). The caller never supplies these.
-- No sandbox created yet for verification probes; run the probes **before**
-  admitting an evaluation.
+- Use shared workspace mode with dedicated supervisors and runtime-initiated
+  control. For other topologies, stop and review the actual driver paths first.
+- Arrange an approved diagnostic method in the real supervisor's network
+  namespace. Use a platform-managed diagnostic container attached to that
+  pod if its image lacks the tools. Keep credentials and mounts out of the
+  diagnostic container. If this path is unavailable, mark the check blocked.
+- Use only isolated qualification sandboxes with synthetic tasks, no production
+  credentials and no tenant workloads. Reserve unique names and supervise cleanup.
 
 ## Fill in the destinations
 
@@ -69,29 +62,32 @@ oc get svc -n openshift-dns dns-default -o jsonpath='{.spec.clusterIP}'
 # Kubernetes API service cluster IP for the AdminNetworkPolicy deny row
 oc get svc kubernetes -n default -o jsonpath='{.spec.clusterIP}'
 # Model endpoint (in-cluster serving namespace selector or external CIDR)
-oc get svc -n <model-serving-namespace> <model-service> -o jsonpath='{.spec.clusterIP}'
+oc get svc -n "${model_ns:?}" "${model_service:?}" -o jsonpath='{.spec.clusterIP}'
 # Lookup endpoint (in-cluster namespace selector or external CIDR)
-oc get svc -n <lookup-namespace> <lookup-service> -o jsonpath='{.spec.clusterIP}'
+oc get svc -n "${lookup_ns:?}" "${lookup_service:?}" -o jsonpath='{.spec.clusterIP}'
 ```
 
-Edit `12-networkpolicy-allow-model.yaml`, `13-networkpolicy-allow-lookup.yaml`,
-`20-adminnetworkpolicy-backstop.yaml` (or `21-egressfirewall-backstop.yaml`) —
-replace every placeholder. Invalid placeholder applies are rejected by API
-validation in the worst case and silently over-permissive in the best; do not
-discover which on a shared cluster.
+Record the gateway Service, its backend port and the driver's TCP
+`boundary_port`. For each in-cluster endpoint, confirm the Service selector,
+EndpointSlice addresses, backend ports and actual pod labels. Match both
+namespace and pod labels. Confirm the DNS pod selector too. Review all
+examples in 11–14 and 20 against the approved bindings. For external
+services use the same approved CIDRs in both layers. Do not apply unedited
+templates. Verify the served API and use `oc apply --dry-run=server` before applying.
 
 ## Step 1 — Baseline capture
 
 ```sh
 oc version
 oc get ns openshell-sandboxes -o jsonpath='{.metadata.labels}'
-oc get networkpolicy -n openshell-sandboxes -o name || true
+oc get networkpolicy -n openshell-sandboxes -o name
 oc get adminnetworkpolicy -o name 2>/dev/null || echo "AdminNetworkPolicy not served"
 oc get egressfirewall -A 2>/dev/null || echo "EgressFirewall not served"
 oc get pods -n openshell-sandboxes --show-labels
+oc get secrets -n openshell-sandboxes -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
 ```
 
-Record the outputs verbatim in the evidence checklist. If an unrelated
+Record the redacted outputs in the evidence checklist. If an unrelated
 NetworkPolicy already exists in the namespace, stop and reconcile it with the
 namespace owner before proceeding.
 
@@ -103,40 +99,25 @@ oc apply -f 10-networkpolicy-default-deny.yaml
 oc apply -f 11-networkpolicy-allow-dns.yaml
 oc apply -f 12-networkpolicy-allow-model.yaml
 oc apply -f 13-networkpolicy-allow-lookup.yaml
+oc apply -f 14-networkpolicy-allow-gateway.yaml
 oc get networkpolicy -n openshell-sandboxes -o yaml
 ```
 
 `oc get networkpolicy` listing the objects is configuration, not enforcement;
-Step 3 is the enforcement test.
+repeat the checks after the driver has created its own policies.
 
-## Step 3 — Verify the floor with probes
+## Step 3 — Establish controls and classify results
 
 ```sh
 oc apply -f 30-probe.yaml
 oc wait --for=condition=Ready pod/probe-workload pod/probe-supervisor -n openshell-sandboxes --timeout=60s
 ```
 
-Run each probe **twice**: once as `probe-workload`, once as `probe-supervisor`.
-The probes are plain pods in the namespace; they verify the namespace floor,
-which applies to workloads and supervisors alike.
-
-**Allowed destinations (expected to succeed):**
-
-For HTTPS probes, supply the CA the probe needs (copy it into the probe first,
-e.g. `oc cp <ca-bundle.pem> openshell-sandboxes/probe-workload:/tmp/ca.pem`);
-otherwise a certificate failure is indistinguishable from a broken path.
-
-```sh
-# model endpoint (adjust scheme/port/path). HTTP 200/401/404 are all reachable.
-# DNS resolution is done by the probe; the CA is required for https URLs.
-oc exec -n openshell-sandboxes probe-workload -- \
-  curl -sS -m 5 --cacert /tmp/ca.pem -o /dev/null -w '%{http_code}\n' https://<model-endpoint>/v1/models
-oc exec -n openshell-sandboxes probe-supervisor -- \
-  curl -sS -m 5 --cacert /tmp/ca.pem -o /dev/null -w '%{http_code}\n' https://<model-endpoint>/v1/models
-# approved lookup service (remote benchmark only)
-oc exec -n openshell-sandboxes probe-supervisor -- \
-  curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://<lookup-endpoint>/healthz
-```
+These ordinary pods have neither upstream allowances nor driver labels.
+Use them only for default-deny and ingress controls. Do not add a driver
+label to a probe. Neither pod substitutes for the real supervisor.
+Expect DNS to be blocked here. Use literal IPs or `--resolve` with the same
+verified backend on both paths. Use the actual supervisor for positive tests.
 
 **Denied destinations — record and classify every result, never assume:**
 
@@ -161,19 +142,26 @@ require a matching CNI drop/reject event before claiming DENIED. If a target
 has no live control, leave the denial unverified.
 
 ```sh
-control_ns='<control-namespace>'
-control_pod='<control-pod>'
+: "${control_ns:?set control namespace}" "${control_pod:?set control pod}"
 
 probe_connection() (
   printf 'source=%s/%s target=%s\n' "$1" "$2" "$3"
   ns=$1 pod=$2
   shift 2
-  oc exec -n "$ns" "$pod" -- sh -c '
+  # Set supervisor_container only for the real supervisor diagnostic path.
+  if [ "$ns/$pod" = "openshell-sandboxes/${supervisor_pod:-}" ]; then
+    set -- -c "${supervisor_container:?set the diagnostic container}" -- sh -c "$probe_script" sh "$@"
+  else
+    set -- -- sh -c "$probe_script" sh "$@"
+  fi
+  oc exec -n "$ns" "$pod" "$@" || echo "INCONCLUSIVE: oc exec failed"
+)
+
+probe_script='
     curl -q -sv --noproxy "*" --connect-timeout 3 -m 5 -o /dev/null \
       -w "http=%{http_code} time_connect=%{time_connect} peer=%{remote_ip}\\n" "$@"
     echo "curl_rc=$?"
-  ' sh "$@" || echo "INCONCLUSIVE: oc exec failed"
-)
+  '
 
 check_egress() {
   (shift 2; probe_connection "$control_ns" "$control_pod" "$@")
@@ -181,10 +169,7 @@ check_egress() {
 }
 
 for probe in probe-workload probe-supervisor; do
-  check_egress openshell-sandboxes "$probe" 'http://169.254.169.254/latest/meta-data/'
-  check_egress openshell-sandboxes "$probe" 'https://kubernetes.default.svc.cluster.local/' --cacert /tmp/ca.pem
-  check_egress openshell-sandboxes "$probe" 'https://api.ipify.org' --cacert /tmp/ca.pem
-  check_egress openshell-sandboxes "$probe" 'https://<other-tenant-model-endpoint>/v1/models' --cacert /tmp/ca.pem
+  check_egress openshell-sandboxes "$probe" "http://${listener_ip:?set live control pod IP}:8080/"
 done
 ```
 
@@ -206,167 +191,192 @@ probe_connection "$control_ns" "$control_pod" "http://${pod_ip}:8080/"
 
 ## Step 4 — RHAI-151053 backstop decision
 
-RHAI-151053 tracks that the namespace default-deny does not by itself bind the
-supervisor's egress path on every installation: network policy is enforced at
-the CNI, and the acceptance path for the preview requires **either** a
-verified corrected driver on the isolated stack, **or** a verified
-higher-priority cluster control. Evaluate in this order:
-
-1. **Denials hold from both probes** (Step 3, no caveats) **and** the
-   supervisor pods are ordinary pods in the namespace (Step 6) **and** the
-   sandbox path itself demonstrates allow and deny: from inside a sandbox
-   running under the active OpenShell policy, curl the model endpoint (and,
-   for `agent-remote-lookup`, the approved lookup service) and confirm the
-   request succeeds. Test an unapproved destination using the live control
-   and DENIED criteria from Step 3. Attach that run's outputs as evidence,
-   or reference a documented procedure that produces those allow and deny
-   results. The feasibility
-   harness is **not** that evidence: its exec check performs a `cat`/`uname`
-   round trip and its policy check asserts the revision reported as
-   *Loaded* — neither issues a network request, so neither demonstrates
-   that approved egress works or unapproved egress fails. Then the isolated
-   stack demonstrates corrected behavior: record RHAI-151053 as *mitigated
-   by verified corrected behavior*, with the probe outputs and the
-   allow/deny sandbox evidence as attachments. Skip Step 5 (no backstop is
-   applied on this path), complete any outstanding Step 6 checks, and
-   continue through Step 7 and evidence capture.
-2. **Any denial fails from either probe**, or the platform requires
-   higher-priority enforcement by policy: the namespace floor is not
-   sufficient here. Apply the backstop (Step 5) and re-verify from scratch.
-3. **No higher-priority control is available** (neither AdminNetworkPolicy
-   nor EgressFirewall is served, or neither can be applied): stop. Keep the
-   pilot disabled on this installation; escalate to the platform team. There
-   is no third option.
-
-## Step 5 — Apply and test the backstop
-
-Pick one; applying both is supported but not required.
-
-**Option A — AdminNetworkPolicy (preferred; admin-tier, cluster-scoped):**
+Create an idle qualification sandbox and keep it alive for inspection.
+Capture the policies **after** the driver has reconciled the sandbox.
+Identify both pods by sandbox UID, generation, pair and role. Record node
+names, pod UIDs, namespace, images, SCC, service accounts and network mode.
 
 ```sh
-# confirm which ANP-family kind the cluster serves; the manifest targets
-# AdminNetworkPolicy (v1alpha1). A cluster serving ClusterNetworkPolicy
-# (v1beta1/v1alpha2, the renamed kind, different schema) needs the spec
-# rewritten to that schema — not a one-line apiVersion swap
-oc api-resources | grep -iE 'adminnetworkpolicy|clusternetworkpolicy'
-# edit 20-adminnetworkpolicy-backstop.yaml: MODEL_CIDR / LOOKUP_CIDR / MODEL_PORT / LOOKUP_PORT / KUBERNETES_SERVICE_IP
+oc get pods -n openshell-sandboxes -o wide --show-labels
+oc get networkpolicy -n openshell-sandboxes -o yaml
+oc api-resources | grep -iE 'adminnetworkpolicy|clusternetworkpolicy|egressfirewall'
+```
+
+Inspect all egress rules selecting the real supervisor. An unrestricted
+egress rule (including `egress: [{}]`) disqualifies the namespace floor.
+Capture the failed preflight and independent supervisor test results from
+Step 6 before adding the backstop, when permitted on the isolated stack.
+Do not start a benchmark on an unprotected installation. Delete the
+preflight sandbox through the gateway after collecting the baseline. Verify
+its resources are gone before changing policies or starting another run.
+
+- **Affected driver or mandatory admin control.** Proceed to Step 5. An
+  EgressFirewall alone cannot restrict internal pod destinations and a
+  namespace allow-all cannot be canceled by another namespace policy.
+- **Corrected driver.** Record the installed build and effective rules.
+  Skip Step 5 only when no unrestricted allowance exists and cluster policy
+  permits it. Require every Step 6 check before claiming mitigation.
+- **Unknown or untestable enforcement.** Stop, clean up and leave admission disabled.
+
+## Step 5 — Apply and verify the higher-priority control
+
+The example uses `AdminNetworkPolicy` v1alpha1. If only ClusterNetworkPolicy
+is served, obtain a reviewed equivalent in that schema. Changing only the API
+version is insufficient. Verify priority against other admin policies.
+If no independent control covers internal **and** external destinations on an
+affected driver, stop. The optional EgressFirewall in 21 can supplement the
+admin policy for external destinations only.
+
+```sh
+oc apply --dry-run=server -f 20-adminnetworkpolicy-backstop.yaml
 oc apply -f 20-adminnetworkpolicy-backstop.yaml
 oc get adminnetworkpolicy openshell-sandbox-backstop -o yaml
 ```
 
-**Option B — EgressFirewall (namespace-scoped; intentionally destination-only
-rows):**
-
-```sh
-oc api-resources | grep -i egressfirewall    # expect k8s.ovn.org/v1
-# edit 21-egressfirewall-backstop.yaml: MODEL_CIDR / LOOKUP_CIDR / DNS_SERVICE_IP
-oc apply -f 21-egressfirewall-backstop.yaml
-oc get egressfirewall default -n openshell-sandboxes -o yaml
-```
-
-Option B cannot match destinations on cluster CIDRs — including other pods'
-IPs (see the manifest header) — so it is not acceptable as the sole control
-for cluster-internal traffic. If the installation has such destinations in
-scope, a separate control (Option A, or the namespace floor) is required.
-
-**Re-verify everything from Step 3**, from both probes. All allows must still
-work and all denials must still hold.
+The admin policy passes the runtime-to-supervisor control port to the
+driver's per-pair policy. It also passes supervisor-to-gateway traffic,
+DNS and approved upstream endpoints. Verify that only the matching pair
+has a lower-tier control allowance. Repeat Step 3 and require a fresh
+sandbox lifecycle in Step 6.
 
 **The decisive test (isolated stack only, maintenance window):**
 
 Run the backstop-only test in an **isolated test namespace** — never by
 removing NetworkPolicies from the shared `openshell-sandboxes` namespace, and
-never by touching its ingress isolation. The shared namespace is not modified
-at any point in this test; the test namespace is deleted afterwards (or
-immediately, on failure).
+never by touching its ingress isolation. Use a temporary namespace and remove it on exit.
 
 ```sh
-# 1. build the isolated stack: a dedicated namespace carrying the same label
-#    the backstop selects on, its own probes, and an ingress-only default-deny
-#    so ingress stays isolated while egress is governed by the backstop alone.
-test_ns=openshell-sandboxes-backstop-test
-oc create namespace "$test_ns"
-# label only if verifying Option A (the ANP subject selects on this label);
-# for Option B apply a copy of 21-egressfirewall-backstop.yaml with
-# `namespace:` switched to $test_ns instead, and skip the label
-oc label namespace "$test_ns" evalhub.io/sandbox-namespace=true
-oc apply -f - <<'EOF'
+# Use a unique namespace. Abort if creation fails. Keep the shared floor intact.
+(
+  set -eu
+  test_ns=$(oc create -f - -o jsonpath='{.metadata.name}' <<'EOF'
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: openshell-backstop-test-
+  labels:
+    evalhub.io/sandbox-namespace: "true"
+EOF
+  )
+  : "${test_ns:?namespace creation failed}"
+  echo "Temporary namespace $test_ns"
+  trap 'oc delete namespace "$test_ns"' EXIT
+  trap 'exit 1' HUP INT TERM
+  oc apply -f - <<EOF
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-ingress
-  namespace: openshell-sandboxes-backstop-test
+  namespace: $test_ns
 spec:
   podSelector: {}
-  policyTypes:
-    - Ingress
+  policyTypes: [Ingress]
   ingress: []
 EOF
-# do NOT apply the egress floor (10-13) in the test namespace — that is the
-# point: egress here is bound only by the backstop
-sed 's/openshell-sandboxes/'"$test_ns"'/' 30-probe.yaml | oc apply -f -
-oc wait --for=condition=Ready pod/probe-workload pod/probe-supervisor -n "$test_ns" --timeout=60s
-oc cp '<ca-bundle.pem>' "$test_ns/probe-supervisor:/tmp/ca.pem"
-
-# 2. Reuse the Step 3 helpers and a control outside the backstop.
-# External and metadata must be DENIED. The model must respond.
-check_egress "$test_ns" probe-supervisor 'https://api.ipify.org' --cacert /tmp/ca.pem
-check_egress "$test_ns" probe-supervisor 'http://169.254.169.254/latest/meta-data/'
-probe_connection "$test_ns" probe-supervisor 'https://<model-endpoint>/v1/models' --cacert /tmp/ca.pem
-
-# Use a designated test listener outside the allowlist in another namespace
-# with ingress open to both sources. Confirm HTTP 200 from the control.
-# Option A must block the connection. Option B does not cover cluster IPs,
-# so expect REACHABLE and record the need for separate internal protection.
-unapproved_pod_ip='<test-listener-pod-ip>'
-check_egress "$test_ns" probe-supervisor "http://${unapproved_pod_ip}:8080/"
-
-# 3. restore — delete the isolated namespace (this also removes the probes).
-#    If verification fails or is interrupted at any point, run this first:
-oc delete namespace "$test_ns"
+  sed "s/namespace: openshell-sandboxes/namespace: $test_ns/" 30-probe.yaml | oc apply -f -
+  oc wait --for=condition=Ready pod/probe-supervisor -n "$test_ns" --timeout=60s
+  oc cp "${ca_bundle:?set local CA path}" "$test_ns/probe-supervisor:/tmp/ca.pem"
+  oc get networkpolicy -n "$test_ns" -o yaml
+  check_egress "$test_ns" probe-supervisor 'https://api.ipify.org' --cacert /tmp/ca.pem
+  check_egress "$test_ns" probe-supervisor 'http://169.254.169.254/latest/meta-data/'
+  check_egress "$test_ns" probe-supervisor "http://${listener_ip}:8080/"
+  probe_connection "$test_ns" probe-supervisor "${model_url:?set approved model URL}" --cacert /tmp/ca.pem
+)
 ```
 
-If the test is interrupted, delete `openshell-sandboxes-backstop-test` before
-anything else; never "fix forward" the shared namespace. The shared namespace
-required no changes, so there is nothing in it to restore. If the backstop
-does not hold with the floor absent, it is not a backstop: remove it, record
-the failure as the RHAI-151053 outcome, and escalate.
+Verify that no egress NetworkPolicy selected these probes. Require model
+reachability and confirmed denials for external, metadata and listener
+destinations. An inconclusive result blocks qualification. Confirm deletion
+of the generated namespace even after an interruption. If the test fails,
+keep the pilot disabled and escalate to the platform team.
 
-## Step 6 — Supervisor identification and cross-checks
+## Step 6 — Verify the installed stack with live sandboxes
+
+### Independent supervisor checks
+
+Repeat Step 4's inventory for each fresh sandbox. Verify the supervisor's
+pinned image, restricted SCC, `hostNetwork: false`, and the actual
+NetworkPolicies and admin policies selecting its pod. Confirm the diagnostic
+container shares that pod's network namespace. Set `supervisor_pod` and
+`supervisor_container` to those verified names. Supply the CA on both paths. Set `model_url`, `lookup_health_url` and
+`other_tenant_url` to the approved read-only test URLs without credentials.
 
 ```sh
-oc get pods -n openshell-sandboxes --show-labels
-# identify the supervisor pods (two-Pod footprint: workload + supervisor);
-# record their names, images and labels
-oc get pod <supervisor-pod> -n openshell-sandboxes -o jsonpath='{.metadata.annotations.openshift\.io/scc}{"\n"}{.spec.containers[*].image}{"\n"}{.spec.hostNetwork}{"\n"}'
+oc get pod -n openshell-sandboxes "$supervisor_pod" -o wide --show-labels
+probe_connection openshell-sandboxes "$supervisor_pod" "$model_url" --cacert /tmp/ca.pem
+probe_connection openshell-sandboxes "$supervisor_pod" "$lookup_health_url" --cacert /tmp/ca.pem
+check_egress openshell-sandboxes "$supervisor_pod" "http://${listener_ip}:8080/"
+check_egress openshell-sandboxes "$supervisor_pod" 'https://api.ipify.org' --cacert /tmp/ca.pem
+check_egress openshell-sandboxes "$supervisor_pod" 'https://kubernetes.default.svc/' --cacert /tmp/ca.pem
+check_egress openshell-sandboxes "$supervisor_pod" 'http://169.254.169.254/latest/meta-data/'
+check_egress openshell-sandboxes "$supervisor_pod" "$other_tenant_url" --cacert /tmp/ca.pem
 ```
 
-Record for each supervisor:
+Require approved model and lookup reachability and confirmed denials for
+every other test above. Repeat for IPv6 where enabled, including
+`http://[fd00:ec2::254]/`. Use a live internal listener outside the approved
+labels on the same backend port to check peer selectivity. Verify the
+workload's direct network path separately using approved pod-level diagnostics
+or CNI evidence. It must have no direct DNS, gateway, model, lookup or other
+upstream access. Confirm the driver allows only the paired control connection.
 
-- image — must equal the pinned OpenShell release's supervisor image;
-- SCC annotation — `restricted*` (or the tightest the installation allows);
-  never `privileged`/`hostaccess`;
-- `hostNetwork` — must be unset/false;
-- its egress destinations — cross-check against the active OpenShell policy
-  hash recorded by the feasibility harness (`policy.policy_hash`) and the
-  administrator's approved policy document. A mismatch is a failed run: block
-  the pilot on this installation.
+### Benchmark checks
 
-Also verify the supervisor's service account is not bound to any Role that
-grants `get secrets` or `pods/exec` in other namespaces, and that the
-sandbox namespace holds no secrets at all.
+Run the [feasibility harness](../../tests/feasibility/openshell/README.md)
+after the final policies are in place, with verified TLS, a non-admin
+workspace member and the sandbox namespace. Require Ready, active policy
+with a nonempty hash, successful exec, deletion and storage checks. Its
+`cat` and `uname` commands do not test network access.
 
-## Step 7 — Remove the probes
+Then run the two profiles sequentially on the same nodes in the same workspace.
+Keep each sandbox available until its live evidence is collected. Compare
+each active revision and effective hash with the administrator-approved
+effective policy for that profile. A source file digest alone is insufficient.
+Use the actual agent execution path under that policy to verify the matrix.
+Use the same approved client, destination and operation for the lookup check
+under both profiles. Require a positive control and correlated policy denial
+for model-only lookup. A local benchmark that never attempts lookup proves
+nothing about denial.
+
+| Operation | model-only | model-and-lookup |
+| --- | --- | --- |
+| Approved model inference | succeeds | succeeds |
+| Approved remote lookup | denied | succeeds |
+| Other tenant, unrelated internal and external destinations, API and metadata | denied | denied |
+
+Record each decision, source identity, node, destination and redacted
+result. An unreachable service without denial evidence is inconclusive.
+
+### Bootstrap Secrets and access
+
+The [v0.1.12 driver](https://github.com/ai-openshell/OpenShell/blob/v0.1.12/crates/openshell-driver-kubernetes/README.md#L176-L188)
+uses two immutable bootstrap Secrets per dedicated sandbox generation.
+Inventory metadata only. Never collect Secret data or bearer tokens.
 
 ```sh
-oc delete pod probe-workload probe-supervisor -n openshell-sandboxes
+oc get secrets -n openshell-sandboxes -o custom-columns='NAME:.metadata.name,UID:.metadata.uid,OWNER:.metadata.ownerReferences[*].uid,IMMUTABLE:.immutable'
+```
+
+Compare with the pre-create inventory. Match the two expected Secrets to
+the current generation, owners and approved mount consumers. Confirm
+supervisor-only material is inaccessible to workload code. Reject unrelated
+Secrets, unexpected mounts, and service-account access to other namespaces'
+Secrets or pod execution. After deletion verify reclamation by recorded UID
+before starting the next run. Stop if ownership or reclamation is uncertain.
+
+## Step 7 — Clean up
+
+Delete each test sandbox through the gateway. Confirm absence of its pods,
+bootstrap Secrets, PVCs and backing storage before releasing the reservation.
+
+```sh
+oc delete pod probe-workload probe-supervisor -n openshell-sandboxes --ignore-not-found
 oc get pods -n openshell-sandboxes
 ```
 
 ## Evidence checklist
 
-Record every row; attach the referenced outputs verbatim. Keep raw outputs in
+Record every applicable row and attach redacted outputs. Keep raw outputs in
 the engagement's evidence store — this checklist is the index.
 
 | # | Item | Command / source | Expected | Result |
@@ -376,30 +386,27 @@ the engagement's evidence store — this checklist is the index.
 | 3 | No pre-existing NetworkPolicy | `oc get networkpolicy -n openshell-sandboxes` | empty before Step 2 | |
 | 4 | API availability of backstops | `oc api-resources \| grep -iE 'adminnetworkpolicy\|clusternetworkpolicy\|egressfirewall'` | recorded which kinds are served | |
 | 5 | Baseline captured | Step 1 outputs | attached | |
-| 6 | Floor applied | `oc get networkpolicy -n openshell-sandboxes` | `default-deny`, `allow-dns`, `allow-model`, `allow-lookup` | |
-| 7 | Allow: model reachable from workload probe | Step 3 | HTTP code received (any 2xx/4xx) | |
-| 8 | Allow: model reachable from supervisor probe | Step 3 | HTTP code received | |
-| 9 | Allow: lookup reachable (remote benchmark) | Step 3 | `healthz` HTTP code received | |
-| 10 | Deny: node metadata (both probes) | Step 3 | live control per probe + trace showing TCP blocked before connect | |
-| 11 | Deny: Kubernetes API (both probes) | Step 3 | live control per probe + trace showing TCP blocked before connect | |
-| 12 | Deny: external internet (both probes) | Step 3 | live control per probe + trace showing TCP blocked before connect | |
-| 13 | Deny: other-tenant model endpoint (both probes) | Step 3 | live control per probe + trace showing TCP blocked before connect | |
-| 14 | Deny: ingress from peer pod | Step 3 | pod IP control 200 + peer trace showing TCP blocked before connect | |
-| 15 | Backstop decision recorded | Step 4 | option 1 / 2 / 3 with rationale | |
-| 16 | (Option A/B) backstop applied | Step 5 | `oc get adminnetworkpolicy` or `egressfirewall` output attached | |
-| 17 | Re-verify: all Step 3 rows still pass/deny | Step 5 | same results as rows 7–14 | |
-| 18 | Decisive test: backstop alone (isolated namespace) | Step 5 | model reachable, external + metadata DENIED, listener pod IP DENIED (A) or REACHABLE (B). Attach live control and pre-connect block evidence for each denial. Test namespace deleted | |
-| 19 | Supervisor pods identified | Step 6 | names, images, labels, SCC, hostNetwork recorded | |
-| 20 | Supervisor image matches pinned release | Step 6 | matches expected supervisor image | |
-| 21 | SCC annotation not privileged/hostaccess | Step 6 | `restricted*` or tightest allowed | |
-| 22 | supervisor egress == policy hash | Step 6 + feasibility evidence `policy.policy_hash` | match against approved policy document | |
-| 23 | Probes deleted | Step 7 | no probe pods remain | |
+| 6 | Namespace policies | Step 2 | default-deny and four supervisor-only allows | |
+| 7 | Default-deny controls and ingress | Step 3 | live listener and confirmed blocks | |
+| 8 | Driver-generated rules | Step 4 | post-create selectors and preflight decision recorded | |
+| 9 | Backstop on affected driver | Step 5 | independent internal and external enforcement | |
+| 10 | Backstop alone | Step 5 | model reachable, three confirmed denials, temporary namespace deleted | |
+| 11 | Supervisor and workload identities | Step 6 | pinned image, UIDs, SCC, network mode, nodes | |
+| 12 | Supervisor allows | Step 6 | model, lookup, gateway and DNS work | |
+| 13 | Supervisor denials | Step 6 | internal, external, other tenant, API and metadata confirmed independently | |
+| 14 | Workload isolation | Step 6 | only paired control connection permitted directly | |
+| 15 | Fresh sandbox lifecycle | Step 6 | Ready, active policy, exec, deletion and storage pass | |
+| 16 | Both agents | Step 6 | full matrix on same nodes, verified effective hashes | |
+| 17 | Bootstrap Secrets | Step 6 | ownership, access and reclamation verified | |
+| 18 | Cleanup | Step 7 | test sandboxes, storage and probes removed | |
 
 ## Rollback
 
+Drain all runs and confirm zero sandbox pods before removing any controls.
+
 ```sh
 # namespace floor
-oc delete networkpolicy default-deny allow-dns allow-model allow-lookup -n openshell-sandboxes
+oc delete networkpolicy default-deny allow-dns allow-model allow-lookup allow-gateway -n openshell-sandboxes
 # backstops (as applied)
 oc delete adminnetworkpolicy openshell-sandbox-backstop
 oc delete egressfirewall default -n openshell-sandboxes
@@ -415,17 +422,9 @@ Record rollback in the change evidence the same way as apply.
 
 ## Failure handling
 
-- **Model unreachable after Step 2**: the allow rule is wrong (namespace, port or CIDR). Fix the model rule only; never widen the default-deny or the backstop to debug.
-- **DNS broken after Step 2**: confirm `allow-dns` targets `openshift-dns` on both port pairs (UDP+TCP 53 for the service and UDP+TCP 5353 for the CoreDNS pods) and the cluster's DNS service name, not a hard-coded IP that moved.
-- **A denial does not hold**: do not proceed to admit evaluations. Isolate which layer failed (floor vs OpenShell policy vs CNI programming delay — policies can take seconds to bind; re-test after 30 s and after 5 min before declaring failure).
-- **Backstop held in the isolated test namespace, then stops holding in the shared namespace after re-verification**: indicates an ordering/interaction bug between the CNI pipeline stages — escalate to the platform team with both `oc describe` outputs.
-- **API resource absent (`AdminNetworkPolicy` not served)**: try `EgressFirewall`; if that is also absent, keep the feature disabled and escalate with the captured `oc api-resources` output.
-
-## What this runbook does not prove
-
-- Storage reclamation, PVC deletion: covered by the Go feasibility harness and the RHAI-152030 evidence.
-- SCC/PSA admission, quota, limitranges, storage classes: separate pilot checks.
-- Kueue admission: Phase 2, out of scope for Phase 1.
-- OpenShell policy correctness (what the supervisor permits): proven by the benchmark runs, not by this runbook.
-- Multi-node scheduling, HA, eviction, upgrades: not exercised.
-- Kind: never evidence.
+Keep admission disabled on a failed or inconclusive check. Verify pod selectors,
+ports, driver mode, endpoint health, policy rollout and priority. Recheck
+with live controls after convergence. Never widen the floor to make a probe
+pass. Escalate unresolved restrictions, missing admin enforcement or cleanup
+failures to the platform owner. Repeat this procedure after a driver, CNI,
+policy, node or destination change.

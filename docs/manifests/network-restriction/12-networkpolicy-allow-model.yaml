@@ -1,22 +1,14 @@
-# Allow egress to the approved model endpoint on its serving port only.
-#
-# This is the one destination BOTH benchmarks share with the agent. Replace
-# MODEL_NAMESPACE, MODEL_PORT and — if the model is external — uncomment the
-# CIDR block instead of the namespaceSelector. The approved destinations are
-# recorded in the sandbox onboarding binding; the caller never supplies them.
-#
-# DNS alone is not a destination control: standard NetworkPolicy cannot select
-# external hosts by name. If the model endpoint is external, pin its egress
-# range here AND keep its name in the OpenShell policy. If you cannot express
-# the destination as a CIDR or namespace selector, the endpoint is not
-# approvable for this benchmark.
+# Model endpoint for supervisors only. Replace namespace, pod label and port.
+# Keep both selectors in the same peer. For external services use the CIDR variant instead.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-model
   namespace: openshell-sandboxes
 spec:
-  podSelector: {}
+  podSelector:
+    matchLabels:
+      openshell.ai/boundary-role: supervisor
   policyTypes:
     - Egress
   egress:
@@ -26,6 +18,9 @@ spec:
             matchLabels:
               # kubernetes.io/metadata.name: <model-serving-namespace>
               kubernetes.io/metadata.name: redhat-ods-applications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: approved-model
       ports:
         - protocol: TCP
           port: 8443 # MODEL_PORT — adjust to the model serving port

@@ -27,8 +27,8 @@ Two document shapes are accepted as the job file. The reference-agent job
 permitted fields directly. A dispatched EvalHub JobSpec — the document both
 runtimes write to the job file — is translated before validation:
 ``model.url`` becomes ``model.base_url``, ``model.name`` becomes ``model.name``,
-``parameters.lookup_url``/``parameters.max_steps``/``parameters.max_tokens``
-become ``lookup_url``/``max_steps``/``max_tokens``, and everything else
+``parameters.max_steps`` and ``parameters.max_tokens`` become ``max_steps`` and
+``max_tokens``. Lookup URL overrides are rejected, and everything else
 (``id``, ``provider_id``, ``auth``, ``callback_url``, ``exports``,
 ``primary_score``, ``num_examples``, experiment metadata, ``test_data_ref``) is
 ignored — it is never recorded in the result document. After translation the
@@ -46,6 +46,7 @@ import argparse
 import json
 import logging
 import os
+import signal
 import sys
 import traceback
 from urllib.parse import urlsplit
@@ -57,6 +58,7 @@ from .client import ChatClient, ModelError
 from .result import build_result, dumps_bounded
 from .tools import LocalLookupTool, RemoteLookupTool
 
+RUN_TIMEOUT_SECONDS = 300
 MAX_JOB_FILE_BYTES = 64 * 1024
 DEFAULT_K8S_JOB_FILE = "/meta/job.json"
 EXIT_OK = 0
@@ -122,13 +124,8 @@ def translate_dispatched_job(document: dict) -> dict:
         "benchmark_id": benchmark_id,
         "model": {"base_url": url, "name": name},
     }
-    lookup_url = parameters.get("lookup_url")
-    if lookup_url is not None:
-        if not isinstance(lookup_url, str) or not lookup_url.strip():
-            raise JobError(
-                "dispatched job spec parameters.lookup_url must be a non-empty string"
-            )
-        translated["lookup_url"] = lookup_url
+    if "lookup_url" in parameters or "lookup_url" in document:
+        raise JobError("lookup_url is controlled by the installation")
     for field in ("max_steps", "max_tokens"):
         value = parameters.get(field)
         if value is not None:
@@ -174,22 +171,44 @@ def _http_url(raw, field):
 
     Requires an http or https scheme and a non-empty hostname. Anything
     incomplete ('https://', 'https://host with spaces/', 'ftp://…') is
-    rejected through the handled CLI error path. Ports and trailing slashes
-    are preserved as given.
+    rejected through the handled CLI error path. Trailing slashes are
+    removed before comparing bindings.
     """
     if not isinstance(raw, str):
         raise JobError(f"{field} must be a string")
-    if any(character.isspace() for character in raw):
-        raise JobError(f"{field} must not contain whitespace")
+    if any(character.isspace() or not character.isprintable() for character in raw):
+        raise JobError(f"{field} must not contain whitespace or control characters")
     try:
         parts = urlsplit(raw)
+        port = parts.port
     except ValueError:
         raise JobError(f"{field} is not a valid URL") from None
     if parts.scheme.lower() not in ("http", "https"):
         raise JobError(f"{field} must use the http or https scheme")
     if not parts.hostname:
         raise JobError(f"{field} must include a non-empty hostname")
-    return raw
+    if parts.username is not None or port == 0 or "?" in raw or "#" in raw:
+        raise JobError(
+            f"{field} must be a base URL without credentials, query or fragment"
+        )
+    return raw.rstrip("/")
+
+
+def _bound_endpoint(binding, credential, requested_url=None):
+    """Only attach a process credential to its installation-bound base URL."""
+    approved = os.environ.get(binding)
+    if not approved:
+        if requested_url is None or os.environ.get(credential):
+            raise JobError(f"{binding} is required")
+        return requested_url
+    url = _http_url(approved, binding)
+    if requested_url is not None and requested_url != url:
+        raise JobError(f"endpoint does not match {binding}")
+    if os.environ.get(credential):
+        parts = urlsplit(url)
+        if parts.scheme != "https" and parts.hostname not in {"127.0.0.1", "::1"}:
+            raise JobError(f"{binding} requires HTTPS outside loopback")
+    return url
 
 
 def validate_job(job) -> dict:
@@ -199,7 +218,6 @@ def validate_job(job) -> dict:
         "schema",
         "benchmark_id",
         "model",
-        "lookup_url",
         "max_steps",
         "max_tokens",
     }
@@ -239,18 +257,23 @@ def validate_job(job) -> dict:
         or not 1 <= max_tokens <= 1024
     ):
         raise JobError("max_tokens must be an integer between 1 and 1024")
-    lookup_url = job.get("lookup_url")
+    base_url = _bound_endpoint("REFERENCE_AGENT_MODEL_URL", "MODEL_API_KEY", base_url)
+    lookup_url = None
     if is_remote(benchmark_id):
-        _http_url(lookup_url, "lookup_url")
-    elif lookup_url is not None:
-        raise JobError("agent-local-lookup must not carry 'lookup_url'")
+        lookup_url = _bound_endpoint(
+            "REFERENCE_AGENT_LOOKUP_URL", "LOOKUP_SERVICE_TOKEN"
+        )
     return {
         "benchmark_id": benchmark_id,
-        "model": {"base_url": base_url.rstrip("/"), "name": name.strip()},
-        "lookup_url": lookup_url.rstrip("/") if isinstance(lookup_url, str) else None,
+        "model": {"base_url": base_url, "name": name.strip()},
+        "lookup_url": lookup_url,
         "max_steps": max_steps,
         "max_tokens": max_tokens,
     }
+
+
+def _deadline_expired(signum, frame):
+    raise ModelError("benchmark deadline exceeded")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -323,6 +346,11 @@ def main(argv: list[str] | None = None) -> int:
         len(tasks),
         job["max_steps"],
     )
+    # Bound even a stalled stream on the Linux sandbox, where socket
+    # timeouts alone only cap the gap between successive reads.
+    if hasattr(signal, "SIGALRM"):
+        previous = signal.signal(signal.SIGALRM, _deadline_expired)
+        signal.alarm(RUN_TIMEOUT_SECONDS)
     try:
         outcome = run_benchmark(
             job["benchmark_id"],
@@ -339,6 +367,10 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:  # noqa: BLE001 - safety boundary: log the traceback, exit non-zero, never swallow
         logger.error("unexpected failure:\n%s", traceback.format_exc())
         return EXIT_INTERNAL
+    finally:
+        if hasattr(signal, "SIGALRM"):
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
 
     result = build_result(
         benchmark_id=outcome.benchmark_id,

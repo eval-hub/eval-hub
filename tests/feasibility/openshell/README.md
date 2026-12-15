@@ -12,7 +12,7 @@ installation before any agent evaluation is admitted ([RHAI-152030](https://redh
    `Ready`.
 3. **policy-active verification** — polls `Policy.GetStatus` until the active
    revision equals the loaded revision (`active_version == revision_version >= 1`
-   and `status == Loaded`). A failed or never-loaded revision aborts before
+   and `status == Loaded`) with a nonempty hash. A missing hash or failed revision aborts before
    execution. The gateway-reported effective policy hash and provenance are
    recorded; policy contents are never logged.
 4. **bounded JSON exec in/out** — a `cat` round trip of a ≤ 1024-byte JSON
@@ -119,8 +119,13 @@ OVN-Kubernetes/SCC/PSA remain unverifiable there.
 ```
 
 Exit codes: `0` all checks pass (skipped checks don't fail the run), `1` a
-check failed, `2` usage error. The sandbox is always deleted when it was
-created — including by the failure path (`cleanup` check).
+check failed, `2` usage error. After an ambiguous create the harness polls for the run marker
+until the readiness deadline. A failed `reconcile` check records the name and
+run ID for manual investigation. Keep the reservation until absence is proven.
+Before each delete, including a cleanup retry, the harness checks the current
+sandbox ID and run marker. The pinned SDK deletes by name without an atomic
+ID precondition. Reserve a unique name until cleanup completes and never
+reuse it concurrently. A failed deletion or ownership check blocks qualification.
 
 ## Known limitations
 

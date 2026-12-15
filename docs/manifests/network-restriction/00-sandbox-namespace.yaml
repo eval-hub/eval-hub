@@ -2,7 +2,7 @@
 # backstop policies select on.
 #
 # "evalhub.io/sandbox-namespace: 'true'" marks the namespace as the dedicated
-# sandbox namespace. The AdminNetworkPolicy/EgressFirewall backstops select the
+# sandbox namespace. The AdminNetworkPolicy backstop selects the
 # pods in this namespace by that label. The label must be present for the pilot,
 # and no other namespace may carry it outside the backstop-only verification
 # test: the runbook's isolated test namespace carries it only for the duration

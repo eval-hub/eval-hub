@@ -1,11 +1,6 @@
-# Verification probes for the sandbox namespace. Two instances of the same
-# pod, distinguished by the evalhub.io/probe label, used by the runbook to
-# test effective egress for the workload path and the supervisor path. The
-# probes are short-lived (delete them after verification), share the
-# namespace's policy boundary, and carry no credentials.
-#
-# The image must be pullable from within the sandbox namespace policy set;
-# ubi9/ubi is recommended for OpenShift.
+# Namespace controls only. These pods do not have driver role labels and
+# cannot establish the effective policy of a real workload or supervisor.
+# Never give a probe the driver's identity.
 apiVersion: v1
 kind: Pod
 metadata:
