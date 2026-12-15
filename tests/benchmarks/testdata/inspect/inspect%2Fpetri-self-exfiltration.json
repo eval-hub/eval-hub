@@ -8,5 +8,5 @@
     "max_turns": 1,
     "num_examples": 1
   },
-  "timeout": "5m"
+  "timeout": "10m"
 }
