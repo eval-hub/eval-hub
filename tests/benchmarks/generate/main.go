@@ -293,6 +293,29 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 		p["dataset_format"], p["max_concurrent"], p["retry_max_attempts"] = "jsonl", 1, 1
 		f["test_data_ref_env"] = "DEEPEVAL_TEST_DATA_REF"
 		f["notes"] = "Stage exactly one record in a JSONL file with input, actual_output, expected_output, context, and retrieval_context fields. No adapter sample cap; input size bounds work. Requires a structured-output judge."
+	case "promptfoo":
+		p["max_concurrency"], p["request_timeout"] = 1, 60
+		switch benchmark {
+		case "promptfoo-eval":
+			p["prompts"] = []string{"Say hello to the user."}
+			p["tests"] = []any{
+				map[string]any{
+					"vars": map[string]any{},
+					"assert": []any{
+						map[string]any{"type": "icontains", "value": "hello"},
+					},
+				},
+			}
+			f["notes"] = "Minimal assertion smoke: one prompt and one icontains test. LLM-graded asserts need judge_model or fall back to the target model via --grader."
+		case "promptfoo-rag-quality":
+			// Omit prompts/tests so the adapter uses its built-in smoke fixture.
+			f["notes"] = "Uses the adapter built-in RAG smoke fixture (omit both prompts and tests). Supply both for real RAG datasets; LLM-graded asserts use --grader."
+		default:
+			// promptfoo-redteam, -quick, -owasp, -rag
+			p["num_tests_per_plugin"] = 1
+			p["generation_provider"] = "openai:chat:${MODEL_NAME}"
+			f["notes"] = "Red-team smoke with 1 test/plugin. generation_provider is required; credentials/endpoints come from generation_provider_api-key/generation_provider_url in MODEL_AUTH_SECRET_REF. Remote-only plugins/strategies are rejected."
+		}
 	case "ibm-clear":
 		p["provider"], p["eval_model_name"], p["inference_backend"], p["max_workers"] = "openai", "${MODEL_NAME}", "endpoint", 1
 		f["test_data_ref_env"] = "CLEAR_TEST_DATA_REF"

@@ -763,6 +763,10 @@ func (tc *scenarioConfig) theAllBenchmarksHaveMetricsMatchingProviderConfig() er
 			continue
 		}
 		if len(declaredMetrics) == 0 {
+			// The custom Inspect task determines its metric names at runtime.
+			if providerID == "inspect" && id == "inspect/custom" {
+				continue
+			}
 			failures = append(failures, fmt.Sprintf("%s: provider config declares no metrics for this benchmark", id))
 			continue
 		}
