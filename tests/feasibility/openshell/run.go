@@ -159,15 +159,10 @@ func (h *harness) stageCreate(ctx context.Context, st *runState) {
 	}
 	sandbox, createErr := h.gw.Create(ctx, st.cfg.Workspace, st.sandboxName, spec, labels)
 	if createErr != nil {
-		// An ambiguous failure (transport error, deadline exceeded) may mean
-		// the gateway created the sandbox but the response was lost. Reconcile
-		// against the gateway in a fresh bounded context before deciding
-		// there is nothing to clean up. A sandbox is adopted for cleanup only
-		// when it provably belongs to this run; anything else — including a
-		// pre-existing sandbox that collides on the requested name — is left
-		// alone.
+		// Even AlreadyExists can leave cleanup pending after a driver
+		// collision. Reconcile by run marker before adopting any sandbox.
 		if types.IsInvalidArgument(createErr) || types.IsPermissionDenied(createErr) ||
-			types.IsUnauthenticated(createErr) || types.IsAlreadyExists(createErr) {
+			types.IsUnauthenticated(createErr) {
 			st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, createErr, "sandbox create rejected"))
 			return
 		}

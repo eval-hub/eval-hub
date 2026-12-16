@@ -82,8 +82,10 @@ func (cfg config) kubectlList(ctx context.Context, resource string) ([]string, e
 	if resource == "pods" {
 		field = `labels.openshell\.ai/sandbox-id`
 	}
-	out, err := exec.CommandContext(ctx, cfg.Kubectl, "--context", cfg.KubeContext, "-n", cfg.Namespace,
-		"get", resource, "-o", "jsonpath={.items[*].metadata."+field+"}").Output()
+	cmd := exec.CommandContext(ctx, cfg.Kubectl, "--context", cfg.KubeContext, "-n", cfg.Namespace,
+		"get", resource, "-o", "jsonpath={.items[*].metadata."+field+"}")
+	cmd.WaitDelay = time.Second // A wrapper's children may keep the output pipes open.
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, checkError("kubectl failed to list " + resource)
 	}

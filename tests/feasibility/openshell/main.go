@@ -121,6 +121,8 @@ func parseFlags(args []string) (cliConfig, error) {
 	output, err := os.Stat(cli.EvidencePath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		problems = append(problems, fmt.Sprintf("--evidence: %v", err))
+	} else if output != nil && output.IsDir() {
+		problems = append(problems, "--evidence must name a file, not a directory")
 	}
 	checkInput := func(flag, path string) {
 		if path == "" {

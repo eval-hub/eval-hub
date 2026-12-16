@@ -81,7 +81,7 @@ templates. Verify the served API and use `oc apply --dry-run=server` before appl
 oc version
 oc get ns openshell-sandboxes -o jsonpath='{.metadata.labels}'
 oc get networkpolicy -n openshell-sandboxes -o name
-oc get adminnetworkpolicy -o name 2>/dev/null || echo "AdminNetworkPolicy not served"
+oc get adminnetworkpolicy -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
 oc get egressfirewall default -n openshell-sandboxes --ignore-not-found -o yaml
 oc get pods -n openshell-sandboxes --show-labels
 oc get secrets -n openshell-sandboxes -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
@@ -90,6 +90,10 @@ oc get secrets -n openshell-sandboxes -o custom-columns=NAME:.metadata.name,UID:
 Record the redacted outputs in the evidence checklist. If an unrelated
 NetworkPolicy already exists in the namespace, stop and reconcile it with the
 namespace owner before proceeding.
+
+Record whether the list contains `openshell-sandbox-backstop`. If it does
+or the list fails, leave existing policies untouched, skip creation of
+manifest 20 and consult the platform owner before Step 5.
 
 Save the original firewall YAML privately, including its UID and ordered
 `spec.egress` rules. Record absence only if the command succeeds with empty
@@ -144,7 +148,7 @@ Apply these rules in order, including for ingress and the isolated test.
 | Evidence | Classification |
 | --- | --- |
 | TCP connected (positive `time_connect`, peer IP, `Connected to`, TLS handshake or HTTP response) | REACHABLE, even if TLS fails or curl times out **after** connecting (rc 28) |
-| Live matching control, test attempted the address but never connected (zero `time_connect`, no peer or handshake), and trace shows a connect timeout or a confirmed policy reject | DENIED — attach the pre-connect drop or reject evidence |
+| Live matching control (for ingress, a separately allowed external pod), test attempted the address but never connected (zero `time_connect`, no peer or handshake), and trace shows a connect timeout or a confirmed policy reject | DENIED — attach the pre-connect drop or reject evidence |
 | Missing/failed control, DNS or exec failure, ambiguous timeout, unexplained refusal or other insufficient evidence | INCONCLUSIVE — investigate and repeat |
 
 Neither rc 7 nor 28 alone proves a block. For a refusal or ambiguous trace,
@@ -201,11 +205,13 @@ done
 
 **Ingress (expected to deny):**
 
-The local request must return 200. For the denied request, select a separate
-peer outside the namespace with verified egress to the pod IP and port.
-The namespace floor denies all external ingress, including from control pods.
-Use the Step 3 table and correlate the denial with a destination ingress
-drop. An unexplained failure is inconclusive.
+Use two external pods with verified egress to the probe IP and port. Create
+a temporary ingress NetworkPolicy selecting only `evalhub.io/probe: workload`
+in `openshell-sandboxes`. Allow TCP 8080 from a single peer combining the
+`control_ns` namespace selector and a pod selector unique to `control_pod`.
+Verify the denied pod is outside that allowance. Require HTTP 200 from the
+local and external controls and correlate the denied request with an ingress
+drop. Remove the temporary policy immediately after testing, even on failure.
 
 ```sh
 # Start the listener in a separate terminal and stop it after the test.
@@ -215,6 +221,7 @@ oc exec -n openshell-sandboxes probe-workload -- \
 
 pod_ip=$(oc get pod probe-workload -n openshell-sandboxes -o jsonpath='{.status.podIP}')
 probe_connection openshell-sandboxes probe-workload "http://${pod_ip}:8080/"
+probe_connection "$control_ns" "$control_pod" "http://${pod_ip}:8080/"
 probe_connection "${denied_ns:?set peer namespace}" "${denied_pod:?set denied peer}" "http://${pod_ip}:8080/"
 ```
 
@@ -257,8 +264,9 @@ affected driver, stop. The optional EgressFirewall in 21 can supplement the
 admin policy for external destinations only.
 
 ```sh
-oc apply --dry-run=server -f 20-adminnetworkpolicy-backstop.yaml
-oc apply -f 20-adminnetworkpolicy-backstop.yaml
+# Only after confirmed absence in Step 1. Record the UID returned by create.
+oc create --dry-run=server -f 20-adminnetworkpolicy-backstop.yaml &&
+  oc create -f 20-adminnetworkpolicy-backstop.yaml -o jsonpath='{.metadata.uid}{"\n"}'
 oc get adminnetworkpolicy openshell-sandbox-backstop -o yaml
 ```
 
@@ -441,10 +449,18 @@ Drain all runs and confirm zero sandbox pods before removing any controls.
 ```sh
 # namespace floor
 oc delete networkpolicy default-deny allow-dns allow-model allow-lookup allow-gateway -n openshell-sandboxes
-# backstops (as applied)
-oc delete adminnetworkpolicy openshell-sandbox-backstop
 # probes
 oc delete pod probe-workload probe-supervisor -n openshell-sandboxes --ignore-not-found
+```
+
+Only if Step 1 recorded absence and Step 5 created the backstop, use the
+UID from that create response. A UID mismatch stops deletion. Leave any
+replacement in place.
+
+```sh
+oc delete --raw=/apis/policy.networking.k8s.io/v1alpha1/adminnetworkpolicies/openshell-sandbox-backstop -f - <<EOF
+{"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"${backstop_uid:?set recorded Step 5 UID}"}}
+EOF
 ```
 
 Only if Step 1 recorded absence, this procedure created the firewall and its

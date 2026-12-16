@@ -748,6 +748,14 @@ func TestTokenFileLimit(t *testing.T) {
 	}
 }
 
+func TestEvidenceRejectsDirectory(t *testing.T) {
+	clearConnectionEnv(t)
+	_, err := parseFlags([]string{"--endpoint", "http://gw:8080", "--workspace", "ws", "--no-auth", "--evidence", t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "--evidence") {
+		t.Fatalf("expected evidence directory error, got %v", err)
+	}
+}
+
 func TestEvidenceCannotReplaceInput(t *testing.T) {
 	clearConnectionEnv(t)
 	input := writeTempFile(t, "input", []byte("token"))
@@ -774,6 +782,17 @@ func TestPolicyFileOversizeRejected(t *testing.T) {
 	_, _, _, err := loadPolicyFile(big)
 	if err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("oversize policy file must be rejected, got %v", err)
+	}
+}
+
+func TestAlreadyExistsReconcilesPendingCleanup(t *testing.T) {
+	cfg, stub := fastConfig(), passingStub()
+	cfg.SandboxName = "pending"
+	stub.createdName = cfg.SandboxName
+	stub.createErr = &types.StatusError{Code: types.ErrorAlreadyExists}
+	ev := newHarness(cfg, stub).Run(t.Context())
+	if ev.Overall != "fail" || ev.Exec != nil || !stub.deleted || ev.Delete == nil || !ev.Delete.AbsenceConfirmed {
+		t.Fatalf("pending sandbox was not cleaned up: %+v", ev.Checks)
 	}
 }
 
