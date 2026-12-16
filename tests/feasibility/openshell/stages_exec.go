@@ -12,6 +12,13 @@ import (
 func (h *harness) stageExec(ctx context.Context, st *runState, execID string) {
 	start := time.Now()
 	execEv, err := h.checkExec(ctx, st.sandboxName, execID)
+	policy := st.evidence.Policy
+	if policyErr := h.verifyEffectivePolicy(ctx, st.sandboxName, policy.ActiveVersion, policy.PolicyHash); policyErr != nil {
+		policy.PolicyHash, policy.Provenance = "", nil
+		if err == nil {
+			err = checkError("effective policy could not be confirmed after exec")
+		}
+	}
 	st.evidence.Exec = execEv
 	st.evidence.Checks = append(st.evidence.Checks, h.record("exec", start, err, execDetail(execEv)))
 }

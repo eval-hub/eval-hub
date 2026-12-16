@@ -45,9 +45,6 @@ func (h *harness) checkVersions(ctx context.Context) (*gatewayEvidence, *callerE
 	if info.Version == "" {
 		problems = append(problems, "gateway reports no version")
 	}
-	if h.cfg.RequireNonAdmin && callerEv.AppearsAdmin {
-		problems = append(problems, "caller appears to hold an administrator role")
-	}
 	if len(problems) > 0 {
 		return gwEv, callerEv, checkError(strings.Join(problems, "; "))
 	}
@@ -138,16 +135,7 @@ func (h *harness) waitForActivePolicy(ctx context.Context, sandboxName string) (
 				if strings.TrimSpace(status.Revision.PolicyHash) == "" {
 					return last, checkError("active policy has no hash")
 				}
-				// A global override can leave the sandbox revision marked Loaded.
-				effective, err := h.gw.SandboxConfig(ctx, h.cfg.Workspace, sandboxName)
-				if err != nil {
-					return last, err
-				}
-				if effective.PolicySource != types.PolicySourceSandbox ||
-					effective.PolicyVersion != status.ActiveVersion || effective.PolicyHash != status.Revision.PolicyHash {
-					return last, checkError("effective policy does not match the loaded sandbox revision")
-				}
-				return last, nil
+				return last, h.verifyEffectivePolicy(ctx, sandboxName, status.ActiveVersion, status.Revision.PolicyHash)
 			}
 		}
 		select {
@@ -162,6 +150,18 @@ func (h *harness) waitForActivePolicy(ctx context.Context, sandboxName string) (
 		case <-time.After(h.cfg.PollInterval):
 		}
 	}
+}
+
+// A global override can leave the sandbox revision marked Loaded.
+func (h *harness) verifyEffectivePolicy(ctx context.Context, name string, version uint32, hash string) error {
+	effective, err := h.gw.SandboxConfig(ctx, h.cfg.Workspace, name)
+	if err != nil {
+		return err
+	}
+	if effective.PolicySource != types.PolicySourceSandbox || effective.PolicyVersion != version || effective.PolicyHash != hash {
+		return checkError("effective policy does not match the loaded sandbox revision")
+	}
+	return nil
 }
 
 func (h *harness) stagePolicy(ctx context.Context, st *runState) bool {

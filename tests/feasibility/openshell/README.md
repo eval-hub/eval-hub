@@ -14,19 +14,20 @@ installation before any agent evaluation is admitted ([RHAI-152030](https://redh
    `Ready`.
 3. **policy-active verification** — polls `Policy.GetStatus` until the active
    revision equals the loaded revision (`active_version == revision_version >= 1`
-   and `status == Loaded`) with a nonempty hash. Before execution,
-   `Config.GetSandbox` must report a sandbox policy with the same version
-   and hash. A global override, mismatch or failed read blocks execution.
-   Evidence includes the verified hash and provenance. Policy contents stay private.
+   and `status == Loaded`) with a nonempty hash. Before and after the probes,
+   `Config.GetSandbox` must report a sandbox policy with that version and hash.
+   A global override, mismatch or failed read fails the run. Evidence includes
+   the hash and provenance only when both reads confirm the revision.
 4. **bounded JSON exec in/out** — a `cat` round trip of a ≤ 1024-byte JSON
    document with a random nonce (stdout must be valid JSON echoing the exact
    document, exit 0), plus `uname -srm` for the node kernel. Each command
    streams stdout and stderr with separate 4096-byte limits. Exceeding either
    limit cancels the stream and fails the check.
 5. **delete + absence/storage check** — deletes the sandbox, polls `Get`
-   until the gateway reports not-found and confirms workspace access.
-   With `--sandbox-namespace`, it compares PVCs before creation and after
-   deletion and fails on any new PVC named after the sandbox or its ID.
+   and confirms absence in the authorized workspace sandbox list.
+   With `--sandbox-namespace` and `--kube-context`, it checks live placement and
+   compares PVCs before creation and after confirmed deletion. New PVC names
+   containing the sandbox name or ID fail the check.
 
 **Qualification blocker for RHAI-152030.** The generated v0.1.12 bindings
 expose `request_id` on both `CreateSandboxRequest` and `ExecSandboxRequest`.
@@ -67,7 +68,7 @@ bin/openshell-feasibility \
   --ca-cert /etc/openshell/gateway-ca.pem \
   --token-file /var/run/secrets/openshell/workspace-member-token \
   --image quay.io/evalhub/reference-agent@sha256:… \
-  --sandbox-namespace openshell-sandboxes \
+  --sandbox-namespace openshell-sandboxes --kube-context pilot \
   --evidence bin/feasibility/evidence.json
 ```
 
@@ -76,7 +77,8 @@ workspace exists and that the caller has no membership there. Set
 `--denied-workspace` or `OPENSHELL_DENIED_WORKSPACE` to its name. A successful
 read, a missing resource error, or a transport failure blocks creation.
 This checks effective permissions even when the gateway uses custom role
-names. Development runs with `--no-auth` skip this check by default. Runs
+names. The `appears_admin` name heuristic is informational.
+Development runs with `--no-auth` skip this check by default. Runs
 with the check disabled record `non_admin_verified: false` and cannot serve
 as qualification evidence.
 
@@ -84,10 +86,10 @@ Flags and corresponding environment variables include `--endpoint`/`OPENSHELL_EN
 `--workspace`/`OPENSHELL_WORKSPACE`, `--ca-cert`/`OPENSHELL_CA_CERT` (TLS
 verification is never disabled), `--token-file`/`OPENSHELL_TOKEN_FILE`,
 `--image`/`FEASIBILITY_IMAGE`, `--sandbox-name`, `--policy-file` (optional
-native policy document JSON/YAML attached at creation; only its SHA-256 is
-recorded), `--sandbox-namespace`/`OPENSHELL_SANDBOX_NAMESPACE` (enables the
-PVC check), `--kubectl`, `--timeout`, `--policy-timeout`, `--ready-timeout`,
-`--poll-interval`, `--require-non-admin`, `--evidence`, `--dry-run`.
+native JSON or YAML policy attached at creation, with its path and SHA-256
+recorded in evidence and its contents excluded),
+`--sandbox-namespace`/`OPENSHELL_SANDBOX_NAMESPACE`, `--kube-context`, `--kubectl`,
+`--timeout`, `--policy-timeout`, `--ready-timeout`, `--poll-interval`, `--require-non-admin`, `--evidence`, `--dry-run`.
 
 `--endpoint` accepts `host:port` (TLS), `https://host:port` (TLS) or
 `http://host:port` (plaintext, **development gateways only**). A plaintext
@@ -100,14 +102,29 @@ cannot be disabled by this tool. On a Kind cluster (e.g. the one installed by
 (default 8080) and is unauthenticated by default:
 
 ```sh
-kubectl port-forward -n openshell statefulset/openshell 8080:8080
 go run ./tests/feasibility/openshell \
   --endpoint http://127.0.0.1:8080 --workspace default --no-auth \
-  --image <reference-agent-image-or-ubi> --sandbox-namespace openshell --dry-run
+  --sandbox-namespace openshell --kube-context kind-kind --dry-run
 ```
 
-Kind runs are development evidence only; RHAI-151053 and everything requiring
-OVN-Kubernetes/SCC/PSA remain unverifiable there.
+For a live development run, use your Kind context in place of `kind-kind`.
+Run `kubectl --context kind-kind port-forward -n openshell statefulset/openshell 8080:8080`
+in another terminal and omit `--dry-run`.
+
+## Storage check
+
+Omit `--sandbox-namespace` and leave `OPENSHELL_SANDBOX_NAMESPACE` unset to
+skip storage and run without kubectl. A configured namespace requires
+`--kube-context` and enables the check even if kubectl is missing. A missing
+binary or failed command fails the check.
+
+Before running, compare the API server from `kubectl --context pilot cluster-info`
+and the namespace with the gateway administrator's sandbox placement. Use that
+context for the entire run. The harness uses it for both PVC snapshots and
+requires a pod labelled `openshell.ai/sandbox-id` with the gateway's sandbox ID
+before deletion. Grant list access to pods and PVCs in that namespace. Keep the
+[runbook's reclamation check](../../../docs/runbooks/network-restriction-verification.md)
+for resources whose names do not identify the sandbox.
 
 ## Evidence
 
@@ -125,10 +142,10 @@ OVN-Kubernetes/SCC/PSA remain unverifiable there.
   "gateway": {"healthy": true, "gateway_version": "v0.1.12", "compute_drivers": ["kubernetes:v0.1.12"], "extensions": ["…"], "sdk_version": "v0.1.12"},
   "caller": {"subject": "…", "roles": ["openshell-user"], "identity_provider": "oidc", "appears_admin": false, "workspace_role": "User", "denied_workspace": "control-ws", "non_admin_verified": true},
   "sandbox": {"name": "feas-…", "id": "…", "image": "…", "phase": "Ready", "current_policy_version": 1},
-  "policy": {"active_version": 1, "revision_version": 1, "revision_status": "Loaded", "policy_hash": "sha256:…", "policy_file_sha256": "…"},
+  "policy": {"active_version": 1, "revision_version": 1, "revision_status": "Loaded", "policy_hash": "sha256:…", "policy_file": "policy.yaml", "policy_file_sha256": "…"},
   "exec": {"json_echo_ok": true, "stdout_bytes": 109, "exit_code": 0, "node_kernel": "Linux 5.14.0-… x86_64", "bound_bytes": 4096, "bound_mode": "streaming; independent stdout and stderr byte limits"},
   "delete": {"outcome": "completed", "sandbox_id": "…", "absence_confirmed": true, "absence_wait_ms": 1200},
-  "storage": {"status": "pass", "namespace": "openshell-sandboxes", "pvcs_checked": 3},
+  "storage": {"status": "pass", "namespace": "openshell-sandboxes", "kube_context": "pilot", "pvcs_checked": 3},
   "overall": "pass"
 }
 ```
@@ -142,16 +159,19 @@ sandbox ID and run marker. The pinned SDK deletes by name without an atomic
 ID precondition. Reserve a unique name until cleanup completes and never
 reuse it concurrently. A failed deletion or ownership check blocks qualification.
 
-SIGINT and SIGTERM cancel the run and allow bounded cleanup to finish.
-OpenShell can return `NotFound` after a caller loses workspace access.
-If the follow-up workspace read fails, keep the name reserved and have
-an administrator verify cleanup independently.
+Cancellation or timeout fails the `run` check even if bounded cleanup succeeds.
+A retry records its own `cleanup` result and absence wait time. The failed
+`delete` check still blocks qualification. Storage stays unverified until
+the final attempt confirms absence.
+
+OpenShell can return `NotFound` after a caller loses workspace access. The
+[workspace sandbox list](https://github.com/ai-openshell/OpenShell/blob/v0.1.12/crates/openshell-server/src/grpc/sandbox.rs#L1136-L1191)
+checks authorization as part of the read. All pages must exclude the name
+and ID. If absence remains unconfirmed, reserve the name until an authorized
+administrator verifies cleanup.
 
 ## Known limitations
 
-- **Storage check needs kubectl** and a namespace name; without them it is
-  recorded as `skipped` (it fails the run if the PVC listing breaks midway
-  or orphaned PVCs are found).
 - **Admission gates are not proven here** — Kueue, SCC, PSA, quota: runbook
   territory, see `docs/runbooks/network-restriction-verification.md` and the
   pilot design.
@@ -166,5 +186,6 @@ accepts native scalar globs and `any` lists, nested MCP parameters and
 gateway error codes and local check diagnostics. Raw gateway errors and
 policy load messages stay out of both stderr and the evidence file.
 
+Choose an evidence path separate from the token, CA and policy files.
 The evidence file is written mode `0600` and contains no tokens, no policy
 contents and no Kubernetes credentials.

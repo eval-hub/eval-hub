@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -16,9 +17,17 @@ import (
 )
 
 func readToken(path string) (string, error) {
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxTokenFileBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxTokenFileBytes {
+		return "", fmt.Errorf("token file exceeds %d bytes", maxTokenFileBytes)
 	}
 	token := strings.TrimSpace(string(raw))
 	if token == "" {
@@ -35,8 +44,6 @@ func dryRunPlan(cfg config) map[string]any {
 	transport := "tls"
 	if strings.HasPrefix(cfg.Endpoint, "http://") {
 		transport = "plaintext (development gateways only)"
-	} else if strings.HasPrefix(cfg.Endpoint, "https://") {
-		transport = "tls"
 	}
 	plan := map[string]any{
 		"schema":            "evalhub.openshell-feasibility.plan/v1",
@@ -51,10 +58,10 @@ func dryRunPlan(cfg config) map[string]any {
 		"checks": []string{
 			"versions: health, gateway info (drivers/extensions), caller identity and configured workspace checks",
 			"create: idle sandbox (sleep infinity), wait Ready (deadline " + cfg.ReadyTimeout.String() + ")",
-			"policy: verify the loaded sandbox revision matches the effective policy source, version and hash (deadline " + cfg.PolicyTimeout.String() + ")",
+			"policy: verify effective source, version and hash before and after exec (activation deadline " + cfg.PolicyTimeout.String() + ")",
 			"exec: bounded JSON round trip via cat (<=1024 B in, <=4096 B out) and uname -srm",
-			"delete: delete sandbox, poll Get until not-found and confirm workspace access (deadline " + cfg.ReadyTimeout.String() + ")",
-			"storage: list PVCs before create and after delete; fail on new PVC named after the sandbox (skipped without --sandbox-namespace)",
+			"delete: delete sandbox, poll Get and confirm absence in the workspace sandbox list (deadline " + cfg.ReadyTimeout.String() + ")",
+			"storage: verify live sandbox placement and compare PVCs before create and after cleanup (skipped without --sandbox-namespace)",
 		},
 		"request_ids": map[string]string{"mode": requestIDMode},
 	}
@@ -63,20 +70,24 @@ func dryRunPlan(cfg config) map[string]any {
 	}
 	if cfg.Namespace != "" {
 		plan["sandbox_namespace"] = cfg.Namespace
+		plan["kube_context"] = cfg.KubeContext
 	}
 	return plan
 }
 
-func kubectlPVCLister(kubectl, namespace string) func(ctx context.Context) ([]string, error) {
-	return func(ctx context.Context) ([]string, error) {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, kubectl, "get", "pvc", "-n", namespace, "-o", "jsonpath={.items[*].metadata.name}").Output()
-		if err != nil {
-			return nil, err
-		}
-		return strings.Fields(string(out)), nil
+func (cfg config) kubectlList(ctx context.Context, resource string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	field := "name"
+	if resource == "pods" {
+		field = `labels.openshell\.ai/sandbox-id`
 	}
+	out, err := exec.CommandContext(ctx, cfg.Kubectl, "--context", cfg.KubeContext, "-n", cfg.Namespace,
+		"get", resource, "-o", "jsonpath={.items[*].metadata."+field+"}").Output()
+	if err != nil {
+		return nil, checkError("kubectl failed to list " + resource)
+	}
+	return strings.Fields(string(out)), nil
 }
 
 func (ev evidence) sandboxRef() string {
@@ -133,9 +144,6 @@ func Main() int {
 	defer func() { _ = client.Close() }()
 
 	h := newHarness(cfg, newSDKGateway(client))
-	if cfg.Namespace != "" {
-		h.pveLister = kubectlPVCLister(cfg.Kubectl, cfg.Namespace)
-	}
 
 	// Interrupt the run while leaving its bounded cleanup contexts intact.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

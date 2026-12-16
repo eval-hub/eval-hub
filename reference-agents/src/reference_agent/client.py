@@ -116,7 +116,7 @@ class ChatClient:
             raise ModelError("model endpoint returned an oversized response")
         try:
             parsed = json.loads(raw)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             raise ModelError("model endpoint returned invalid JSON") from None
         if not isinstance(parsed, dict):
             raise ModelError("model endpoint returned a non-object response")

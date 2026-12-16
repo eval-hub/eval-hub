@@ -138,3 +138,21 @@ def test_over_budget_batch_rejected_before_tool_execution():
     with pytest.raises(ModelError):
         run_task(task, chat, tool, 1, 128, [])
     tool.assert_not_called()
+
+
+def test_model_json_decoder_limits(monkeypatch):
+    from io import BytesIO
+
+    import pytest
+    from reference_agent.agent import _parse_tool_call
+    from reference_agent.client import ModelError
+
+    nested = "[" * 10_000 + "]" * 10_000
+    monkeypatch.setattr(
+        "reference_agent.client.open_endpoint",
+        lambda *a, **kw: BytesIO(nested.encode()),
+    )
+    with pytest.raises(ModelError, match="invalid JSON"):
+        ChatClient("http://localhost", "mock").complete([])
+    with pytest.raises(ModelError, match="decoder limits"):
+        _parse_tool_call({"function": {"name": "lookup", "arguments": nested}})

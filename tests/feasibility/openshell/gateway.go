@@ -20,6 +20,7 @@ type gatewayClient interface {
 	HealthCheck(ctx context.Context) (*types.HealthResult, error)
 	GatewayInfo(ctx context.Context) (*types.GatewayInfo, error)
 	CurrentUser(ctx context.Context) (*types.CurrentUser, error)
+	ListSandboxes(workspace string) (*v1.Pager[*types.Sandbox], error)
 	ListMembers(workspace string) (*v1.Pager[*types.WorkspaceMember], error)
 
 	Create(ctx context.Context, workspace, name string, spec *types.SandboxSpec, labels map[string]string) (*types.Sandbox, error)
@@ -70,6 +71,10 @@ func (g *sdkGateway) WaitReady(ctx context.Context, workspace, name string, poll
 
 func (g *sdkGateway) Get(ctx context.Context, workspace, name string) (*types.Sandbox, error) {
 	return g.client.Sandboxes().Get(ctx, workspace, name)
+}
+
+func (g *sdkGateway) ListSandboxes(workspace string) (*v1.Pager[*types.Sandbox], error) {
+	return g.client.Sandboxes().List(workspace)
 }
 
 func (g *sdkGateway) PolicyStatus(ctx context.Context, workspace, name string) (*types.PolicyStatusResult, error) {

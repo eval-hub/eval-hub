@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	yamlv3 "go.yaml.in/yaml/v3"
-	"sigs.k8s.io/yaml"
 
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
 )
@@ -47,17 +46,16 @@ func loadPolicyFile(path string) (*types.SandboxPolicy, string, string, error) {
 }
 
 func yamlToJSON(raw []byte) ([]byte, error) {
-	// YAMLToJSONStrict only reads the first document. Check the entire
-	// stream before converting so the policy covers the file we hashed.
+	// Decode once with YAML v3 so plain strings such as on/off stay strings.
 	dec := yamlv3.NewDecoder(bytes.NewReader(raw))
-	var document yamlv3.Node
+	var document any
 	if err := dec.Decode(&document); err != nil {
 		return nil, err
 	}
 	if err := dec.Decode(&document); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("policy file: unexpected content after the document")
 	}
-	return yaml.YAMLToJSONStrict(raw)
+	return json.Marshal(document)
 }
 
 func deleteOutcomeString(o types.DeletionOutcome) string {

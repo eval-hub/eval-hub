@@ -91,6 +91,8 @@ def _parse_tool_call(call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
             decoded = json.loads(raw_arguments)
         except json.JSONDecodeError:
             decoded = None
+        except (ValueError, RecursionError):
+            raise ModelError("tool arguments exceed JSON decoder limits") from None
         if isinstance(decoded, dict):
             arguments = decoded
     elif isinstance(raw_arguments, dict):

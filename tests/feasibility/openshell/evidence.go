@@ -74,6 +74,7 @@ type deleteEvidence struct {
 }
 
 type storageEvidence struct {
+	KubeContext string   `json:"kube_context,omitempty"`
 	Status      string   `json:"status"` // pass, fail, skipped
 	Note        string   `json:"note,omitempty"`
 	Namespace   string   `json:"namespace,omitempty"`
@@ -103,6 +104,7 @@ type evidence struct {
 	Policy         *policyEvidence   `json:"policy,omitempty"`
 	Exec           *execEvidence     `json:"exec,omitempty"`
 	Delete         *deleteEvidence   `json:"delete,omitempty"`
+	Cleanup        *deleteEvidence   `json:"cleanup,omitempty"`
 	Storage        *storageEvidence  `json:"storage,omitempty"`
 	RequestIDs     requestIDEvidence `json:"request_ids"`
 	Overall        string            `json:"overall"` // pass, fail

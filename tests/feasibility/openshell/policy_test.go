@@ -245,7 +245,7 @@ network_policies:
         protocol: rest
         rules:
           - allow:
-              query: {repo: "org/*", branch: {any: [main, stable]}}
+              query: {repo: "org/*", branch: {any: [main, stable]}, on: off}
       - host: rpc.example.test
         port: 443
         protocol: json-rpc
@@ -268,7 +268,7 @@ network_policies:
 		t.Fatalf("unexpected rule: %+v", r)
 	}
 	q := r.Endpoints[0].Rules[0].Allow.Query
-	if q["repo"].Glob != "org/*" || strings.Join(q["branch"].Any, ",") != "main,stable" {
+	if q["on"].Glob != "off" || q["repo"].Glob != "org/*" || strings.Join(q["branch"].Any, ",") != "main,stable" {
 		t.Fatalf("query: %+v", q)
 	}
 	if r.Endpoints[1].JSONRPCMaxBodyBytes != 4096 || r.Endpoints[2].JSONRPCMaxBodyBytes != 8192 || r.Endpoints[2].Mcp == nil {

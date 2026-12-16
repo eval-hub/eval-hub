@@ -160,7 +160,7 @@ def load_job(path: str) -> dict:
         raise JobError(f"job file exceeds {MAX_JOB_FILE_BYTES} bytes")
     try:
         job = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise JobError(f"job file is not valid JSON: {exc}") from None
     return validate_job(normalize_job(job))
 

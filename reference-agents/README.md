@@ -8,10 +8,10 @@ evaluations** in the OpenShell Phase 1 pilot ([RHAI-152032](https://redhat.atlas
 | `agent-local-lookup` | `lookup` against the **bundled fixture** (`fixtures/lookup.json`) | Answers inventory-code questions; no network access beyond the model endpoint under test. |
 | `agent-remote-lookup` | `lookup` against an **administrator-approved remote lookup service** (`GET /lookup/{key}`) | Identical loop and scoring; requires the service's destination to be in the sandbox egress policy. |
 
-Both benchmarks share the same agent loop, the same deterministic scorer and
-the same bounded result contract, so a run proves the full path — model
-endpoint → agent loop → tool call inside the sandbox → deterministic scoring →
-bounded result — with nothing variable but the tool's transport.
+Both benchmarks share the agent loop, deterministic scorer and bounded result
+contract. The local and remote task sets use different questions and lookup
+keys. Score differences can reflect both task difficulty and transport, so
+these runs do not provide a controlled comparison of transports.
 
 **This is pilot qualification code, not a production benchmark catalog.** The
 provider registration in `catalog/reference-agent.yaml` is test-only and must
@@ -42,8 +42,9 @@ reference-agents/
    evaluation request) and delivers it with the job. See below.
 2. The agent reads the job file, runs the tasks one at a time against the model,
    calling `lookup` as instructed by the system prompt it is given.
-3. Each answer is scored by normalized exact match (NFKC, caseless, whitespace
-   and punctuation-insensitive). No model-based judgment anywhere.
+3. The scorer applies NFKC and case folding, collapses whitespace and strips
+   selected punctuation at the edges. Exact match retains internal punctuation,
+   so `HN 7QU2 1143` fails to match `HN-7QU2-1143` even after a successful lookup.
 4. stdout carries exactly one bounded JSON result document; logs go to stderr.
 
 A task earns credit only after a successful lookup of its own fixture key
@@ -59,6 +60,7 @@ The agent can recover from invalid lookup arguments. If the argument string
 is malformed JSON or decodes to a non-object, the agent uses empty arguments.
 The lookup returns `invalid_key` and counts as an attempt. A later successful
 lookup and correct answer can still earn full credit within the remaining budget.
+Exceeding the JSON decoder limits in a model response or tool arguments exits 4.
 
 ### Job file contract (`evalhub.reference-agent.job/v1`)
 
@@ -119,13 +121,14 @@ loopback tests on `127.0.0.1` or `::1`. Neither client follows redirects.
 Supply tokens as visible ASCII without spaces or trailing newlines. Invalid
 tokens exit 3 before inference. Diagnostics omit the token and exception text.
 
-For example, after provisioning the services, run the remote benchmark with
-a job like the example above and `benchmark_id` set to `agent-remote-lookup`.
+After provisioning the services, run the remote benchmark from the repository
+root with Python 3.11+ and a job like the example above. Set `benchmark_id`
+to `agent-remote-lookup`.
 
 ```sh
 export REFERENCE_AGENT_MODEL_URL=https://model.example.test/v1
 export REFERENCE_AGENT_LOOKUP_URL=https://lookup.example.test
-python -m reference_agent --job-file /meta/job.json
+PYTHONPATH=reference-agents/src python3 -m reference_agent --job-file /meta/job.json
 ```
 
 A missing remote binding, a destination override, an invalid URL or a
@@ -193,9 +196,14 @@ regression tests); run both before committing.
 
 ## The approved lookup service
 
-`python -m reference_agent.lookup_service --host 127.0.0.1 --port 8091 [--token …]`
+From the repository root, start the service with Python 3.11+. Optionally
+supply `--token` to override `LOOKUP_SERVICE_TOKEN`.
 
-serves the same fixture over HTTP (`GET /healthz`, `GET /lookup/{key}`,
+```sh
+PYTHONPATH=reference-agents/src python3 -m reference_agent.lookup_service --host 127.0.0.1 --port 8091
+```
+
+It serves the same fixture over HTTP (`GET /healthz`, `GET /lookup/{key}`,
 bare 404 JSON otherwise). A deployment used for a real `agent-remote-lookup`
 qualification run is administrator-provisioned infrastructure: its destination
 is bound by the sandbox egress policy and the project's approved onboarding
@@ -204,6 +212,8 @@ record — never by the caller, and never by this repository. Set
 TLS at the approved service endpoint for non-loopback use.
 
 ## Sandbox image
+
+Run the build and push commands from the repository root.
 
 ```sh
 image='quay.io/evalhub/reference-agent:<tag>'

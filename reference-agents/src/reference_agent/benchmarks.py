@@ -62,7 +62,7 @@ def load_fixture(path: str | Path = DEFAULT_FIXTURE) -> dict[str, Any]:
         raise ValueError(f"fixture exceeds {MAX_FIXTURE_BYTES} bytes")
     try:
         document = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise ValueError(f"fixture is not valid JSON: {exc}") from None
     validate_fixture(document)
     return document

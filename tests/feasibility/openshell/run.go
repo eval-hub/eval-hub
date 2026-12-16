@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,7 +25,7 @@ type runState struct {
 	created     bool
 	deleted     bool
 	pvcsBefore  []string
-	pvcsKnown   bool
+	storageErr  error
 }
 
 // Run executes the ordered feasibility checks and returns the evidence
@@ -61,11 +62,8 @@ func (h *harness) Run(ctx context.Context) evidence {
 	if st.sandboxName == "" {
 		st.sandboxName = shortSandboxName()
 	}
-	if h.pveLister != nil {
-		if list, err := h.pveLister(ctx); err == nil {
-			st.pvcsBefore = list
-			st.pvcsKnown = true
-		}
+	if h.list != nil {
+		st.pvcsBefore, st.storageErr = h.list(ctx, "pvc")
 	}
 
 	h.stageVersions(ctx, st)
@@ -84,21 +82,24 @@ func (h *harness) Run(ctx context.Context) evidence {
 			st.evidence.Checks = append(st.evidence.Checks, h.skip("exec", "policy verification did not pass; execution not attempted"))
 		}
 		if st.created {
-			h.stageDelete(st)
+			if h.list != nil && st.storageErr == nil {
+				ids, err := h.list(ctx, "pods")
+				if err != nil || !slices.Contains(ids, st.evidence.Sandbox.ID) {
+					st.storageErr = checkError("cannot verify sandbox ID on a pod in the selected context and namespace")
+				}
+			}
+			st.evidence.Delete = h.stageDelete(st, "delete")
+			if !st.deleted {
+				st.evidence.Cleanup = h.stageDelete(st, "cleanup")
+			}
 		} else {
 			st.evidence.Checks = append(st.evidence.Checks, h.skip("delete", "no verified sandbox identity"))
 		}
 		h.stageStorage(ctx, st)
 	}
 
-	if st.created && !st.deleted {
-		cleanupStart := time.Now()
-		// Fresh bounded context: the run context may already be cancelled or
-		// expired when the run fails; cleanup still gets its own budget.
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), h.cfg.ReadyTimeout)
-		_, _, err := h.deleteAndWaitAbsent(cleanupCtx, st)
-		cancel()
-		st.evidence.Checks = append(st.evidence.Checks, h.record("cleanup", cleanupStart, err, "best-effort delete after failure"))
+	if err := ctx.Err(); err != nil {
+		st.evidence.Checks = append(st.evidence.Checks, h.record("run", st.evidence.StartedAt, err, ""))
 	}
 	st.evidence.CompletedAt = time.Now().UTC()
 	st.evidence.Overall = overallStatus(st.evidence.Checks)

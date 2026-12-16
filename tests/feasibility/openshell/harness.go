@@ -28,6 +28,7 @@ type config struct {
 	PolicyFile      string
 	Namespace       string // sandbox namespace for the PVC absence check; empty disables it
 	Kubectl         string
+	KubeContext     string
 	Timeout         time.Duration
 	PolicyTimeout   time.Duration
 	PollInterval    time.Duration
@@ -101,11 +102,15 @@ func (h *harness) skip(name string, reason string) checkResult {
 }
 
 type harness struct {
-	cfg       config
-	gw        gatewayClient
-	pveLister func(ctx context.Context) ([]string, error)
+	cfg  config
+	gw   gatewayClient
+	list func(ctx context.Context, resource string) ([]string, error)
 }
 
 func newHarness(cfg config, gw gatewayClient) *harness {
-	return &harness{cfg: cfg, gw: gw}
+	h := &harness{cfg: cfg, gw: gw}
+	if cfg.Namespace != "" {
+		h.list = cfg.kubectlList
+	}
+	return h
 }

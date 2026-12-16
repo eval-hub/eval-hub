@@ -27,6 +27,9 @@ func clearConnectionEnv(t *testing.T) {
 		"OPENSHELL_DENIED_WORKSPACE",
 		"OPENSHELL_CA_CERT",
 		"OPENSHELL_TOKEN_FILE",
+		"OPENSHELL_SANDBOX_NAMESPACE",
+		"FEASIBILITY_POLICY_FILE",
+		"FEASIBILITY_EVIDENCE",
 	} {
 		t.Setenv(key, "")
 	}
@@ -48,7 +51,8 @@ type stubGateway struct {
 	waitErr        error
 	waitPhase      types.SandboxPhase
 	memberRole     types.WorkspaceRole
-	membersErr     error
+	listErr        error
+	listed         []*types.Sandbox
 	deniedErr      error
 	getAlwaysFound bool
 	execStdout     map[string][]byte
@@ -61,7 +65,7 @@ type stubGateway struct {
 
 	createLabels map[string]string
 	getFn        func(ctx context.Context, workspace, name string) (*types.Sandbox, error)
-	respectCtx   bool
+	afterExec    func()
 
 	createdName string
 	deleted     bool
@@ -167,6 +171,9 @@ func (s *stubGateway) SandboxConfig(context.Context, string, string) (*types.San
 
 func (s *stubGateway) Exec(ctx context.Context, workspace, name string, command []string, stdin []byte) (*types.ExecResult, error) {
 	key := strings.Join(command, " ")
+	if key == "uname -srm" && s.afterExec != nil {
+		defer s.afterExec()
+	}
 	if err, ok := s.execErr[key]; ok {
 		return nil, err
 	}
@@ -301,19 +308,12 @@ func TestVersionsUnhealthyGatewayFails(t *testing.T) {
 	}
 }
 
-func TestVersionsAdminCallerFails(t *testing.T) {
+func TestRoleNameIsOnlyEvidence(t *testing.T) {
 	stub := passingStub()
-	stub.user.Roles = []string{"openshell-admin"}
+	stub.user.Roles = []string{"non-admin"}
 	ev := runHarness(t, stub)
-	if ev.Overall != "fail" {
-		t.Fatalf("overall = %q", ev.Overall)
-	}
-	checks := checkMap(ev)
-	if checks["versions"].Status != "fail" {
-		t.Fatalf("versions should fail for an admin caller, got %q", checks["versions"].Status)
-	}
-	if !ev.Caller.AppearsAdmin {
-		t.Fatal("caller should be flagged as apparent admin")
+	if ev.Overall != "pass" || !ev.Caller.NonAdminVerified {
+		t.Fatalf("role name overrode workspace checks: %+v", ev.Checks)
 	}
 }
 
@@ -359,9 +359,6 @@ func TestWaitReadyFailureStillDeletes(t *testing.T) {
 }
 
 func (s *stubGateway) Delete(ctx context.Context, workspace, name string) (*types.DeletionResult, error) {
-	if s.respectCtx && ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
 	if s.deleteFn != nil {
 		return s.deleteFn(ctx, workspace, name)
 	}
@@ -393,6 +390,15 @@ func TestEffectivePolicyMustMatchBeforeExec(t *testing.T) {
 				t.Fatalf("unverified policy must block exec and clean up: %+v", ev.Checks)
 			}
 		})
+	}
+}
+
+func TestEffectivePolicyChangedDuringExec(t *testing.T) {
+	s := passingStub()
+	s.afterExec = func() { s.effective.PolicyHash = "changed" }
+	ev := runHarness(t, s)
+	if ev.Overall != "fail" || checkMap(ev)["exec"].Status != "fail" || ev.Policy.PolicyHash != "" || !s.deleted {
+		t.Fatalf("unverified probe policy: %+v", ev)
 	}
 }
 
@@ -501,20 +507,34 @@ func TestDeleteAbsentConfirmedPasses(t *testing.T) {
 	}
 }
 
-func TestNotFoundAfterWorkspaceAccessLost(t *testing.T) {
-	for _, stage := range []string{"before delete", "after delete"} {
+func (s *stubGateway) ListSandboxes(workspace string) (*v1.Pager[*types.Sandbox], error) {
+	return v1.NewPager("", func(_ context.Context, token string) (*v1.Page[*types.Sandbox], error) {
+		if token == "" {
+			return &v1.Page[*types.Sandbox]{NextPageToken: "next"}, nil
+		}
+		return &v1.Page[*types.Sandbox]{Items: s.listed}, s.listErr
+	}), nil
+}
+
+func TestNotFoundRequiresAuthorizedSandboxList(t *testing.T) {
+	for _, stage := range []string{"before delete", "after delete", "list denied"} {
 		t.Run(stage, func(t *testing.T) {
 			s := passingStub()
-			s.getFn = func(_ context.Context, _, name string) (*types.Sandbox, error) {
-				if stage == "after delete" && !s.deleted {
-					return &types.Sandbox{Name: name, ID: "sbx-0123456789abcdef", Labels: s.createLabels}, nil
+			if stage == "list denied" {
+				s.listErr = &types.StatusError{Code: types.ErrorPermissionDenied}
+			} else {
+				// Workspace membership is readable but the sandbox is still listed.
+				s.listed = []*types.Sandbox{{ID: "sbx-0123456789abcdef"}}
+				if stage == "before delete" {
+					s.getFn = func(context.Context, string, string) (*types.Sandbox, error) {
+						return nil, errNotFound
+					}
 				}
-				s.membersErr = &types.StatusError{Code: types.ErrorPermissionDenied}
-				return nil, errNotFound
 			}
 			ev := runHarness(t, s)
-			if ev.Overall != "fail" || ev.Delete == nil || ev.Delete.AbsenceConfirmed || checkMap(ev)["cleanup"].Status != "fail" {
-				t.Fatalf("lost access cannot prove absence: %+v", ev.Checks)
+			if ev.Overall != "fail" || ev.Delete == nil || ev.Delete.AbsenceConfirmed ||
+				ev.Cleanup == nil || ev.Cleanup.AbsenceConfirmed || checkMap(ev)["cleanup"].Status != "fail" {
+				t.Fatalf("unverified absence: %+v", ev.Checks)
 			}
 		})
 	}
@@ -530,49 +550,55 @@ func TestDeleteSandboxStillPresentFails(t *testing.T) {
 	}
 }
 
-func TestStorageOffendingPVCFails(t *testing.T) {
-	stub := passingStub()
-	cfg := fastConfig()
-	cfg.Namespace = "openshell-sandboxes"
-	calls := 0
-	h := newHarness(cfg, stub)
-	h.pveLister = func(ctx context.Context) ([]string, error) {
-		calls++
-		if calls == 1 {
-			return []string{"existing-pvc"}, nil
-		}
-		return []string{"existing-pvc", "pvc-sbx-0123456789abcdef"}, nil
-	}
-	ev := h.Run(context.Background())
-	checks := checkMap(ev)
-	if checks["storage"].Status != "fail" {
-		t.Fatalf("storage should fail with an orphaned PVC, got %q", checks["storage"].Status)
-	}
-	if ev.Storage == nil || len(ev.Storage.Offending) != 1 {
-		t.Fatalf("offending PVCs not recorded: %+v", ev.Storage)
-	}
-}
-
-func TestStorageCleanPasses(t *testing.T) {
-	stub := passingStub()
-	cfg := fastConfig()
-	cfg.Namespace = "openshell-sandboxes"
-	calls := 0
-	h := newHarness(cfg, stub)
-	h.pveLister = func(ctx context.Context) ([]string, error) {
-		calls++
-		if calls == 1 {
-			return []string{"existing-pvc"}, nil
-		}
-		return []string{"existing-pvc"}, nil
-	}
-	ev := h.Run(context.Background())
-	checks := checkMap(ev)
-	if checks["storage"].Status != "pass" {
-		t.Fatalf("storage should pass, got %q (%s)", checks["storage"].Status, checks["storage"].Detail)
-	}
-	if ev.Storage.PVCsChecked != 1 {
-		t.Fatalf("PVCsChecked wrong: %+v", ev.Storage)
+func TestStorage(t *testing.T) {
+	for _, tc := range []struct{ scenario, storage, overall string }{
+		{"clean", "pass", "pass"},
+		{"orphan", "fail", "fail"},
+		{"wrong cluster", "fail", "fail"},
+		{"retry", "pass", "fail"},
+		{"delete failed", "fail", "fail"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			scenario := tc.scenario
+			stub := passingStub()
+			cfg := fastConfig()
+			cfg.Namespace, cfg.KubeContext = "openshell-sandboxes", "pilot"
+			if scenario == "retry" || scenario == "delete failed" {
+				stub.deleteFn = func(context.Context, string, string) (*types.DeletionResult, error) {
+					if scenario == "retry" {
+						stub.deleteFn = nil
+					}
+					return nil, context.DeadlineExceeded
+				}
+			}
+			h := newHarness(cfg, stub)
+			h.list = func(_ context.Context, resource string) ([]string, error) {
+				if resource == "pods" {
+					if stub.deleted || stub.createdName == "" || scenario == "wrong cluster" {
+						return nil, nil
+					}
+					return []string{"sbx-0123456789abcdef"}, nil
+				}
+				if stub.createdName != "" && !stub.deleted {
+					t.Fatal("second PVC snapshot before confirmed deletion")
+				}
+				if stub.deleted && scenario == "orphan" {
+					return []string{"existing-pvc", "pvc-sbx-0123456789abcdef"}, nil
+				}
+				return []string{"existing-pvc"}, nil
+			}
+			ev := h.Run(t.Context())
+			if ev.Storage.Status != tc.storage || ev.Storage.KubeContext != "pilot" || ev.Overall != tc.overall {
+				t.Fatalf("storage=%+v checks=%+v", ev.Storage, ev.Checks)
+			}
+			if scenario == "orphan" && len(ev.Storage.Offending) != 1 {
+				t.Fatal("missing orphan evidence")
+			}
+			if scenario == "retry" && (ev.Delete.AbsenceConfirmed || checkMap(ev)["delete"].Status != "fail" ||
+				ev.Cleanup == nil || !ev.Cleanup.AbsenceConfirmed || ev.Cleanup.Outcome != "completed" || ev.Storage.PVCsChecked != 1) {
+				t.Fatalf("delete=%+v cleanup=%+v", ev.Delete, ev.Cleanup)
+			}
+		})
 	}
 }
 
@@ -583,6 +609,23 @@ func writeTempFile(t *testing.T, name string, contents []byte) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestMissingKubectlFailsStorage(t *testing.T) {
+	cfg := fastConfig()
+	cfg.Namespace, cfg.KubeContext, cfg.Kubectl = "ns", "pilot", t.TempDir()+"/missing"
+	ev := newHarness(cfg, passingStub()).Run(t.Context())
+	if ev.Overall != "fail" || ev.Storage.Status != "fail" || !strings.Contains(ev.Storage.Note, "kubectl") {
+		t.Fatalf("missing kubectl: %+v", ev.Checks)
+	}
+}
+
+func TestStorageRequiresContext(t *testing.T) {
+	clearConnectionEnv(t)
+	_, err := parseFlags([]string{"--endpoint", "http://gw:8080", "--workspace", "ws", "--no-auth", "--sandbox-namespace", "ns"})
+	if err == nil || !strings.Contains(err.Error(), "--kube-context") {
+		t.Fatalf("missing context: %v", err)
+	}
 }
 
 func TestParseFlagsPlaintextHTTPRequiresNoAuth(t *testing.T) {
@@ -676,9 +719,49 @@ func TestDryRunPlanNeedsNoGateway(t *testing.T) {
 
 func TestParseFlagsRequiresEndpointAndCA(t *testing.T) {
 	clearConnectionEnv(t)
-	_, err := parseFlags([]string{"--workspace", "ws"})
-	if err == nil {
-		t.Fatal("missing endpoint and ca-cert must fail")
+	_, err := parseFlags([]string{"--workspace", "ws", "--no-auth", "--ca-cert", writeTempFile(t, "ca", []byte("ca"))})
+	if err == nil || !strings.Contains(err.Error(), "--endpoint (or OPENSHELL_ENDPOINT) is required") {
+		t.Fatalf("missing endpoint: %v", err)
+	}
+	_, err = parseFlags([]string{"--workspace", "ws", "--no-auth", "--endpoint", "gw:443"})
+	if err == nil || !strings.Contains(err.Error(), "--ca-cert (or OPENSHELL_CA_CERT) is required") {
+		t.Fatalf("missing CA: %v", err)
+	}
+}
+
+func TestEmptyPort(t *testing.T) {
+	for _, endpoint := range []string{"gw:", "https://gw:", "http://gw:"} {
+		_, problems := resolveTransport(endpoint, "", true)
+		if !strings.Contains(strings.Join(problems, " "), "--endpoint") {
+			t.Errorf("missing port accepted: %s", endpoint)
+		}
+	}
+}
+
+func TestTokenFileLimit(t *testing.T) {
+	token := strings.Repeat("x", maxTokenFileBytes)
+	for _, raw := range []string{"", "  ", token + " ", token} {
+		got, err := readToken(writeTempFile(t, "token", []byte(raw)))
+		if (err == nil) != (raw == token) || err == nil && got != token {
+			t.Errorf("read %d bytes: %v", len(raw), err)
+		}
+	}
+}
+
+func TestEvidenceCannotReplaceInput(t *testing.T) {
+	clearConnectionEnv(t)
+	input := writeTempFile(t, "input", []byte("token"))
+	alias := input + ".link"
+	if err := os.Symlink(input, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--ca-cert", "--token-file", "--policy-file"} {
+		_, err := parseFlags([]string{"--endpoint", "gw:443", "--workspace", "ws", "--denied-workspace", "control",
+			"--token-file", writeTempFile(t, "token", []byte("ok")), "--ca-cert", writeTempFile(t, "ca", []byte("ca")),
+			flag, alias, "--evidence", input})
+		if err == nil || !strings.Contains(err.Error(), "--evidence") {
+			t.Errorf("accepted alias for %s: %v", flag, err)
+		}
 	}
 }
 
@@ -786,17 +869,20 @@ func TestWaitReadyFailureRecordsSandboxIdentity(t *testing.T) {
 
 func TestCleanupAfterRunContextCancelled(t *testing.T) {
 	stub := passingStub()
-	stub.respectCtx = true // delete fails when the passed context is cancelled
-	h := newHarness(fastConfig(), stub)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // the run context is already dead when the run ends
-	ev := h.Run(ctx)
-	if !stub.deleted {
-		t.Fatal("cleanup must be attempted with a fresh bounded context even when the run context is cancelled")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stub.afterExec = cancel
+	stub.deleteFn = func(cleanup context.Context, _, _ string) (*types.DeletionResult, error) {
+		if ctx.Err() != context.Canceled || cleanup.Err() != nil {
+			t.Fatalf("run=%v cleanup=%v", ctx.Err(), cleanup.Err())
+		}
+		stub.deleted = true
+		return &types.DeletionResult{Outcome: types.DeletionCompleted}, nil
 	}
+	ev := newHarness(fastConfig(), stub).Run(ctx)
 	checks := checkMap(ev)
-	if checks["delete"].Status != "pass" {
-		t.Fatalf("delete must succeed via the fresh context, got %q (%s)", checks["delete"].Status, checks["delete"].Detail)
+	if ev.Overall != "fail" || checks["run"].Detail != "cancelled" || checks["delete"].Status != "pass" || !ev.Delete.AbsenceConfirmed {
+		t.Fatalf("cancelled run with successful cleanup: %+v", ev.Checks)
 	}
 }
 
@@ -902,9 +988,6 @@ func (s *stubGateway) ListMembers(workspace string) (*v1.Pager[*types.WorkspaceM
 		case "other-ws":
 			return &v1.Page[*types.WorkspaceMember]{}, s.deniedErr
 		case "tenant-ws":
-			if s.membersErr != nil {
-				return nil, s.membersErr
-			}
 			if token == "" {
 				return &v1.Page[*types.WorkspaceMember]{NextPageToken: "next"}, nil
 			}

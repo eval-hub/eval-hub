@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,7 +9,7 @@ import (
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
 )
 
-func (h *harness) stageDelete(st *runState) {
+func (h *harness) stageDelete(st *runState, check string) *deleteEvidence {
 	start := time.Now()
 	// Fresh bounded context: the run context may already be cancelled or
 	// expired when the run fails; cleanup must not inherit that.
@@ -22,21 +21,31 @@ func (h *harness) stageDelete(st *runState) {
 	if del != nil {
 		ev.SandboxID = del.SandboxID
 	}
-	st.evidence.Delete = ev
-	st.evidence.Checks = append(st.evidence.Checks, h.record("delete", start, err, deleteDetail(del)))
+	st.evidence.Checks = append(st.evidence.Checks, h.record(check, start, err, deleteDetail(del)))
+	return ev
 }
 
-// OpenShell masks lost workspace access as sandbox NotFound. ListMembers
-// checks the same workspace permission and only sends its RPC on NextPage.
-func (h *harness) confirmWorkspaceReadable(ctx context.Context) error {
-	members, err := h.gw.ListMembers(h.cfg.Workspace)
-	if err == nil {
-		_, err = members.NextPage(ctx)
-	}
+// Get masks denial as NotFound. A named workspace ListSandboxes authorizes
+// the sandbox read itself and returns PermissionDenied to non-members.
+func (h *harness) confirmAbsent(ctx context.Context, st *runState) error {
+	pages, err := h.gw.ListSandboxes(st.cfg.Workspace)
 	if err != nil {
-		return checkError("workspace access unverified after NotFound; confirm sandbox cleanup independently")
+		return err
 	}
-	return nil
+	for {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return checkError("sandbox list unavailable; verify cleanup independently before releasing the name")
+		}
+		if page == nil {
+			return nil
+		}
+		for _, sb := range page.Items {
+			if sb.Name == st.sandboxName || sb.ID == st.evidence.Sandbox.ID {
+				return checkError("sandbox still listed after NotFound")
+			}
+		}
+	}
 }
 
 func (h *harness) deleteAndWaitAbsent(ctx context.Context, st *runState) (*types.DeletionResult, int64, error) {
@@ -46,10 +55,13 @@ func (h *harness) deleteAndWaitAbsent(ctx context.Context, st *runState) (*types
 	sb, err := h.gw.Get(ctx, h.cfg.Workspace, sandboxName)
 	if err != nil {
 		if isNotFound(err) {
-			if err := h.confirmWorkspaceReadable(ctx); err != nil {
-				return nil, 0, err
+			start := time.Now()
+			err := h.confirmAbsent(ctx, st)
+			waitMS := time.Since(start).Milliseconds()
+			if err != nil {
+				return nil, waitMS, err
 			}
-			return &types.DeletionResult{Outcome: types.DeletionAlreadyAbsent}, 0, nil
+			return &types.DeletionResult{Outcome: types.DeletionAlreadyAbsent}, waitMS, nil
 		}
 		return nil, 0, fmt.Errorf("verify ownership before delete: %w", err)
 	}
@@ -64,24 +76,20 @@ func (h *harness) deleteAndWaitAbsent(ctx context.Context, st *runState) (*types
 		return del, 0, errOwnership
 	}
 	waitStart := time.Now()
-	absentCtx, cancel := context.WithTimeout(ctx, h.cfg.ReadyTimeout)
-	defer cancel()
 	for {
-		current, getErr := h.gw.Get(absentCtx, h.cfg.Workspace, sandboxName)
+		current, getErr := h.gw.Get(ctx, h.cfg.Workspace, sandboxName)
 		if getErr != nil {
 			if isNotFound(getErr) {
-				err := h.confirmWorkspaceReadable(absentCtx)
+				err := h.confirmAbsent(ctx, st)
 				return del, time.Since(waitStart).Milliseconds(), err
 			}
-			// Transient errors on Get are not absence: only an explicit
-			// not-found proves deletion.
 			return del, time.Since(waitStart).Milliseconds(), fmt.Errorf("get after delete: %w", getErr)
 		}
 		if !st.owns(current) {
 			return del, time.Since(waitStart).Milliseconds(), errOwnership
 		}
 		select {
-		case <-absentCtx.Done():
+		case <-ctx.Done():
 			return del, time.Since(waitStart).Milliseconds(), checkError("sandbox still present after delete deadline")
 		case <-time.After(h.cfg.PollInterval):
 		}
@@ -96,45 +104,37 @@ func deleteDetail(del *types.DeletionResult) string {
 }
 
 func (h *harness) stageStorage(ctx context.Context, st *runState) {
-	if h.pveLister == nil {
-		reason := "no sandbox namespace configured (--sandbox-namespace) or PVC lister unavailable"
-		st.evidence.Storage = &storageEvidence{Status: "skipped", Note: reason, Namespace: h.cfg.Namespace}
-		st.evidence.Checks = append(st.evidence.Checks, h.skip("storage", reason))
+	storage := &storageEvidence{Namespace: h.cfg.Namespace, KubeContext: h.cfg.KubeContext}
+	st.evidence.Storage = storage
+	if h.list == nil {
+		storage.Status, storage.Note = "skipped", "no sandbox namespace configured (--sandbox-namespace)"
+		st.evidence.Checks = append(st.evidence.Checks, h.skip("storage", storage.Note))
 		return
 	}
 	start := time.Now()
-	pvcsAfter, err := h.pveLister(ctx)
-	storage := &storageEvidence{Namespace: h.cfg.Namespace}
+	var after []string
+	err := st.storageErr
+	if !st.deleted {
+		err = checkError("storage unverified: sandbox absence not confirmed")
+	} else if err == nil {
+		after, err = h.list(ctx, "pvc")
+	}
 	if err == nil {
-		storage.PVCsChecked = len(pvcsAfter)
+		storage.PVCsChecked = len(after)
 		before := setOf(st.pvcsBefore)
-		for _, name := range pvcsAfter {
+		for _, name := range after {
 			if _, seen := before[name]; seen {
 				continue
 			}
-			if strings.Contains(name, st.sandboxName) ||
-				(st.evidence.Sandbox != nil && st.evidence.Sandbox.ID != "" && strings.Contains(name, st.evidence.Sandbox.ID)) {
+			if strings.Contains(name, st.sandboxName) || strings.Contains(name, st.evidence.Sandbox.ID) {
 				storage.Offending = append(storage.Offending, name)
 			}
 		}
+		if len(storage.Offending) > 0 {
+			err = checkError("PVC(s) still present after sandbox deletion")
+		}
 	}
-	var storageErr error
-	switch {
-	case err != nil:
-		storage.Status = "fail"
-		storage.Note = fmt.Sprintf("cannot list PVCs: %v", err)
-	case !st.pvcsKnown:
-		storage.Status = "fail"
-		storage.Note = "PVC snapshot before create failed; cannot attribute remaining PVCs"
-	case len(storage.Offending) > 0:
-		storage.Status = "fail"
-		storage.Note = "PVC(s) still present after sandbox deletion"
-	default:
-		storage.Status = "pass"
-	}
-	if storage.Status == "fail" {
-		storageErr = errors.New(storage.Note)
-	}
-	st.evidence.Storage = storage
-	st.evidence.Checks = append(st.evidence.Checks, h.record("storage", start, storageErr, storage.Note))
+	check := h.record("storage", start, err, "")
+	storage.Status, storage.Note = check.Status, check.Detail
+	st.evidence.Checks = append(st.evidence.Checks, check)
 }

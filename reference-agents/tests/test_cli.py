@@ -91,6 +91,16 @@ def test_missing_job_file(tmp_path):
     assert completed.stdout == b""
 
 
+def test_excessive_json_nesting_rejected_at_startup(tmp_path):
+    nested = tmp_path / "nested.json"
+    nested.write_text("[" * 10_000 + "]" * 10_000)
+    job = write_job(tmp_path, local_job("http://127.0.0.1:9/v1"))
+    for path in (str(nested), job):
+        result = run_cli(["--job-file", path], {"REFERENCE_AGENT_FIXTURE": str(nested)})
+        assert result.returncode == 3
+        assert not result.stdout and b"Traceback" not in result.stderr
+
+
 def test_invalid_job_schema(tmp_path):
     job_file = write_job(tmp_path, {"schema": "nope"})
     completed = run_cli(["--job-file", job_file])
