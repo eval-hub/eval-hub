@@ -132,16 +132,29 @@ func (h *harness) waitForActivePolicy(ctx context.Context, sandboxName string) (
 			case types.PolicyLoadStatusFailed:
 				return last, checkError("policy revision failed to load")
 			case types.PolicyLoadStatusLoaded:
-				if status.ActiveVersion == status.Revision.Version && status.ActiveVersion >= 1 {
-					if strings.TrimSpace(status.Revision.PolicyHash) == "" {
-						return last, checkError("active policy has no hash")
-					}
-					return last, nil
+				if status.ActiveVersion == 0 || status.ActiveVersion != status.Revision.Version {
+					break
 				}
+				if strings.TrimSpace(status.Revision.PolicyHash) == "" {
+					return last, checkError("active policy has no hash")
+				}
+				// A global override can leave the sandbox revision marked Loaded.
+				effective, err := h.gw.SandboxConfig(ctx, h.cfg.Workspace, sandboxName)
+				if err != nil {
+					return last, err
+				}
+				if effective.PolicySource != types.PolicySourceSandbox ||
+					effective.PolicyVersion != status.ActiveVersion || effective.PolicyHash != status.Revision.PolicyHash {
+					return last, checkError("effective policy does not match the loaded sandbox revision")
+				}
+				return last, nil
 			}
 		}
 		select {
 		case <-ctx.Done():
+			if ctx.Err() == context.Canceled {
+				return last, ctx.Err()
+			}
 			if last != nil {
 				return last, checkError("policy did not become active before the deadline")
 			}
@@ -161,8 +174,10 @@ func (h *harness) stagePolicy(ctx context.Context, st *runState) bool {
 		st.evidence.Policy.ActiveVersion = status.ActiveVersion
 		st.evidence.Policy.RevisionVersion = status.Revision.Version
 		st.evidence.Policy.RevisionStatus = policyStatusString(status.Revision.Status)
-		st.evidence.Policy.PolicyHash = status.Revision.PolicyHash
-		st.evidence.Policy.Provenance = status.Revision.Provenance
+		if err == nil {
+			st.evidence.Policy.PolicyHash = status.Revision.PolicyHash
+			st.evidence.Policy.Provenance = status.Revision.Provenance
+		}
 	}
 	st.evidence.Checks = append(st.evidence.Checks, h.record("policy", start, err, policyDetail(status)))
 	return err == nil

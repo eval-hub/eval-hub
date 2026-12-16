@@ -8,7 +8,7 @@ import "time"
 const evidenceSchema = "evalhub.openshell-feasibility.evidence/v1"
 const harnessVersion = "0.1.0"
 const sdkVersion = "v0.1.12"
-const requestIDMode = "harness-generated correlation UUIDs; sdk-go v0.1.12 does not expose the proto request_id fields on CreateSandboxRequest/ExecSandboxRequest"
+const requestIDMode = "local correlation UUIDs only. High-level sdk-go v0.1.12 calls leave request_id unset. Request-ID qualification remains blocked."
 
 type checkResult struct {
 	Name       string `json:"name"`

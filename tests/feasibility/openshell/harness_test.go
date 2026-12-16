@@ -48,6 +48,7 @@ type stubGateway struct {
 	waitErr        error
 	waitPhase      types.SandboxPhase
 	memberRole     types.WorkspaceRole
+	membersErr     error
 	deniedErr      error
 	getAlwaysFound bool
 	execStdout     map[string][]byte
@@ -55,6 +56,8 @@ type stubGateway struct {
 	execErr        map[string]error
 	deleteFn       func(ctx context.Context, workspace, name string) (*types.DeletionResult, error)
 	policies       []*types.PolicyStatusResult
+	effective      types.SandboxConfig
+	configErr      error
 
 	createLabels map[string]string
 	getFn        func(ctx context.Context, workspace, name string) (*types.Sandbox, error)
@@ -66,6 +69,7 @@ type stubGateway struct {
 
 func healthyStub() *stubGateway {
 	return &stubGateway{
+		effective: types.SandboxConfig{PolicySource: types.PolicySourceSandbox, PolicyVersion: 1, PolicyHash: "sha256:policy"},
 		waitPhase: types.SandboxReady, memberRole: types.WorkspaceRoleUser, deniedErr: &types.StatusError{Code: types.ErrorPermissionDenied},
 		health: &types.HealthResult{Healthy: true, Version: "v0.1.12"},
 		info: &types.GatewayInfo{
@@ -155,6 +159,10 @@ func (s *stubGateway) PolicyStatus(ctx context.Context, workspace, name string) 
 		s.policies = s.policies[1:]
 	}
 	return status, nil
+}
+
+func (s *stubGateway) SandboxConfig(context.Context, string, string) (*types.SandboxConfig, error) {
+	return &s.effective, s.configErr
 }
 
 func (s *stubGateway) Exec(ctx context.Context, workspace, name string, command []string, stdin []byte) (*types.ExecResult, error) {
@@ -370,6 +378,24 @@ func TestPolicyPendingThenLoadedPasses(t *testing.T) {
 	}
 }
 
+func TestEffectivePolicyMustMatchBeforeExec(t *testing.T) {
+	for name, change := range map[string]func(*stubGateway){
+		"global override": func(s *stubGateway) { s.effective.PolicySource = types.PolicySourceGlobal },
+		"version":         func(s *stubGateway) { s.effective.PolicyVersion++ },
+		"hash":            func(s *stubGateway) { s.effective.PolicyHash = "different" },
+		"unavailable":     func(s *stubGateway) { s.configErr = context.DeadlineExceeded },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := passingStub()
+			change(s)
+			ev := runHarness(t, s)
+			if ev.Overall != "fail" || checkMap(ev)["policy"].Status != "fail" || ev.Exec != nil || !s.deleted {
+				t.Fatalf("unverified policy must block exec and clean up: %+v", ev.Checks)
+			}
+		})
+	}
+}
+
 func TestPolicyFailedFailsBeforeExec(t *testing.T) {
 	stub := healthyStub()
 	stub.policies = []*types.PolicyStatusResult{failedPolicy(1)}
@@ -472,6 +498,25 @@ func TestDeleteAbsentConfirmedPasses(t *testing.T) {
 	}
 	if ev.Delete == nil || !ev.Delete.AbsenceConfirmed {
 		t.Fatalf("absence not confirmed: %+v", ev.Delete)
+	}
+}
+
+func TestNotFoundAfterWorkspaceAccessLost(t *testing.T) {
+	for _, stage := range []string{"before delete", "after delete"} {
+		t.Run(stage, func(t *testing.T) {
+			s := passingStub()
+			s.getFn = func(_ context.Context, _, name string) (*types.Sandbox, error) {
+				if stage == "after delete" && !s.deleted {
+					return &types.Sandbox{Name: name, ID: "sbx-0123456789abcdef", Labels: s.createLabels}, nil
+				}
+				s.membersErr = &types.StatusError{Code: types.ErrorPermissionDenied}
+				return nil, errNotFound
+			}
+			ev := runHarness(t, s)
+			if ev.Overall != "fail" || ev.Delete == nil || ev.Delete.AbsenceConfirmed || checkMap(ev)["cleanup"].Status != "fail" {
+				t.Fatalf("lost access cannot prove absence: %+v", ev.Checks)
+			}
+		})
 	}
 }
 
@@ -857,6 +902,9 @@ func (s *stubGateway) ListMembers(workspace string) (*v1.Pager[*types.WorkspaceM
 		case "other-ws":
 			return &v1.Page[*types.WorkspaceMember]{}, s.deniedErr
 		case "tenant-ws":
+			if s.membersErr != nil {
+				return nil, s.membersErr
+			}
 			if token == "" {
 				return &v1.Page[*types.WorkspaceMember]{NextPageToken: "next"}, nil
 			}

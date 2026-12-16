@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	v1 "github.com/ai-openshell/sdk-go/openshell/v1"
@@ -49,9 +51,9 @@ func dryRunPlan(cfg config) map[string]any {
 		"checks": []string{
 			"versions: health, gateway info (drivers/extensions), caller identity and configured workspace checks",
 			"create: idle sandbox (sleep infinity), wait Ready (deadline " + cfg.ReadyTimeout.String() + ")",
-			"policy: wait for ActiveVersion == revision version and revision Loaded (deadline " + cfg.PolicyTimeout.String() + ")",
+			"policy: verify the loaded sandbox revision matches the effective policy source, version and hash (deadline " + cfg.PolicyTimeout.String() + ")",
 			"exec: bounded JSON round trip via cat (<=1024 B in, <=4096 B out) and uname -srm",
-			"delete: delete sandbox and poll Get until not-found (deadline " + cfg.ReadyTimeout.String() + ")",
+			"delete: delete sandbox, poll Get until not-found and confirm workspace access (deadline " + cfg.ReadyTimeout.String() + ")",
 			"storage: list PVCs before create and after delete; fail on new PVC named after the sandbox (skipped without --sandbox-namespace)",
 		},
 		"request_ids": map[string]string{"mode": requestIDMode},
@@ -135,7 +137,10 @@ func Main() int {
 		h.pveLister = kubectlPVCLister(cfg.Kubectl, cfg.Namespace)
 	}
 
-	runCtx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
+	// Interrupt the run while leaving its bounded cleanup contexts intact.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	runCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 	ev := h.Run(runCtx)
 

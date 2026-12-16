@@ -327,9 +327,12 @@ after the final policies are in place, with verified TLS, a non-admin
 workspace member and the sandbox namespace. Set `--denied-workspace` to an
 existing, separate test workspace that the caller cannot access. Verify its
 existence independently with the administrator. Require `non_admin_verified`
-to be true in the caller evidence. Require Ready, active policy
-with a nonempty hash, successful exec, deletion and storage checks. Its
-`cat` and `uname` commands do not test network access.
+to be true in the caller evidence. Require Ready, a loaded sandbox revision
+matching the effective policy version and hash, successful exec, confirmed
+deletion and storage checks. The `cat` and `uname` commands do not test network access.
+Keep RHAI-152030 qualification blocked until separate evidence confirms
+distinct create and execution `request_id` values on the wire. The harness
+records local correlation UUIDs only.
 
 Then run the two profiles sequentially on the same nodes in the same workspace.
 Keep each sandbox available until its live evidence is collected. Compare

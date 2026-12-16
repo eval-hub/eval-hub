@@ -145,6 +145,12 @@ func mapL7Criteria(in nativeL7Criteria) (types.L7Allow, error) {
 }
 
 func mapEndpoint(ep nativeNetworkPolicyEndpoint) (*types.PolicyNetworkEndpoint, error) {
+	// Match OpenShell's native parser before hashing. The list takes precedence.
+	if len(ep.Ports) > 0 {
+		ep.Port = ep.Ports[0]
+	} else if ep.Port != 0 {
+		ep.Ports = []uint32{ep.Port}
+	}
 	out := &types.PolicyNetworkEndpoint{
 		Host:                         ep.Host,
 		CredentialSigning:            ep.CredentialSigning,

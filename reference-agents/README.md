@@ -51,8 +51,14 @@ and a matching final answer. A correct direct answer earns zero.
 `tool_use_rate` counts tasks with an attempted lookup, including failed attempts.
 The run permits at most 16 calls across all tasks. An over-budget batch fails
 before any call in the batch runs. The Linux sandbox CLI enforces a 300-second
-wall-clock deadline. A malformed assistant response, budget violation or
-deadline exits 4 with empty stdout. A valid but incorrect answer completes normally.
+wall-clock deadline. A missing assistant message, malformed tool-call
+structure, budget violation or deadline exits 4 with empty stdout.
+A valid but incorrect answer completes normally.
+
+The agent can recover from invalid lookup arguments. If the argument string
+is malformed JSON or decodes to a non-object, the agent uses empty arguments.
+The lookup returns `invalid_key` and counts as an attempt. A later successful
+lookup and correct answer can still earn full credit within the remaining budget.
 
 ### Job file contract (`evalhub.reference-agent.job/v1`)
 

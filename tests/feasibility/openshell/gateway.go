@@ -26,6 +26,7 @@ type gatewayClient interface {
 	WaitReady(ctx context.Context, workspace, name string, pollInterval time.Duration) (*types.Sandbox, error)
 	Get(ctx context.Context, workspace, name string) (*types.Sandbox, error)
 	PolicyStatus(ctx context.Context, workspace, name string) (*types.PolicyStatusResult, error)
+	SandboxConfig(ctx context.Context, workspace, name string) (*types.SandboxConfig, error)
 	Exec(ctx context.Context, workspace, name string, command []string, stdin []byte) (*types.ExecResult, error)
 	Delete(ctx context.Context, workspace, name string) (*types.DeletionResult, error)
 }
@@ -73,6 +74,10 @@ func (g *sdkGateway) Get(ctx context.Context, workspace, name string) (*types.Sa
 
 func (g *sdkGateway) PolicyStatus(ctx context.Context, workspace, name string) (*types.PolicyStatusResult, error) {
 	return g.client.Policy().GetStatus(ctx, workspace, name)
+}
+
+func (g *sdkGateway) SandboxConfig(ctx context.Context, workspace, name string) (*types.SandboxConfig, error) {
+	return g.client.Config().GetSandbox(ctx, workspace, name)
 }
 
 func (g *sdkGateway) Exec(ctx context.Context, workspace, name string, command []string, stdin []byte) (*types.ExecResult, error) {

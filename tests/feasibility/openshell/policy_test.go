@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -211,6 +212,24 @@ func TestRejectDuplicatePolicyKeys(t *testing.T) {
 				t.Fatal("duplicate key accepted")
 			}
 		})
+	}
+}
+
+func TestNativeEndpointPorts(t *testing.T) {
+	for _, tc := range []struct {
+		input nativeNetworkPolicyEndpoint
+		port  uint32
+		ports []uint32
+	}{
+		{nativeNetworkPolicyEndpoint{Port: 443}, 443, []uint32{443}},
+		{nativeNetworkPolicyEndpoint{Ports: []uint32{443}}, 443, []uint32{443}},
+		{nativeNetworkPolicyEndpoint{Port: 80, Ports: []uint32{443, 8443}}, 443, []uint32{443, 8443}},
+		{nativeNetworkPolicyEndpoint{}, 0, nil},
+	} {
+		got, err := mapEndpoint(tc.input)
+		if err != nil || got.Port != tc.port || !slices.Equal(got.Ports, tc.ports) {
+			t.Errorf("mapEndpoint(%+v) = %+v, %v", tc.input, got, err)
+		}
 	}
 }
 

@@ -14,25 +14,27 @@ installation before any agent evaluation is admitted ([RHAI-152030](https://redh
    `Ready`.
 3. **policy-active verification** — polls `Policy.GetStatus` until the active
    revision equals the loaded revision (`active_version == revision_version >= 1`
-   and `status == Loaded`) with a nonempty hash. A missing hash or failed revision aborts before
-   execution. The gateway-reported effective policy hash and provenance are
-   recorded; policy contents are never logged.
+   and `status == Loaded`) with a nonempty hash. Before execution,
+   `Config.GetSandbox` must report a sandbox policy with the same version
+   and hash. A global override, mismatch or failed read blocks execution.
+   Evidence includes the verified hash and provenance. Policy contents stay private.
 4. **bounded JSON exec in/out** — a `cat` round trip of a ≤ 1024-byte JSON
    document with a random nonce (stdout must be valid JSON echoing the exact
    document, exit 0), plus `uname -srm` for the node kernel. Each command
    streams stdout and stderr with separate 4096-byte limits. Exceeding either
    limit cancels the stream and fails the check.
 5. **delete + absence/storage check** — deletes the sandbox, polls `Get`
-   until the gateway reports not-found, and — when `--sandbox-namespace` is
-   set — lists PVCs before create and after delete to catch orphaned storage
-   (fail on any new PVC named after the sandbox or its ID).
+   until the gateway reports not-found and confirms workspace access.
+   With `--sandbox-namespace`, it compares PVCs before creation and after
+   deletion and fails on any new PVC named after the sandbox or its ID.
 
-Every run records **two distinct request IDs** (`create` and `exec`) in the
-evidence file. Note the pinned SDK limitation, also recorded in evidence:
-
-> sdk-go v0.1.12 does not expose the proto `request_id` fields on
-> `CreateSandboxRequest`/`ExecSandboxRequest`, so these are harness-side
-> correlation UUIDs, not gateway-observed request IDs.
+**Qualification blocker for RHAI-152030.** The generated v0.1.12 bindings
+expose `request_id` on both `CreateSandboxRequest` and `ExecSandboxRequest`.
+The high-level SDK methods used here leave both fields empty. The harness
+uses the two local UUIDs for the sandbox ownership label and the JSON echo
+nonce. Even with `overall: pass` and `request_ids.distinct: true`, keep
+qualification blocked until separate evidence shows distinct IDs on the
+outgoing create and execution requests.
 
 **Kind is a development inner loop, not the evidence source** — see
 `k8s-tests`' OpenShell notes. SCC/PSA, OVN-Kubernetes `AdminNetworkPolicy` /
@@ -140,11 +142,13 @@ sandbox ID and run marker. The pinned SDK deletes by name without an atomic
 ID precondition. Reserve a unique name until cleanup completes and never
 reuse it concurrently. A failed deletion or ownership check blocks qualification.
 
+SIGINT and SIGTERM cancel the run and allow bounded cleanup to finish.
+OpenShell can return `NotFound` after a caller loses workspace access.
+If the follow-up workspace read fails, keep the name reserved and have
+an administrator verify cleanup independently.
+
 ## Known limitations
 
-- **request_id**: not settable via sdk-go v0.1.12 (see above). Durable
-  at-most-once admission via `request_id` therefore cannot be demonstrated by
-  this harness; the correlation UUIDs are for log/evidence stitching only.
 - **Storage check needs kubectl** and a namespace name; without them it is
   recorded as `skipped` (it fails the run if the PVC listing breaks midway
   or orphaned PVCs are found).

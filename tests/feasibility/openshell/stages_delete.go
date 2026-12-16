@@ -26,10 +26,19 @@ func (h *harness) stageDelete(st *runState) {
 	st.evidence.Checks = append(st.evidence.Checks, h.record("delete", start, err, deleteDetail(del)))
 }
 
-// deleteAndWaitAbsent deletes the sandbox and polls Get until the gateway
-// reports not-found. Only Completed and AlreadyAbsent establish completion;
-// Accepted means the gateway queued the deletion and absence must be observed
-// via Get, which is what this does.
+// OpenShell masks lost workspace access as sandbox NotFound. ListMembers
+// checks the same workspace permission and only sends its RPC on NextPage.
+func (h *harness) confirmWorkspaceReadable(ctx context.Context) error {
+	members, err := h.gw.ListMembers(h.cfg.Workspace)
+	if err == nil {
+		_, err = members.NextPage(ctx)
+	}
+	if err != nil {
+		return checkError("workspace access unverified after NotFound; confirm sandbox cleanup independently")
+	}
+	return nil
+}
+
 func (h *harness) deleteAndWaitAbsent(ctx context.Context, st *runState) (*types.DeletionResult, int64, error) {
 	// SDK Delete is name-scoped. Recheck the ID and marker on every
 	// attempt, including retries after a lost response.
@@ -37,6 +46,9 @@ func (h *harness) deleteAndWaitAbsent(ctx context.Context, st *runState) (*types
 	sb, err := h.gw.Get(ctx, h.cfg.Workspace, sandboxName)
 	if err != nil {
 		if isNotFound(err) {
+			if err := h.confirmWorkspaceReadable(ctx); err != nil {
+				return nil, 0, err
+			}
 			return &types.DeletionResult{Outcome: types.DeletionAlreadyAbsent}, 0, nil
 		}
 		return nil, 0, fmt.Errorf("verify ownership before delete: %w", err)
@@ -58,7 +70,8 @@ func (h *harness) deleteAndWaitAbsent(ctx context.Context, st *runState) (*types
 		current, getErr := h.gw.Get(absentCtx, h.cfg.Workspace, sandboxName)
 		if getErr != nil {
 			if isNotFound(getErr) {
-				return del, time.Since(waitStart).Milliseconds(), nil
+				err := h.confirmWorkspaceReadable(absentCtx)
+				return del, time.Since(waitStart).Milliseconds(), err
 			}
 			// Transient errors on Get are not absence: only an explicit
 			// not-found proves deletion.
