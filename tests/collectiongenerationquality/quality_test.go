@@ -305,7 +305,7 @@ func (r *qualityRun) attempt(ctx context.Context, number int) (report attemptRep
 		return report, err
 	}
 	report.Score = &score
-	if err := r.client.verifyProposal(ctx, r.request, id, collection, score); err != nil {
+	if err := r.client.verifyProposal(ctx, r.request, id, collection, r.catalog); err != nil {
 		return report, err
 	}
 	if score.OverallPercentage == nil {

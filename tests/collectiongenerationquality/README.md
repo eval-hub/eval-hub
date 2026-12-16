@@ -50,9 +50,12 @@ number of failed or unscorable attempts.
 A failed REST or scoring contract fails the job. Numeric quality scores are
 reported for comparison and have no pass floor.
 
-Validity averages five component fractions. Supplied primary metrics must be
-advertised. Supplied thresholds must be numbers in `[0, 1]`, inclusive.
-Omitted metrics or thresholds carry no penalty. Relevance averages the best
+Validity averages five component fractions. Each benchmark's primary metric
+must be supplied and advertised to earn credit. Each benchmark threshold and
+the collection threshold must be supplied and numeric within `[0, 1]`,
+inclusive. An explicit zero passes. Each omitted value scores zero for its
+check. The REST schema permits these omissions, so they lower the reported
+Validity score. Relevance averages the best
 capability rating for every selected entry. Coverage weights each capability's
 highest rating and multiplies by the fraction of selected entries with positive
 support. Overall is the mean of Validity, Relevance, and Coverage in percent.

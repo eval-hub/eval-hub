@@ -149,11 +149,9 @@ func allNonempty(values []string, valid func(string) bool) bool {
 }
 
 func checkThreshold(checks *validityChecks, failures *[]string, field string, criteria *passCriteria) {
-	if criteria == nil || len(criteria.Threshold) == 0 {
-		return
-	}
 	var value *float64
-	valid := json.Unmarshal(criteria.Threshold, &value) == nil && value != nil && 0 <= *value && *value <= 1
+	valid := criteria != nil && json.Unmarshal(criteria.Threshold, &value) == nil &&
+		value != nil && 0 <= *value && *value <= 1
 	checks.check(valid, failures, field)
 }
 
@@ -174,9 +172,8 @@ func scoreValidity(p proposal, catalog map[benchmarkKey][]string) proposalScore 
 		advertised, found := catalog[benchmarkKey{ProviderID: benchmark.ProviderID, BenchmarkID: benchmark.ID}]
 		path := fmt.Sprintf("benchmarks[%d]", i)
 		identities.check(found, failures, path+" provider/benchmark ID")
-		if benchmark.PrimaryScore != nil {
-			metrics.check(found && slices.Contains(advertised, benchmark.PrimaryScore.Metric), failures, path+".primary_score.metric")
-		}
+		metricIsAdvertised := found && benchmark.PrimaryScore != nil && slices.Contains(advertised, benchmark.PrimaryScore.Metric)
+		metrics.check(metricIsAdvertised, failures, path+".primary_score.metric")
 		checkThreshold(&thresholds, failures, path+".pass_criteria.threshold", benchmark.PassCriteria)
 	}
 	metadataScore, selectionScore, idsScore, metricsScore, thresholdScore := metadata.score(), selection.score(), identities.score(), metrics.score(), thresholds.score()

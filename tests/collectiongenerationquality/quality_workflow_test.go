@@ -16,6 +16,7 @@ import (
 
 func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
 	const fixtureName, tenant = "Quality fixture collection", "fixture-tenant"
+	defaultThreshold := float32(0.75)
 	var created, cleanedUp atomic.Int64
 	providerBenchmarks := map[string]string{
 		"deepeval": "summarization", "lm_evaluation_harness": "ifeval", "ruler": "qa-squad",
@@ -41,6 +42,8 @@ func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
 				Resource: api.Resource{ID: provider},
 				ProviderConfig: api.ProviderConfig{Benchmarks: []api.BenchmarkResource{{
 					ID: providerBenchmarks[provider], Metrics: []string{"inst_level_strict_acc"},
+					PrimaryScore: &api.PrimaryScore{Metric: "inst_level_strict_acc"},
+					PassCriteria: &api.PassCriteria{Threshold: &defaultThreshold},
 				}}},
 			})
 		case req.Method == http.MethodPost && path == generationPath:
@@ -71,7 +74,6 @@ func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
 						Name: fixtureName, Domains: []string{"instruction_and_output_reliability"}, Tags: []string{"formatting"},
 						Benchmarks: []api.CollectionBenchmarkConfig{{
 							Ref: api.Ref{ID: "ifeval"}, ProviderID: "lm_evaluation_harness",
-							PrimaryScore: &api.PrimaryScore{Metric: "inst_level_strict_acc"},
 						}},
 					},
 				},
@@ -134,4 +136,6 @@ func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
 		t.Fatalf("unexpected summary: %+v", report)
 	}
 	assertScore(t, "coverage mean", &coverage.Mean, 0.25)
+	validity := report.Scores["validity"]
+	assertScore(t, "validity mean with omitted metrics and thresholds", &validity.Mean, 0.6)
 }

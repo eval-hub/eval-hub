@@ -168,7 +168,7 @@ func (c fvtClient) generate(ctx context.Context, request api.CollectionGeneratio
 	return collection, id, nil
 }
 
-func (c fvtClient) verifyProposal(ctx context.Context, request api.CollectionGenerationRequest, id string, raw json.RawMessage, score proposalScore) error {
+func (c fvtClient) verifyProposal(ctx context.Context, request api.CollectionGenerationRequest, id string, raw json.RawMessage, catalog map[benchmarkKey][]string) error {
 	validator, err := validation.NewValidator()
 	if err != nil {
 		return err
@@ -184,8 +184,15 @@ func (c fvtClient) verifyProposal(ctx context.Context, request api.CollectionGen
 		(collection.Category == "" && len(collection.Domains) == 0) {
 		return errors.New("generation proposal failed the expected name, selection size, or classification contract")
 	}
-	if score.ValidityComponents["catalog_ids"] != 1 || score.ValidityComponents["primary_metrics"] != 1 {
-		return fmt.Errorf("proposal selected an unknown benchmark or metric: %v", score.ValidityFailures)
+	for _, benchmark := range collection.Benchmarks {
+		key := benchmarkKey{ProviderID: benchmark.ProviderID, BenchmarkID: benchmark.ID}
+		metrics, found := catalog[key]
+		if !found {
+			return fmt.Errorf("proposal selected unknown benchmark %s/%s", key.ProviderID, key.BenchmarkID)
+		}
+		if benchmark.PrimaryScore != nil && !slices.Contains(metrics, benchmark.PrimaryScore.Metric) {
+			return fmt.Errorf("proposal selected unadvertised metric %q for %s/%s", benchmark.PrimaryScore.Metric, key.ProviderID, key.BenchmarkID)
+		}
 	}
 	query := url.Values{"scope": {"tenant"}, "name": {collection.Name}, "limit": {"1"}}
 	body, _, err := c.request(ctx, http.MethodGet, evaluationsPath+"/collections?"+query.Encode(), nil, http.StatusOK)

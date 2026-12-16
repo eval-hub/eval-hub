@@ -60,11 +60,16 @@ func TestScoreWorkedSelections(t *testing.T) {
 	profile, ratings := loadPilotFixtures(t)
 	raw := json.RawMessage(`{
 		"domains":["grounded_document_understanding"],"tags":["customer-support"],"benchmark_count":4,
+		"pass_criteria":{"threshold":0.74},
 		"benchmarks":[
-			{"provider_id":"deepeval","id":"summarization"},
-			{"provider_id":"ruler","id":"qa-squad"},
-			{"provider_id":"ruler","id":"qa-hotpotqa"},
-			{"provider_id":"lm_evaluation_harness","id":"ifeval"}
+			{"provider_id":"deepeval","id":"summarization",
+			"primary_score":{"metric":"summarization_score"},"pass_criteria":{"threshold":1.0}},
+			{"provider_id":"ruler","id":"qa-squad",
+			"primary_score":{"metric":"qa_1.overall"},"pass_criteria":{"threshold":0.60}},
+			{"provider_id":"ruler","id":"qa-hotpotqa",
+			"primary_score":{"metric":"qa_2.overall"},"pass_criteria":{"threshold":0.60}},
+			{"provider_id":"lm_evaluation_harness","id":"ifeval",
+			"primary_score":{"metric":"inst_level_strict_acc"},"pass_criteria":{"threshold":0.0}}
 		]
 	}`)
 	index := map[benchmarkKey][]string{
@@ -110,7 +115,7 @@ func TestScoreWeightedCoverageAndUnratedBenchmarks(t *testing.T) {
 	}
 }
 
-func TestScoreValidityOptionalAndInvalidFields(t *testing.T) {
+func TestScoreValidityDeductsForOmittedAndInvalidFields(t *testing.T) {
 	profile, ratings := loadPilotFixtures(t)
 	key := benchmarkKey{ProviderID: "lm_evaluation_harness", BenchmarkID: "ifeval"}
 	index := map[benchmarkKey][]string{key: {"inst_level_strict_acc"}}
@@ -119,9 +124,11 @@ func TestScoreValidityOptionalAndInvalidFields(t *testing.T) {
 		"pass_criteria":{"threshold":0},
 		"benchmarks":[
 			{"provider_id":"lm_evaluation_harness","id":"ifeval",
-			"primary_score":{"metric":"unknown"},"pass_criteria":{"threshold":"1"}},
+			"primary_score":{"metric":"inst_level_strict_acc"},"pass_criteria":{"threshold":"1"}},
 			{"provider_id":"wrong_provider","id":"ifeval","pass_criteria":{"threshold":null}},
-			{"provider_id":"lm_evaluation_harness","id":"ifeval","pass_criteria":{"threshold":1.01}}
+			{"provider_id":"lm_evaluation_harness","id":"ifeval",
+			"primary_score":{"metric":"unknown"},"pass_criteria":{"threshold":1.01}},
+			{"provider_id":"lm_evaluation_harness","id":"ifeval"}
 		]
 	}`)
 	score, err := scoreProposal(raw, profile, index, ratings)
@@ -129,13 +136,13 @@ func TestScoreValidityOptionalAndInvalidFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]float64{
-		"metadata": 0.5, "benchmark_selection": 0.5, "catalog_ids": 2.0 / 3, "primary_metrics": 0, "thresholds": 0.25,
+		"metadata": 0.5, "benchmark_selection": 0.5, "catalog_ids": 0.75, "primary_metrics": 0.25, "thresholds": 0.2,
 	}
 	for name, value := range want {
 		observed := score.ValidityComponents[name]
 		assertScore(t, name, &observed, value)
 	}
-	assertScore(t, "validity", &score.Validity, (0.5+0.5+2.0/3+0.25)/5)
+	assertScore(t, "validity", &score.Validity, 0.44)
 }
 
 func assertScore(t *testing.T, name string, actual *float64, want float64) {
