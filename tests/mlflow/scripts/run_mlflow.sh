@@ -197,8 +197,10 @@ wait_for_server() {
     # Readiness is polled every 0.1s: the server is usually healthy within a few
     # hundred milliseconds of `mlflow server` starting, and a 0.5s poll added
     # ~0.25s to every case of the version matrix. The attempt budget keeps the
-    # overall limit at ~20 seconds.
-    local max_attempts=200
+    # overall limit at ~60 seconds; cold installs (notably 3.18.x on a loaded CI
+    # runner with the whole version matrix starting in parallel) can take well
+    # over 20 seconds to come up.
+    local max_attempts=600
     local attempt=0
     local server_url="http://$HOST:$PORT"
 
@@ -240,7 +242,7 @@ wait_for_server() {
         sleep 0.1
     done
 
-    echo -e "${RED}❌ Timeout: Server did not become ready within 20 seconds${NC}"
+    echo -e "${RED}❌ Timeout: Server did not become ready within 60 seconds${NC}"
     echo -e "${YELLOW}⚠️  Server process (PID: $MLFLOW_PID) may still be starting...${NC}"
     show_log_tail
     return 1

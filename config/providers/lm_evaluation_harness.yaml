@@ -2051,41 +2051,6 @@ benchmarks:
       meaning: Random baseline for 4-choice questions
     - range: 0.25-1.0
       meaning: Meets default pass threshold (0.25 or above)
-- id: scrolls_qasper
-  name: Long-document comprehension (SCROLLS)
-  description: Question answering over lengthy scientific documents from the SCROLLS suite.
-  category: reading_comprehension
-  domains: [grounded_document_understanding]
-  tasks: [full_document_qa]
-  modalities: [text]
-  metadata:
-    schema_version: 1
-    evaluation_targets: [model]
-    tokenizer:
-      required: true
-      source: model_name
-  metrics:
-  - mc1
-  - mc2
-  - bleu
-  - rouge
-  num_few_shot: 0
-  dataset_size: 3000
-  tags:
-  - reading_comprehension
-  - lm_eval
-  primary_score:
-    metric: rouge
-    lower_is_better: false
-  pass_criteria:
-    threshold: 0.1
-  agent:
-    result_interpretation: Rouge; higher is better.
-    score_ranges:
-    - range: 0.0-0.1
-      meaning: Below default pass threshold
-    - range: 0.1-1.0
-      meaning: Meets default pass threshold (0.1 or above)
 - id: AraDiCE_ArabicMMLU_high_social-science_economics_egy
   name: Economics knowledge (high school, Egyptian)
   description: High school-level economics understanding in Egyptian Arabic.

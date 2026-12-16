@@ -217,7 +217,7 @@ This file guides every agent harness used on the repository (Cline, Codex CLI, C
 make -s assisted-by-trailer        # prints the trailer for the harness running the command
 ```
 
-For example `Assisted-by: DeepSeek-V4.1-Flash-1017 (Cline)` from Cline, or `Assisted-by: gpt-6.1-sol (Codex CLI)` from Codex CLI.
+For example `Assisted-by: Muse-Spark-Open-816B-A42B-NVFP4 (Cline)` from Cline, or `Assisted-by: gpt-6.1-sol (Codex CLI)` from Codex CLI.
 
 `scripts/assisted-by-trailer.sh` resolves the harness first, then reads that harness's model: `AI_MODEL` (any harness), else the harness environment (`CLINE_MODEL`, `CODEX_MODEL`, `CLAUDE_MODEL`, `ANTHROPIC_MODEL`, `OPENAI_MODEL`, `GEMINI_MODEL`, `CURSOR_MODEL`), else that harness's metadata (Cline `~/.cline/data`, Codex CLI `~/.codex/config.toml`, Claude Code `~/.claude/settings.json`). The harness name comes from `AI_HARNESS` or the harness environment (`CLINE_ACTIVE`, `CODEX_HOME`, `CLAUDECODE`, `CURSOR_*`, `COPILOT_AGENT`); when several harnesses are installed and none is hinted, it refuses to guess and asks for `AI_HARNESS`. It prints the last path segment of the model id by default (pass `--keep-prefix` to the script for the full routing id) and exits non-zero when either value cannot be determined — only then set `AI_MODEL='<full model name>'` (and `AI_HARNESS='<harness>'`) or ask the author. Add the printed line verbatim.
 

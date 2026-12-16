@@ -141,7 +141,7 @@ func discoverManagedDeploymentNamespaces(ctx context.Context, kube kubernetes.In
 
 func supportedCuratedAdapter(adapterID string) bool {
 	switch adapterID {
-	case "inspect", "lm-evaluation-harness", "lighteval", "ruler", "ifbench", "followbench":
+	case "inspect", "lm-evaluation-harness", "lighteval", "ruler", "ifbench", "followbench", "ibm-clear":
 		return true
 	default:
 		return false

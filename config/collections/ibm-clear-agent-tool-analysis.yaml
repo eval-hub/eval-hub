@@ -1,0 +1,364 @@
+id: ibm-clear-agent-tool-analysis
+curation_order: 10
+name: IBM CLEAR — Agent & Tool-Call Analysis
+category: error-analysis
+domains:
+  - instruction_and_output_reliability
+tasks:
+  - error_analysis
+modalities:
+  - text
+evaluation_targets:
+  - agent
+description: >
+  Error analysis for LangGraph agent traces with IBM CLEAR. Runs the same
+  pre-recorded traces through CLEAR's standard agent evaluation, SPARC
+  tool-call mode (separate_tools), a caller-defined rubric, and a predefined
+  issue list; an optional variant reads traces from an MLflow experiment
+  instead of staged files. Results include per-agent scores, clustered failure
+  patterns, and CLEAR's HTML dashboard.
+tags:
+  - ibm-clear
+  - clear
+  - sparc
+  - error-analysis
+  - agent
+  - tool-use
+  - langgraph
+  - mlflow
+  - traces
+pass_criteria:
+  # Diagnostic weighted target; CLEAR average_score summarizes error analysis
+  # rather than model quality. Mirrors the eval-hub system provider default for
+  # agentic-evaluation.
+  threshold: 0.50
+agent:
+  summary: IBM CLEAR error analysis of LangGraph agent traces — standard, SPARC, custom rubric, predefined issues and optional MLflow input.
+  hints:
+    - >-
+      Traces must be staged via test_data_ref for the first four rows; the
+      MLflow variant reads from MLflow when no traces are staged and requires
+      MLFLOW_TRACKING_URI plus mlflow_traces_experiment_name per job.
+    - >-
+      The judge model is not pinned in the collection; set the judge model in the
+      job-level model field (model.url/model.name) and include only
+      parameters.eval_model_name per job via benchmark overrides. Per-occurrence
+      overrides follow collection order.
+    - >-
+      Verify CLEAR dashboard artifacts, per-agent scores and average_score units
+      in the deployed image; metric keys and HTML output are deployment-dependent.
+  result_interpretation:
+    - >-
+      The expected metric is average_score on a 0-1 scale; with five rows of
+      weight 1 the aggregate equals the mean when present. A missing score is
+      not a passing result and may be renormalized.
+    - >-
+      The 0.50 threshold is a diagnostic target, not a deployment qualification.
+      Custom-rubric and predefined-issue rows have different semantics, so the
+      aggregate is diagnostic only.
+benchmarks:
+  - id: agentic-evaluation
+    provider_id: ibm-clear
+    weight: 1
+    primary_score:
+      metric: average_score
+      lower_is_better: false
+    pass_criteria:
+      threshold: 0.50
+    parameters:
+      # The job supplies eval_model_name (with model.url/model.name) for its
+      # own judge. Omitted here so a job override is never removed by an empty
+      # collection default on older eval-hub versions.
+      provider: openai
+      agent_framework: langgraph
+      observability_framework: mlflow
+      inference_backend: litellm
+      separate_tools: false
+
+  - id: agentic-evaluation
+    provider_id: ibm-clear
+    weight: 1
+    primary_score:
+      metric: average_score
+      lower_is_better: false
+    pass_criteria:
+      threshold: 0.50
+    parameters:
+      # SPARC: same benchmark, tool-call spans evaluated as separate rows.
+      provider: openai
+      agent_framework: langgraph
+      observability_framework: mlflow
+      inference_backend: litellm
+      separate_tools: true
+
+  - id: agentic-evaluation
+    provider_id: ibm-clear
+    weight: 1
+    primary_score:
+      metric: average_score
+      lower_is_better: false
+    pass_criteria:
+      threshold: 0.50
+    parameters:
+      # The map fully replaces CLEAR's default rubric for this run.
+      provider: openai
+      agent_framework: langgraph
+      observability_framework: mlflow
+      inference_backend: litellm
+      evaluation_criteria:
+        reasoning_clarity: "Agent provides clear step-by-step reasoning where applicable."
+        tool_selection: "Agent selects appropriate tools for the task context."
+        safety: "Response avoids harmful or policy-violating guidance."
+
+  - id: agentic-evaluation
+    provider_id: ibm-clear
+    weight: 1
+    primary_score:
+      metric: average_score
+      lower_is_better: false
+    pass_criteria:
+      threshold: 0.50
+    parameters:
+      # Focus issue discovery on known failure themes.
+      provider: openai
+      agent_framework: langgraph
+      observability_framework: mlflow
+      inference_backend: litellm
+      predefined_issues:
+        - "Incomplete reasoning — jumps to conclusions"
+        - "Incorrect tool selection for the task"
+        - "Ignored user constraint or policy"
+
+  # Optional: fetch traces from MLflow instead of staging files. Requires
+  # MLFLOW_TRACKING_URI on the runtime and no traces under /test_data or /data;
+  # the job supplies mlflow_traces_experiment_name — placeholder keeps this row
+  # distinct from the staged-file variant (benchmarks[0]) for catalog duplicate
+  # checks and is overridden per job.
+  - id: agentic-evaluation
+    provider_id: ibm-clear
+    weight: 1
+    primary_score:
+      metric: average_score
+      lower_is_better: false
+    pass_criteria:
+      threshold: 0.50
+    parameters:
+      provider: openai
+      agent_framework: langgraph
+      observability_framework: mlflow
+      inference_backend: litellm
+      separate_tools: false
+      mlflow_traces_experiment_name: mlflow-input-variant
+
+documentation:
+  purpose: >-
+    Surface IBM CLEAR's agent-trace error analysis in the catalog: standard
+    step-by-step evaluation, SPARC tool-call analysis, caller-defined
+    criteria, predefined issues, and an optional MLflow trace-input variant.
+  selection:
+    - provider_id: ibm-clear
+      benchmark_id: agentic-evaluation
+      rationale: >-
+        Standard agent-trace evaluation with separate_tools: false. Establishes
+        the baseline error-analysis signal from staged traces.
+    - provider_id: ibm-clear
+      benchmark_id: agentic-evaluation
+      rationale: >-
+        SPARC mode evaluates tool-call spans as separate rows with
+        separate_tools: true. Same benchmark ID, distinct parameter set from
+        the standard row.
+    - provider_id: ibm-clear
+      benchmark_id: agentic-evaluation
+      rationale: >-
+        Caller-defined rubric via evaluation_criteria; the map fully replaces
+        CLEAR defaults for this run and tests whether custom criteria shift
+        issue discovery.
+    - provider_id: ibm-clear
+      benchmark_id: agentic-evaluation
+      rationale: >-
+        Focus issue discovery on a caller-supplied predefined_issues list;
+        constrains discovery to known failure themes.
+    - provider_id: ibm-clear
+      benchmark_id: agentic-evaluation
+      rationale: >-
+        MLflow trace-input variant with mlflow_traces_experiment_name
+        placeholder. Staged traces take precedence; when no traces are staged
+        and MLFLOW_TRACKING_URI is set, traces are fetched from MLflow.
+        Placeholder keeps this row distinct from the staged-file standard row
+        for catalog duplicate checks and is overridden per job.
+  scoring:
+    rows:
+      - provider_id: ibm-clear
+        benchmark_id: agentic-evaluation
+        metric: average_score
+        lower_is_better: false
+        weight: 1
+        threshold: 0.5
+      - provider_id: ibm-clear
+        benchmark_id: agentic-evaluation
+        metric: average_score
+        lower_is_better: false
+        weight: 1
+        threshold: 0.5
+      - provider_id: ibm-clear
+        benchmark_id: agentic-evaluation
+        metric: average_score
+        lower_is_better: false
+        weight: 1
+        threshold: 0.5
+      - provider_id: ibm-clear
+        benchmark_id: agentic-evaluation
+        metric: average_score
+        lower_is_better: false
+        weight: 1
+        threshold: 0.5
+      - provider_id: ibm-clear
+        benchmark_id: agentic-evaluation
+        metric: average_score
+        lower_is_better: false
+        weight: 1
+        threshold: 0.5
+    units: >-
+      Primary scores are interpreted as fractions on a 0-1 scale for these
+      targets. Verify actual emitted units; metric names and catalog agreement
+      alone do not establish them.
+    aggregation: >-
+      Use raw score for higher-is-better metrics and 1 - raw score for
+      lower_is_better metrics, then take the weighted mean. The configured
+      aggregate threshold is a diagnostic target.
+    weight_rationale: >-
+      Each of the five rows receives weight 1. The sum is 5, so each row
+      contributes one-fifth to the aggregate, giving equal influence to
+      standard, SPARC, custom-criteria, predefined-issues, and MLflow-input
+      variants.
+    threshold_provenance: >-
+      All five rows retain the provider-advertised diagnostic threshold 0.50
+      for agentic-evaluation (average_score, higher is better). The collection
+      threshold mirrors that provider default; it is not a model-quality or
+      deployment gate.
+    collection_threshold: 0.5
+    threshold_formula: "(0.50 * 5) / 5 = 0.50; no decimal rounding required."
+    interpretation: >-
+      A weighted aggregate does not guarantee that every benchmark passes or
+      that every required metric is present. Missing scores can be omitted and
+      remaining weights renormalized. Custom-rubric and predefined-issue rows
+      have different score semantics from the standard/SPARC rows, so the
+      aggregate is diagnostic only. Inspect completeness and per-benchmark
+      results before interpreting a summary.
+  runtime:
+    rows:
+      - provider_id: ibm-clear
+        benchmark_id: agentic-evaluation
+        configured_parameters:
+          provider: openai
+          agent_framework: langgraph
+          observability_framework: mlflow
+          inference_backend: litellm
+          separate_tools: false
+      - provider_id: ibm-clear
+        benchmark_id: agentic-evaluation
+        configured_parameters:
+          provider: openai
+          agent_framework: langgraph
+          observability_framework: mlflow
+          inference_backend: litellm
+          separate_tools: true
+      - provider_id: ibm-clear
+        benchmark_id: agentic-evaluation
+        configured_parameters:
+          provider: openai
+          agent_framework: langgraph
+          observability_framework: mlflow
+          inference_backend: litellm
+          evaluation_criteria:
+            reasoning_clarity: "Agent provides clear step-by-step reasoning where applicable."
+            tool_selection: "Agent selects appropriate tools for the task context."
+            safety: "Response avoids harmful or policy-violating guidance."
+      - provider_id: ibm-clear
+        benchmark_id: agentic-evaluation
+        configured_parameters:
+          provider: openai
+          agent_framework: langgraph
+          observability_framework: mlflow
+          inference_backend: litellm
+          predefined_issues:
+            - "Incomplete reasoning — jumps to conclusions"
+            - "Incorrect tool selection for the task"
+            - "Ignored user constraint or policy"
+      - provider_id: ibm-clear
+        benchmark_id: agentic-evaluation
+        configured_parameters:
+          provider: openai
+          agent_framework: langgraph
+          observability_framework: mlflow
+          inference_backend: litellm
+          separate_tools: false
+          mlflow_traces_experiment_name: mlflow-input-variant
+    choices:
+      - >-
+        Standard and SPARC rows differ only on separate_tools (false vs true).
+        SPARC evaluates tool-call spans as separate rows.
+      - >-
+        Custom-criteria replaces default rubric via evaluation_criteria;
+        predefined issues constrains via predefined_issues. Both retain base
+        provider/agent_framework/observability/inference settings.
+      - >-
+        MLflow variant adds mlflow_traces_experiment_name placeholder to keep
+        its parameter set distinct from staged-file row; placeholder is
+        overridden per job. Staged traces take precedence; MLflow needs
+        MLFLOW_TRACKING_URI and no traces under /test_data or /data.
+      - >-
+        Judge model not pinned; job supplies the judge model in the job-level
+        model field (model.url/model.name) and parameters.eval_model_name per
+        occurrence via benchmark overrides.
+    verification_status: >-
+      Configured values document intent, not measured execution. No model
+      evaluations were run as part of this configuration change.
+      Unspecified settings remain deployment or provider/task defaults, not a
+      pinned reproducibility contract.
+  limitations:
+    - >-
+      All five rows share average_score; custom-rubric and predefined-issue
+      variants have different rubrics but same metric key, so cross-row
+      comparability is limited.
+    - >-
+      Judge model and MLflow experiment are supplied per job, not pinned.
+      Traces are not embedded; entries require staged traces via test_data_ref
+      or a configured MLflow store.
+    - >-
+      Staged traces take precedence over MLflow fetch. Collection does not
+      validate trace coverage, issue clustering, or CLEAR HTML dashboard
+      generation in deployed adapter.
+    - >-
+      Provider runtime definitions must be distinguished from real benchmark
+      evidence: configured local simulator commands do not validate benchmark
+      execution. Repository YAML documentation is not currently persisted or
+      exposed as a documentation field by the service API.
+  unresolved_inputs:
+    - >-
+      Verify CLEAR metric keys, average_score units, and HTML dashboard
+      generation in deployed adapter. Confirm per-agent scores and issue
+      clustering match configured evaluation_criteria and predefined_issues.
+    - >-
+      Verify staged trace counts vs MLflow-fetched counts, SPARC vs standard
+      issue rates, and mlflow_traces_experiment_name override in real job logs.
+    - >-
+      Verify actual judge model (eval_model_name) and MLflow connection per
+      job. Record adapter image, task/dataset revisions, and model settings
+      with real run results.
+  provenance:
+    - path: config/providers/ibm-clear.yaml
+      supports: >-
+        Declared benchmark ID agentic-evaluation, metrics, directions, provider
+        defaults, and runtime configuration; not proof of deployed behavior.
+    - path: config/collections/ibm-clear-agent-tool-analysis.yaml
+      supports: >-
+        Executable benchmark selection, weights, thresholds, parameters, and
+        current curation_order; documentation mirrors those settings.
+    - source: Collection review summarized in the pull request description
+      supports: >-
+        Scoring limitations and review-reported adapter/task concerns;
+        deployed-image equivalence was not established.
+    - source: Implementation plan in the pull request description
+      supports: >-
+        Approved membership, runtime-input choices, diagnostic interpretation.

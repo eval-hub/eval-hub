@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_runtime_sidecar/proxy"
@@ -39,18 +40,48 @@ func newModelProxy(config *config.Config, logger *slog.Logger) (http.Handler, er
 		}
 	}
 
-	rp := proxy.NewModelReverseProxy(target, modelHTTPClient, logger, secretMountPath, ServiceAccountAuthFileDefault)
-	logger.Info("Model proxy enabled", "url", targetURL)
-	if !mc.UseDefaultAPIKey {
-		return rp, nil
+	// Retry configuration: each field defaults independently when nil.
+	// An explicit retry_max_attempts: 0 disables retry. The backoff is
+	// validated before conversion so a value whose seconds→Duration
+	// conversion would overflow time.Duration is rejected instead of
+	// wrapping negative and being misread as an immediate retry.
+	retryMaxAttempts, retryBackoff, err := mc.ModelRetrySettings()
+	if err != nil {
+		return nil, fmt.Errorf("invalid sidecar model retry config: %w", err)
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") == "" {
-			r = r.Clone(r.Context())
-			r.Header.Set("Authorization", "Bearer api-key:ref")
-		}
-		rp.ServeHTTP(w, r)
-	}), nil
+
+	rp := proxy.NewModelReverseProxy(target, modelHTTPClient, logger, secretMountPath, ServiceAccountAuthFileDefault,
+		retryMaxAttempts, retryBackoff)
+	logger.Info("Model proxy enabled",
+		"url", targetURL,
+		"retry_max_attempts", retryMaxAttempts,
+		"retry_backoff", retryBackoff.String())
+
+	var handler http.Handler = rp
+	if mc.UseDefaultAPIKey {
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") == "" {
+				r = r.Clone(r.Context())
+				r.Header.Set("Authorization", "Bearer api-key:ref")
+			}
+			rp.ServeHTTP(w, r)
+		})
+	}
+	if retryMaxAttempts > 0 && modelHTTPClient.Timeout > 0 {
+		// Set a server-side read deadline before the retry transport
+		// starts buffering the request body. Go's HTTP/1 server body
+		// holds a mutex while reading, so the transport's timeout path
+		// cannot unblock a stalled upload by closing the body — Close
+		// waits for the same mutex. The deadline makes the blocked read
+		// return at the budget (the same value bounds the retry loop),
+		// releasing the mutex so the timeout branch can proceed.
+		inner := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(modelHTTPClient.Timeout))
+			inner.ServeHTTP(w, r)
+		})
+	}
+	return handler, nil
 }
 
 // newLocalModelProxy creates a reverse proxy for local mode that routes /model/<job-id>/<path>

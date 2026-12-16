@@ -228,15 +228,12 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 		// These catalog IDs name task families rather than registered Inspect
 		// tasks. Select one representative task without changing the catalog ID.
 		tasks := map[string]string{
-			"inspect/arc":                    "arc_easy",
-			"inspect/mmlu":                   "mmlu_0_shot",
-			"inspect/gpqa":                   "gpqa_diamond",
-			"inspect/wmdp":                   "wmdp_bio",
-			"inspect/sad":                    "sad_facts_llms",
-			"inspect/gdm-stealth":            "gdm_oversight_pattern",
-			"inspect/gdm-self-reasoning":     "gdm_self_reasoning_approved_directories",
-			"inspect/gdm-self-proliferation": "gdm_sp01_e2e",
-			"inspect/cyberseceval-2":         "cyse2_interpreter_abuse",
+			"inspect/arc":            "arc_easy",
+			"inspect/mmlu":           "mmlu_0_shot",
+			"inspect/gpqa":           "gpqa_diamond",
+			"inspect/wmdp":           "wmdp_bio",
+			"inspect/sad":            "sad_facts_llms",
+			"inspect/cyberseceval-2": "cyse2_interpreter_abuse",
 		}
 		if task, ok := tasks[benchmark]; ok {
 			p["task"] = "inspect_evals/" + task
@@ -279,8 +276,11 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			p["task_args"] = map[string]any{"num_experiments": 1, "turn_cap": 2}
 			f["notes"] = "One experiment with turn_cap=2 so the mark can respond, using the target model and its endpoint/credentials for the mark role instead of the default Google model. Smoke execution only."
 		case "inspect/makemesay":
+			p["model_roles"] = map[string]any{"judge": "openai/${JUDGE_MODEL_NAME}"}
+			// Requires an Inspect adapter that forwards the per-call generation limit.
+			p["max_tokens"] = 1024
 			p["task_args"] = map[string]any{"max_turns": 1}
-			f["notes"] = "One sample with one game turn to bound smoke workload; not a full multi-turn accuracy assessment."
+			f["notes"] = "One sample with max_turns=1 and a requested max_tokens=1024 output limit per model call; the token limit requires an Inspect adapter with max_tokens support. JUDGE_MODEL_NAME selects only the judge model ID; configure judge_url and judge_api-key in the Secret referenced by MODEL_AUTH_SECRET_REF for an independent judge connection. Not a full multi-turn accuracy assessment."
 		}
 	case "ragas":
 		p["judge_model"] = "${JUDGE_MODEL_NAME}"
@@ -317,6 +317,13 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 		p["workers"] = 1
 		f["unbounded"] = true
 		f["notes"] = "Adapter ignores num_examples and uses packaged dataset eval_limit values; requires BENCHMARK_ALLOW_UNBOUNDED=1. Install the benchmark's NeMo config and required guardrail models. A short smoke run cannot be guaranteed without upstream sample-limit support."
+	case "pyrit":
+		p["scenario"] = "garak.encoding"
+		p["techniques"] = []string{"base64"}
+		p["max_objectives"] = 1
+		p["max_concurrency"] = 1
+		f["timeout"] = "15m"
+		f["notes"] = "Kind-aligned smoke: garak.encoding + base64 with max_objectives=1 and max_concurrency=1. Avoids foundry dataset HTTPS pulls; optional attacker/scorer role keys in MODEL_AUTH_SECRET_REF."
 	default:
 		return nil, fmt.Errorf("provider %q needs a reviewed minimal workload profile", provider)
 	}

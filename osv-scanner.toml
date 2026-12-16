@@ -1,9 +1,45 @@
 # Consumed by `make govulncheck` through scripts/check_govulncheck_waivers.py as
 # well as by osv-scanner, so both scanners share one waiver record.
 #
-# No waivers are currently recorded: everything `make govulncheck` used to
-# report is fixed by the shipped toolchain and modules (GO-2026-6859 by go1.27.4,
-# GO-2026-5932 by golang.org/x/crypto v0.59.0). Add an [[IgnoredVulns]] entry,
-# with `id`, `ignoreUntil` and `reason`, only for a fix that already exists
-# upstream but cannot be consumed here yet (see AGENTS.md -> Vulnerability
-# waivers).
+# Temporary waivers for stdlib CVEs fixed in go1.27.5 while waiting for
+# registry.access.redhat.com/ubi10/go-toolset:1.27 to publish the fixed
+# toolchain. All 6 are reachable via the current go1.27.4 stdlib; see
+# https://github.com/eval-hub/eval-hub/actions/runs/48752531733/job/149871616341
+# Remove each entry once go-toolset publishes go1.27.5 and go.mod is bumped
+# (verify with: podman run --rm registry.access.redhat.com/ubi10/go-toolset:1.27 go version).
+
+[[IgnoredVulns]]
+id = "GO-2026-7037"
+ignoreUntil = 2026-12-25
+# https://pkg.go.dev/vuln/GO-2026-7037 (CVE-2026-97048)
+reason = "stdlib mime/multipart RFC 2231 continuation-parameter allocation, fixed in go1.27.5 but registry.access.redhat.com/ubi10/go-toolset:1.27 still publishes go1.27.4 so go.mod cannot move yet. Remove once go-toolset publishes go1.27.5 and go.mod is bumped (verify with podman run --rm registry.access.redhat.com/ubi10/go-toolset:1.27 go version)."
+
+[[IgnoredVulns]]
+id = "GO-2026-7038"
+ignoreUntil = 2026-12-25
+# https://pkg.go.dev/vuln/GO-2026-7038 (CVE-2026-97050)
+reason = "stdlib encoding/json/v2 ReportErrorsWithLegacySemantics DoS, fixed in go1.27.5 but registry.access.redhat.com/ubi10/go-toolset:1.27 still publishes go1.27.4 so go.mod cannot move yet. Remove once go-toolset publishes go1.27.5 and go.mod is bumped (verify with podman run --rm registry.access.redhat.com/ubi10/go-toolset:1.27 go version)."
+
+[[IgnoredVulns]]
+id = "GO-2026-7039"
+ignoreUntil = 2026-12-25
+# https://pkg.go.dev/vuln/GO-2026-7039 (CVE-2026-97049)
+reason = "stdlib mime/multipart Content-Disposition header pinning, fixed in go1.27.5 but registry.access.redhat.com/ubi10/go-toolset:1.27 still publishes go1.27.4 so go.mod cannot move yet. Remove once go-toolset publishes go1.27.5 and go.mod is bumped (verify with podman run --rm registry.access.redhat.com/ubi10/go-toolset:1.27 go version)."
+
+[[IgnoredVulns]]
+id = "GO-2026-7049"
+ignoreUntil = 2026-12-25
+# https://pkg.go.dev/vuln/GO-2026-7049 (CVE-2026-97053)
+reason = "stdlib net/http HTTPS proxy connection-pool leak, fixed in go1.27.5 but registry.access.redhat.com/ubi10/go-toolset:1.27 still publishes go1.27.4 so go.mod cannot move yet. Remove once go-toolset publishes go1.27.5 and go.mod is bumped (verify with podman run --rm registry.access.redhat.com/ubi10/go-toolset:1.27 go version)."
+
+[[IgnoredVulns]]
+id = "GO-2026-7051"
+ignoreUntil = 2026-12-25
+# https://pkg.go.dev/vuln/GO-2026-7051 (CVE-2026-97044)
+reason = "stdlib net/http IDNA label-length CPU exhaustion, fixed in go1.27.5 but registry.access.redhat.com/ubi10/go-toolset:1.27 still publishes go1.27.4 so go.mod cannot move yet. Remove once go-toolset publishes go1.27.5 and go.mod is bumped (verify with podman run --rm registry.access.redhat.com/ubi10/go-toolset:1.27 go version)."
+
+[[IgnoredVulns]]
+id = "GO-2026-7052"
+ignoreUntil = 2026-12-25
+# https://pkg.go.dev/vuln/GO-2026-7052 (CVE-2026-97047)
+reason = "stdlib net/http ReverseProxy trailer deduplication DoS, fixed in go1.27.5 but registry.access.redhat.com/ubi10/go-toolset:1.27 still publishes go1.27.4 so go.mod cannot move yet. Remove once go-toolset publishes go1.27.5 and go.mod is bumped (verify with podman run --rm registry.access.redhat.com/ubi10/go-toolset:1.27 go version)."

@@ -26,9 +26,11 @@ func TestNewValidator(t *testing.T) {
 }
 
 func TestRepoVersion(t *testing.T) {
-	root, err := findRepoRoot()
+	t.Chdir(t.TempDir())
+
+	root, err := RepoRoot()
 	if err != nil {
-		t.Fatalf("findRepoRoot() = %v", err)
+		t.Fatalf("RepoRoot() = %v", err)
 	}
 	wantBytes, err := os.ReadFile(filepath.Join(root, "VERSION"))
 	if err != nil {

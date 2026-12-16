@@ -313,7 +313,7 @@ func TestNewModelHTTPClient(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				proxy := NewModelReverseProxy(target, client, logger, secretDir, saTokenPath)
+				proxy := NewModelReverseProxy(target, client, logger, secretDir, saTokenPath, 0, 0)
 				for _, useRef := range []bool{false, true} {
 					req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 					wantStatus := http.StatusNoContent

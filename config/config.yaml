@@ -90,6 +90,21 @@ prometheus:
 
 sidecar:
   base_url: http://localhost:8080  # URL for adapter/runtime to call sidecar proxy (cluster mode)
+  model:
+    # Retry for transient model endpoint errors (500, 502, 503, 504, 429) on the
+    # sidecar model proxy. Only primary model routes (model.url) are eligible.
+    # Retries cover GET, HEAD, and POST paths ending in completions, embeddings,
+    # or generate. Stored chat completions and other POST paths (such as
+    # messages, rerank, and score) are forwarded once.
+    # Replay can retain up to about 20 MiB of payload per in-flight request:
+    # 10 MiB of request data plus 10 MiB of upstream error response, excluding
+    # allocation overhead. Size sidecar memory for expected concurrency.
+    # retry_max_attempts: 3  # retries after the initial attempt; 0 disables retry; unset defaults to 3
+    # retry_backoff_seconds: 5  # base delay for exponential backoff (5 -> waits of 5s, 10s, 20s);
+                              # 0 retries immediately; unset defaults to 5
+    # The total retry window is bounded by the model HTTP client timeout (http_timeout,
+    # default 300s): when the next retry would exceed it, the upstream response is
+    # returned to the adapter instead.
   eval_hub:
     # TLS for outbound calls to eval-hub (sidecar -> eval-hub API).
     # On cluster: job pods inject EVALHUB_CA_CERT_PATH and EVALHUB_INSECURE_SKIP_VERIFY; sidecar reads

@@ -151,6 +151,19 @@ func (tc *scenarioConfig) iListMLflowArtifactsForRun(runIDPattern string) error 
 	return nil
 }
 
+func (tc *scenarioConfig) theConnectedMLflowRunShouldContainDownloadableArtifact(runIDPattern, artifactPath string) error {
+	if fvtDisconnected() {
+		return nil
+	}
+	if err := tc.theMLflowRunShouldContainArtifact(artifactPath); err != nil {
+		return err
+	}
+	if err := tc.iFetchMLflowArtifact(artifactPath, runIDPattern); err != nil {
+		return err
+	}
+	return tc.theMLflowArtifactShouldExist()
+}
+
 func (tc *scenarioConfig) theMLflowRunShouldContainArtifact(artifactPath string) error {
 	if _, ok := tc.mlflowArtifactFiles[artifactPath]; !ok {
 		return tc.logError(fmt.Errorf("MLflow run does not contain artifact %q; artifacts: %v", artifactPath, tc.sortedMLflowArtifactPaths()))

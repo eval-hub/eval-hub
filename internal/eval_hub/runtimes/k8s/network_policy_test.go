@@ -22,6 +22,17 @@ import (
 	ktesting "k8s.io/client-go/testing"
 )
 
+func TestJobNetworkPolicyDisabledEnv(t *testing.T) {
+	t.Setenv(envDisableJobNetworkPolicy, "true")
+	if !jobNetworkPolicyDisabled() || !pinJobHostAliasesToPodIP() || !evalHubDevNetworkingEnabled() {
+		t.Fatal("expected Kind/dev networking workarounds with EVALHUB_DISABLE_JOB_NETWORK_POLICY=true")
+	}
+	t.Setenv(envDisableJobNetworkPolicy, "")
+	if jobNetworkPolicyDisabled() || pinJobHostAliasesToPodIP() || evalHubDevNetworkingEnabled() {
+		t.Fatal("expected Kind/dev networking workarounds off when unset")
+	}
+}
+
 func TestBuildJobNetworkPolicyDeniesIngressForOneExecution(t *testing.T) {
 	cfg := &jobConfig{
 		jobID:          "evaluation-1",

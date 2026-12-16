@@ -211,36 +211,6 @@
         "task": {}
       }
     },
-    "inspect/gdm-self-proliferation": {
-      "additional_info": {
-        "framework": {},
-        "framework_version": {},
-        "inspect_status": {},
-        "mode": {},
-        "num_samples_effective": {},
-        "task": {}
-      }
-    },
-    "inspect/gdm-stealth": {
-      "additional_info": {
-        "framework": {},
-        "framework_version": {},
-        "inspect_status": {},
-        "mode": {},
-        "num_samples_effective": {},
-        "task": {}
-      }
-    },
-    "inspect/gdm-self-reasoning": {
-      "additional_info": {
-        "framework": {},
-        "framework_version": {},
-        "inspect_status": {},
-        "mode": {},
-        "num_samples_effective": {},
-        "task": {}
-      }
-    },
     "inspect/strong-reject": {
       "additional_info": {
         "framework": {},
