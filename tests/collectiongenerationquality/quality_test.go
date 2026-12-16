@@ -17,7 +17,6 @@ import (
 	"github.com/cucumber/godog"
 	"github.com/eval-hub/eval-hub/internal/testhelpers"
 	"github.com/eval-hub/eval-hub/pkg/api"
-	"github.com/google/uuid"
 )
 
 const (
@@ -103,7 +102,7 @@ func runQualitySuite(t *testing.T, run *qualityRun) {
 		Name: "Collection generation quality",
 		ScenarioInitializer: func(scenario *godog.ScenarioContext) {
 			scenario.Step(`^I capture the catalog for the customer-support prompt$`, run.captureCatalog)
-			scenario.Step(`^I generate and score (\d+) independent proposals without persisting a collection$`, run.runAttempts)
+			scenario.Step(`^I generate and score one proposal without persisting a collection$`, run.runProposal)
 		},
 		Options: &godog.Options{
 			Paths:    []string{"collection_generation_quality.feature"},
@@ -198,7 +197,7 @@ func newQualityRun(reportDir string) (*qualityRun, error) {
 		},
 		request: api.CollectionGenerationRequest{
 			EvaluationGoal:   profile.EvaluationGoal,
-			CollectionName:   "EvalHub customer support quality " + uuid.NewString(),
+			CollectionName:   "EvalHub customer support quality",
 			ProviderFilter:   strings.Join(profile.ProviderIDs, ","),
 			MaxBenchmarks:    maxBenchmarks,
 			Strictness:       "moderate",
@@ -247,11 +246,11 @@ func (r *qualityRun) captureCatalog(ctx context.Context) error {
 	return writeArtifact(r.reportDir, catalogFile, r.catalogEntries)
 }
 
-func (r *qualityRun) runAttempts(ctx context.Context, count int) error {
+func (r *qualityRun) runProposal(ctx context.Context) error {
 	report := runReport{
 		PromptID: r.profile.ID, Model: r.request.Model.Name, ProviderIDs: r.profile.ProviderIDs,
 		MaxBenchmarks: r.request.MaxBenchmarks, Strictness: r.request.Strictness, Effort: r.request.GenerationEffort,
-		Scores: make(map[string]scoreStats), CapabilitySupport: make(map[string]scoreStats),
+		Attempts: 1, Scores: make(map[string]scoreStats), CapabilitySupport: make(map[string]scoreStats),
 	}
 	for _, entry := range r.catalogEntries {
 		if _, ok := r.ratings[entry.benchmarkKey]; !ok {
@@ -259,25 +258,22 @@ func (r *qualityRun) runAttempts(ctx context.Context, count int) error {
 		}
 	}
 	var failures []error
-	for attempt := 1; attempt <= count; attempt++ {
-		result, err := r.attempt(ctx, attempt)
-		report.Attempts++
-		if err != nil {
-			result.Error = err.Error()
-			report.Failures++
-			failures = append(failures, fmt.Errorf("attempt %d: %w", attempt, err))
-		}
-		report.addScore(result.Score)
-		if err := writeArtifact(r.reportDir, fmt.Sprintf("proposal-%02d.json", attempt), result); err != nil {
-			failures = append(failures, err)
-		}
+	result, err := r.attempt(ctx)
+	if err != nil {
+		result.Error = err.Error()
+		report.Failures = 1
+		failures = append(failures, err)
+	}
+	report.addScore(result.Score)
+	if err := writeArtifact(r.reportDir, "proposal-01.json", result); err != nil {
+		failures = append(failures, err)
 	}
 	finalCatalog, _, err := r.client.snapshotCatalog(ctx, r.profile.ProviderIDs)
 	switch {
 	case err != nil:
 		report.CatalogDrift = "unable to verify final catalog: " + err.Error()
 	case !reflect.DeepEqual(r.catalogEntries, finalCatalog):
-		report.CatalogDrift = "catalog changed during the comparison"
+		report.CatalogDrift = "catalog changed during generation"
 		failures = append(failures, writeArtifact(r.reportDir, "evalhub_benchmark_index_after.json", finalCatalog))
 	}
 	if report.CatalogDrift != "" {
@@ -287,10 +283,14 @@ func (r *qualityRun) runAttempts(ctx context.Context, count int) error {
 	return errors.Join(failures...)
 }
 
-func (r *qualityRun) attempt(ctx context.Context, number int) (report attemptReport, err error) {
-	report.Attempt = number
+func (r *qualityRun) attempt(ctx context.Context) (report attemptReport, err error) {
+	report.Attempt = 1
 	ctx, cancel := context.WithTimeout(ctx, r.waitDeadline)
 	defer cancel()
+	initialCount, err := r.client.countNamedCollections(ctx, r.request.CollectionName)
+	if err != nil {
+		return report, err
+	}
 	collection, id, err := r.client.generate(ctx, r.request, r.waitInterval)
 	report.GenerationID = id
 	if id != "" {
@@ -305,7 +305,7 @@ func (r *qualityRun) attempt(ctx context.Context, number int) (report attemptRep
 		return report, err
 	}
 	report.Score = &score
-	if err := r.client.verifyProposal(ctx, r.request, id, collection, r.catalog); err != nil {
+	if err := r.client.verifyProposal(ctx, r.request, id, collection, r.catalog, initialCount); err != nil {
 		return report, err
 	}
 	if score.OverallPercentage == nil {

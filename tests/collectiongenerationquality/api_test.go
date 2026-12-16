@@ -168,7 +168,7 @@ func (c fvtClient) generate(ctx context.Context, request api.CollectionGeneratio
 	return collection, id, nil
 }
 
-func (c fvtClient) verifyProposal(ctx context.Context, request api.CollectionGenerationRequest, id string, raw json.RawMessage, catalog map[benchmarkKey][]string) error {
+func (c fvtClient) verifyProposal(ctx context.Context, request api.CollectionGenerationRequest, id string, raw json.RawMessage, catalog map[benchmarkKey][]string, initialCount int) error {
 	validator, err := validation.NewValidator()
 	if err != nil {
 		return err
@@ -194,20 +194,28 @@ func (c fvtClient) verifyProposal(ctx context.Context, request api.CollectionGen
 			return fmt.Errorf("proposal selected unadvertised metric %q for %s/%s", benchmark.PrimaryScore.Metric, key.ProviderID, key.BenchmarkID)
 		}
 	}
-	query := url.Values{"scope": {"tenant"}, "name": {collection.Name}, "limit": {"1"}}
-	body, _, err := c.request(ctx, http.MethodGet, evaluationsPath+"/collections?"+query.Encode(), nil, http.StatusOK)
+	count, err := c.countNamedCollections(ctx, collection.Name)
 	if err != nil {
 		return err
 	}
-	var page api.CollectionResourceList
-	if err := json.Unmarshal(body, &page); err != nil {
-		return fmt.Errorf("decode collection visibility check: %w", err)
-	}
-	if page.TotalCount != 0 || len(page.Items) != 0 {
-		return fmt.Errorf("dry run created a collection named %q", collection.Name)
+	if count != initialCount {
+		return fmt.Errorf("dry run changed the number of collections named %q from %d to %d", collection.Name, initialCount, count)
 	}
 	_, _, err = c.request(ctx, http.MethodGet, evaluationsPath+"/jobs/"+url.PathEscape(id), nil, http.StatusNotFound)
 	return err
+}
+
+func (c fvtClient) countNamedCollections(ctx context.Context, name string) (int, error) {
+	query := url.Values{"scope": {"tenant"}, "name": {name}, "limit": {"1"}}
+	body, _, err := c.request(ctx, http.MethodGet, evaluationsPath+"/collections?"+query.Encode(), nil, http.StatusOK)
+	if err != nil {
+		return 0, err
+	}
+	var page api.CollectionResourceList
+	if err := json.Unmarshal(body, &page); err != nil {
+		return 0, fmt.Errorf("decode collection visibility check: %w", err)
+	}
+	return page.TotalCount, nil
 }
 
 func (c fvtClient) deleteGeneration(id string) error {

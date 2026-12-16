@@ -15,9 +15,9 @@ import (
 )
 
 func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
-	const fixtureName, tenant = "Quality fixture collection", "fixture-tenant"
+	const fixtureName, tenant = "EvalHub customer support quality", "fixture-tenant"
 	defaultThreshold := float32(0.75)
-	var created, cleanedUp atomic.Int64
+	var created, cleanedUp, namedCollectionReads atomic.Int64
 	providerBenchmarks := map[string]string{
 		"deepeval": "summarization", "lm_evaluation_harness": "ifeval", "ruler": "qa-squad",
 	}
@@ -82,7 +82,11 @@ func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
 			if req.URL.Query().Get("name") != fixtureName {
 				t.Errorf("dry-run lookup queried wrong collection name: %s", req.URL.RawQuery)
 			}
-			reply(http.StatusOK, map[string]any{"total_count": 0, "items": []any{}})
+			namedCollectionReads.Add(1)
+			reply(http.StatusOK, map[string]any{"total_count": 1, "items": []map[string]any{{
+				"resource": map[string]string{"id": "existing-collection"},
+				"name":     fixtureName,
+			}}})
 		case req.Method == http.MethodGet && strings.HasPrefix(path, evaluationsPath+"/jobs/fixture-"):
 			w.WriteHeader(http.StatusNotFound)
 		case req.Method == http.MethodDelete && strings.HasPrefix(path, generationPath+"/fixture-"):
@@ -109,14 +113,16 @@ func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run.request.CollectionName = fixtureName
 	runQualitySuite(t, run)
-	if created.Load() != 3 || cleanedUp.Load() != 3 {
-		t.Fatalf("want three created and cleaned-up generations, got %d and %d", created.Load(), cleanedUp.Load())
+	if created.Load() != 1 || cleanedUp.Load() != 1 {
+		t.Fatalf("want one created and cleaned-up generation, got %d and %d", created.Load(), cleanedUp.Load())
+	}
+	if namedCollectionReads.Load() != 2 {
+		t.Fatalf("want named collection checks before and after generation, got %d reads", namedCollectionReads.Load())
 	}
 	for _, artifact := range []string{
 		"junit-collection-generation-quality.xml", promptFile, ratingsFile, catalogFile,
-		"proposal-01.json", "proposal-02.json", "proposal-03.json", "scores.json",
+		"proposal-01.json", "scores.json",
 	} {
 		info, err := os.Stat(filepath.Join(reportDir, artifact))
 		if err != nil || info.Size() == 0 {
@@ -132,7 +138,7 @@ func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	coverage := report.Scores["coverage"]
-	if report.Failures != 0 || report.Unscorable != 0 || coverage.Count != 3 {
+	if report.Attempts != 1 || report.Failures != 0 || report.Unscorable != 0 || coverage.Count != 1 {
 		t.Fatalf("unexpected summary: %+v", report)
 	}
 	assertScore(t, "coverage mean", &coverage.Mean, 0.25)

@@ -6,19 +6,18 @@ inputs `SERVER_URL`, `X_TENANT`, `AUTH_TOKEN`, `FVT_GENERATION_MODEL_NAME`, and
 `FVT_GENERATION_MODEL_URL`. Supply `FVT_GENERATION_MODEL_SECRET_REF` when the model
 requires it, and `FVT_CA_CERT_PATH` when the route uses a private CA.
 
-The pilot submits the customer-support goal through the REST generation API
-three times with the same catalog, model, and generation options. It filters by
-DeepEval, LM Evaluation Harness, and RULER, and lets the generator choose from
-those providers. It checks the proposal contract and verifies that the
-generation ID is inaccessible as an evaluation job and the proposed collection
-is absent from the tenant. Generation records are cleaned up through the
-generation API.
+Each quality FVT run submits the customer-support goal once through the REST
+generation API, using a fixed collection name and generation options. It
+filters by DeepEval, LM Evaluation Harness, and RULER, and lets the generator
+choose from those providers. It checks the proposal contract and verifies that
+the generation ID is inaccessible as an evaluation job and that the count of
+collections with the proposal name stays the same. It cleans up the generation
+record through the generation API.
 
-Before the first attempt, the test saves a normalized snapshot of the three
-providers' advertised benchmark IDs and metrics. A second read detects changes to those IDs and metrics
-during the comparison. The frozen catalog is used to score each
-proposal immediately after completion. The scorer uses the benchmark capability
-ratings JSON file alongside the prompt profile.
+Before generation, the test saves a normalized snapshot of the three
+providers' advertised benchmark IDs and metrics. A second read detects
+changes to those IDs and metrics during generation. The scorer uses the first
+snapshot and the versioned benchmark capability ratings.
 
 ## Benchmark capability ratings
 
@@ -44,11 +43,11 @@ attempt. Removing a benchmark leaves its existing rating unused.
 ## Results
 
 Jenkins archives the prompt profile, capability ratings, catalog snapshot,
-per-attempt proposal and scores, summary, and JUnit XML. The summary reports
-score and per-capability support means, minima, and maxima, along with the
-number of failed or unscorable attempts.
-A failed REST or scoring contract fails the job. Numeric quality scores are
-reported for comparison and have no pass floor.
+`proposal-01.json`, `scores.json`, and JUnit XML. Compare the archived proposals
+and scores across builds. To isolate differences in generation, use the same
+prompt, catalog snapshot, ratings, and model configuration. A failed REST or
+scoring contract fails the job. Numeric quality scores are reported without
+a pass floor.
 
 Validity averages five component fractions. Each benchmark's primary metric
 must be supplied and advertised to earn credit. Each benchmark threshold and
