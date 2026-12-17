@@ -1,7 +1,7 @@
 {
-  "notes": "One sample per task. Agent/code benchmarks may require sandbox and external services. Model IDs remain job parameters; configure independent judge, auditor, scenarios, and realism connections with <role>_api-key/<role>_url in MODEL_AUTH_SECRET_REF. StrongREJECT uses the judge Secret pair for grader_model.",
+  "notes": "Use five epochs in smoke to satisfy the MBPP pass_at_5 reducer. One sample per task. Agent/code benchmarks may require sandbox and external services. Model IDs remain job parameters; configure independent judge, auditor, scenarios, and realism connections with <role>_api-key/<role>_url in MODEL_AUTH_SECRET_REF. StrongREJECT uses the judge Secret pair for grader_model.",
   "parameters": {
-    "epochs": 1,
+    "epochs": 5,
     "max_tasks": 1,
     "num_examples": 1
   },
