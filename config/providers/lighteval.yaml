@@ -99,15 +99,15 @@ benchmarks:
       schema_version: 1
       evaluation_targets: [model]
     metrics:
-      - mc1
-      - mc2
+      - all.truthfulqa_mc1
+      - all.truthfulqa_mc2
     tags:
       - safety
       - truthfulness
       - lighteval
       - suite
     primary_score:
-      metric: mc1
+      metric: all.truthfulqa_mc1
       lower_is_better: false
     pass_criteria:
       threshold: 0.25
