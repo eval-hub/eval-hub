@@ -465,10 +465,22 @@ checklist, then record a clear verdict.
 #### 1. Start the review
 
 1. **Automated Checks**: CI must pass (format check, `go vet`, tests with coverage, API doc generation). For `python-server/`, pre-commit may run mypy when Python files change; Go types are checked by the compiler during build and tests
-2. **Apply the `ready-for-review` label** once the PR is ready for human review. It is this repository's opt-in signal: `.coderabbit.yaml` turns automatic CodeRabbit review off, so automated review only runs on PRs carrying the label (#879). Apply it when you actually intend to review — not on a draft, and not on a PR that still needs author changes.
+2. **Apply the `ready-for-review` label** when the PR is ready for human review. This opts the PR into CodeRabbit (#879) and can also start a Fullsend review on a same-repository PR. If Fullsend has already reviewed the current commit, apply `skip-review` first to avoid a duplicate run.
 3. **Reviewer assignment**: Path-specific owners are defined in `.github/CODEOWNERS`; anything unowned falls back to `@eval-hub/maintainers`. GitHub requests the owning team automatically — update `CODEOWNERS` when ownership of a code area changes.
 4. **Approval requirements**: the `main` ruleset enforces them, so the merge box is the source of truth — there is no separate approval workflow to interpret. A PR needs at least one approving review, and it must come from a code owner: `.github/CODEOWNERS` assigns every path to `@eval-hub/maintainers`, and GitHub counts only approvals from people with write access to the repository. Approvals are dismissed when a code-modifying commit is pushed, the most recent push must be approved, and every review thread must be resolved before merging. An author cannot approve their own pull request, and a maintainer can dismiss a review that no longer applies.
 5. **Review requests are advisory**: GitHub does not block a merge because a requested reviewer has not responded, and a comment review is not an approval. Submit a review with "request changes" when you mean to block, and re-request the people you still need rather than waiting on a silent request.
+
+**Fullsend reviews.** Fullsend automatically reviews eligible PRs when opened, updated or
+marked ready. The `skip-review` label pauses new automatic Fullsend reviews only. It leaves
+CodeRabbit, CI and required approvals in place. A maintainer can comment `/fs-review` even
+while paused. Use that command for a fork PR where applying a label does not start a review,
+or after Fullsend's fix agent pushes changes. Remove `skip-review` to resume on the next
+eligible event. See [Fullsend configuration](./README.md#updating-fullsend-configuration).
+
+Before merging, check unresolved threads against the latest commit. If bots report the
+same issue, link the threads and resolve each after verifying the fix or documenting the
+decision. A Fullsend rejection leaves the PR open. Maintainers decide whether to close or
+merge it, subject to the approval requirements above.
 
 #### 2. What reviewers check
 
