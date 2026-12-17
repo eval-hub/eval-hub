@@ -16,6 +16,29 @@ github:
     repos:
         - name: eval-hub/eval-hub
           config:
+            kill_switch: false
+            agents:
+                - name: review
+                  trigger: >-
+                    (event.entity.kind == "change_proposal"
+                      && !("skip-review" in event.state.labels)
+                      && (event.transition.kind in ["opened", "synchronized", "marked_ready"]
+                        || (event.transition.kind == "label_changed"
+                          && event.transition.label.name == "ready-for-review"
+                          && event.transition.label.action == "added")))
+                    || (event.transition.kind == "comment_added"
+                      && has(event.transition.comment.command)
+                      && event.transition.comment.command == "/fs-review"
+                      && event.actor.kind == "human"
+                      && (event.entity.kind == "change_proposal"
+                        || has(event.entity.linked_change_proposal)))
+                  harness:
+                    env:
+                        runner:
+                            REVIEW_FINDING_SEVERITY_THRESHOLD: medium
+                            REVIEW_CLOSE_ON_REJECT: "false"
+                        sandbox:
+                            REVIEW_FINDING_SEVERITY_THRESHOLD: medium
             inference:
                 wif_provider: projects/99586216838/locations/global/workloadIdentityPools/fullsend-inference/providers/gh-eval-hub-eval-hub
             trace_context:
@@ -26,6 +49,29 @@ github:
                     active: ezCHJA0V+RSHWQuHUJJ2+k5C4dswvKrTRxQaY6U5wmw=
         - name: eval-hub/eval-hub-sdk
           config:
+            kill_switch: false
+            agents:
+                - name: review
+                  trigger: >-
+                    (event.entity.kind == "change_proposal"
+                      && !("skip-review" in event.state.labels)
+                      && (event.transition.kind in ["opened", "synchronized", "marked_ready"]
+                        || (event.transition.kind == "label_changed"
+                          && event.transition.label.name == "ready-for-review"
+                          && event.transition.label.action == "added")))
+                    || (event.transition.kind == "comment_added"
+                      && has(event.transition.comment.command)
+                      && event.transition.comment.command == "/fs-review"
+                      && event.actor.kind == "human"
+                      && (event.entity.kind == "change_proposal"
+                        || has(event.entity.linked_change_proposal)))
+                  harness:
+                    env:
+                        runner:
+                            REVIEW_FINDING_SEVERITY_THRESHOLD: medium
+                            REVIEW_CLOSE_ON_REJECT: "false"
+                        sandbox:
+                            REVIEW_FINDING_SEVERITY_THRESHOLD: medium
             inference:
                 wif_provider: projects/99586216838/locations/global/workloadIdentityPools/fullsend-inference/providers/gh-eval-hub-eval-hub-sdk
             trace_context:
@@ -36,6 +82,29 @@ github:
                     active: ShrWLNgksGJan56rluIGcJtVKONxgVXFA7pNwaIrh3o=
         - name: eval-hub/eval-hub-contrib
           config:
+            kill_switch: false
+            agents:
+                - name: review
+                  trigger: >-
+                    (event.entity.kind == "change_proposal"
+                      && !("skip-review" in event.state.labels)
+                      && (event.transition.kind in ["opened", "synchronized", "marked_ready"]
+                        || (event.transition.kind == "label_changed"
+                          && event.transition.label.name == "ready-for-review"
+                          && event.transition.label.action == "added")))
+                    || (event.transition.kind == "comment_added"
+                      && has(event.transition.comment.command)
+                      && event.transition.comment.command == "/fs-review"
+                      && event.actor.kind == "human"
+                      && (event.entity.kind == "change_proposal"
+                        || has(event.entity.linked_change_proposal)))
+                  harness:
+                    env:
+                        runner:
+                            REVIEW_FINDING_SEVERITY_THRESHOLD: medium
+                            REVIEW_CLOSE_ON_REJECT: "false"
+                        sandbox:
+                            REVIEW_FINDING_SEVERITY_THRESHOLD: medium
             inference:
                 wif_provider: projects/99586216838/locations/global/workloadIdentityPools/fullsend-inference/providers/gh-eval-hub-eval-hub-contrib
             trace_context:
@@ -46,6 +115,29 @@ github:
                     active: g2DJUWZFV6R3dLwE7XPKygrW3aQqlvHc0RENcQ+8lmc=
         - name: eval-hub/eval-hub-skills
           config:
+            kill_switch: false
+            agents:
+                - name: review
+                  trigger: >-
+                    (event.entity.kind == "change_proposal"
+                      && !("skip-review" in event.state.labels)
+                      && (event.transition.kind in ["opened", "synchronized", "marked_ready"]
+                        || (event.transition.kind == "label_changed"
+                          && event.transition.label.name == "ready-for-review"
+                          && event.transition.label.action == "added")))
+                    || (event.transition.kind == "comment_added"
+                      && has(event.transition.comment.command)
+                      && event.transition.comment.command == "/fs-review"
+                      && event.actor.kind == "human"
+                      && (event.entity.kind == "change_proposal"
+                        || has(event.entity.linked_change_proposal)))
+                  harness:
+                    env:
+                        runner:
+                            REVIEW_FINDING_SEVERITY_THRESHOLD: medium
+                            REVIEW_CLOSE_ON_REJECT: "false"
+                        sandbox:
+                            REVIEW_FINDING_SEVERITY_THRESHOLD: medium
             inference:
                 wif_provider: projects/99586216838/locations/global/workloadIdentityPools/fullsend-inference/providers/gh-eval-hub-eval-hub-skills
             trace_context:
@@ -56,6 +148,29 @@ github:
                     active: ibRkFk2KunO3/6/sP9wJud4VUjWuop1PZSy5qkZsixM=
         - name: eval-hub/eval-hub.github.io
           config:
+            kill_switch: false
+            agents:
+                - name: review
+                  trigger: >-
+                    (event.entity.kind == "change_proposal"
+                      && !("skip-review" in event.state.labels)
+                      && (event.transition.kind in ["opened", "synchronized", "marked_ready"]
+                        || (event.transition.kind == "label_changed"
+                          && event.transition.label.name == "ready-for-review"
+                          && event.transition.label.action == "added")))
+                    || (event.transition.kind == "comment_added"
+                      && has(event.transition.comment.command)
+                      && event.transition.comment.command == "/fs-review"
+                      && event.actor.kind == "human"
+                      && (event.entity.kind == "change_proposal"
+                        || has(event.entity.linked_change_proposal)))
+                  harness:
+                    env:
+                        runner:
+                            REVIEW_FINDING_SEVERITY_THRESHOLD: medium
+                            REVIEW_CLOSE_ON_REJECT: "false"
+                        sandbox:
+                            REVIEW_FINDING_SEVERITY_THRESHOLD: medium
             inference:
                 wif_provider: projects/99586216838/locations/global/workloadIdentityPools/fullsend-inference/providers/gh-eval-hub-eval-hub-github-io
             trace_context:

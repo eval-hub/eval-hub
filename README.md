@@ -727,6 +727,69 @@ python scripts/check_configmap_sync.py
 
 The same check runs in CI through the [TrustyAI Operator ConfigMap Sync workflow](.github/workflows/check-trustyai-service-operator-configmap-sync.yml).
 
+### Updating Fullsend configuration
+
+Edit and commit [`repos.yaml`](./repos.yaml) here to change [Fullsend](https://fullsend.sh/docs)
+settings. Use the CLI version pinned by `github.fullsend_ref` from a checkout of the reviewed
+commit. The CLI reads the local manifest, including any uncommitted edits. Preview one repository
+first and check the proposed changes, including any updates to GitHub secrets.
+
+```bash
+fullsend repos install eval-hub/eval-hub-skills --dry-run
+fullsend repos install eval-hub/eval-hub-skills
+fullsend repos status --repo eval-hub/eval-hub-skills
+```
+
+By default, [Fullsend opens a PR](https://github.com/fullsend-ai/fullsend/blob/v0.59.0/docs/cli/repos.md#scaffold-pr-delivery)
+in each repository with managed file changes. Let the installer generate these PRs from the
+manifest. Secret updates can take effect before merge. Check status again after the generated PR
+merges to confirm the repository is current. To roll out to all listed repositories, omit the
+repository name from both install commands and run `fullsend repos status`.
+
+The [Fullsend configuration workflow](.github/workflows/fullsend-config.yml) validates manifest
+changes, lints the review agents and tests automatic and manual reviews with synthetic events.
+Monday and manual runs on `main` report unresolved threads, available upgrades and configuration
+drift. If the workflow token cannot read installation metadata, the summary marks the result
+as a comparison of the public managed configuration only. When upgrading,
+compare the [upstream review trigger and protected paths](https://github.com/fullsend-ai/agents/blob/v0.59.0/harness/review.yaml)
+with the new release. Preserve the opt-out and manual command, and update the CLI version and
+Linux amd64 checksum in the workflow.
+
+#### Emergency stop for Fullsend
+
+Each repository sets `config.kill_switch` explicitly. A shared default cannot override those
+values. Setting a repository's switch to `true` stops new agent runs, including manual commands,
+once the configuration reaches its default branch. Cancel any active runs separately in Actions.
+For a single repository, change only its entry and use the repository selector above.
+
+To pause all managed GitHub repositories, start from the deployed manifest and record the
+current switch values. Use [yq v4](https://github.com/mikefarah/yq) and the pinned CLI.
+
+```bash
+yq '.github.repos[] | [.name, .config.kill_switch]' repos.yaml
+yq -I4 -i '.github.repos[].config.kill_switch = true' repos.yaml
+git diff -- repos.yaml
+fullsend repos install --dry-run
+```
+
+Check for unrelated changes and secret updates before running `fullsend repos install`.
+Merge any generated configuration PRs through normal review. Run `fullsend repos status`
+and verify that each repository is current and its default branch has `kill_switch: true`
+in `.fullsend/config.yaml`. Keep the manifest in sync while paused. To resume, restore the
+recorded values and repeat the preview, install and verification. Leave previously disabled
+repositories paused. See the [Fullsend configuration reference](https://fullsend.sh/docs/reference/config-reference).
+
+#### Pausing automatic PR reviews
+
+Fullsend reports findings of medium severity or higher. A rejection leaves the PR open for
+maintainers to decide. Apply `skip-review` to pause new automatic Fullsend reviews. Maintainers
+can still comment `/fs-review` for a manual review. Remove the label to resume reviews on the
+next eligible push or ready-for-review event. See the [review process](./CONTRIBUTING.md#review-process)
+for CodeRabbit and human approval requirements.
+
+With [custom triggers in Fullsend v0.59.0](https://github.com/fullsend-ai/fullsend/blob/v0.59.0/docs/guides/user/cel-triggers-reference.md#choosing-when-review-runs),
+pushes by Fullsend’s fix agent need a manual `/fs-review` even when the PR has no `skip-review` label.
+
 ## API overview
 
 All endpoints are versioned under `/api/v1`. Full specification at [eval-hub.github.io/eval-hub](https://eval-hub.github.io/eval-hub/).
