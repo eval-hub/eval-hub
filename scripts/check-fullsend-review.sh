@@ -27,8 +27,8 @@ trap 'rm -rf "$test_dir"' EXIT
 yq '.kill_switch = false' "$config" > "$test_dir/config.yaml"
 
 check_route() {
-  local kind=$1 labels=$2 expected=$3 result
-  result=$(jq -n --arg kind "$kind" --argjson labels "$labels" '{
+  local kind=$1 labels=$2 expected=$3 name=${4:-} action=${5:-} result
+  result=$(jq -n --arg kind "$kind" --argjson labels "$labels" --arg name "$name" --arg action "$action" '{
     repo: "eval-hub/eval-hub",
     actor: {id:"maintainer", kind:"human", role:"write"},
     entity: {kind:"change_proposal", id:1, url:"https://github.com/eval-hub/eval-hub/pull/1"},
@@ -36,18 +36,18 @@ check_route() {
     source: {system:"github", raw_type:"pull_request"},
     transition: {kind:$kind}
   } | if $kind == "label_changed" then
-        .transition.label = {name:"ready-for-review", action:"added"}
+        .transition.label = {name:$name, action:$action}
       elif $kind == "comment_added" then
         .source.raw_type = "issue_comment" |
         .entity.linked_change_proposal = {id:1, url:.entity.url} |
         .entity.kind = "work_item" |
-        .transition.comment = {command:"/fs-review", body:"/fs-review"}
+        .transition.comment = {command:$name, body:$name}
       else . end' |
     fullsend dispatch --config-dir "$test_dir" --route review --input-driver json --input-file -)
   # Evaluation errors can also return "skip". Only accept an actual trigger mismatch.
   if ! jq -e --arg want "$expected" '.decision == $want and
       ($want != "skip" or .reason == "trigger did not match")' <<< "$result" > /dev/null; then
-    echo "Expected $expected for $kind with labels $labels, got $result" >&2
+    echo "Expected $expected for $kind${name:+ $name}${action:+ $action} with labels $labels, got $result" >&2
     exit 1
   fi
 }
@@ -56,8 +56,11 @@ for event in opened synchronized marked_ready; do
   check_route "$event" '[]' run
   check_route "$event" '["other","skip-review"]' skip
 done
-check_route label_changed '["ready-for-review"]' run
-check_route label_changed '["ready-for-review","skip-review"]' skip
-check_route comment_added '[]' run
-check_route comment_added '["skip-review"]' run
+check_route label_changed '["ready-for-review"]' run ready-for-review added
+check_route label_changed '["ready-for-review","skip-review"]' skip ready-for-review added
+check_route label_changed '[]' skip ready-for-review removed
+check_route label_changed '["other"]' skip other added
+check_route comment_added '[]' run /fs-review
+check_route comment_added '["skip-review"]' run /fs-review
+check_route comment_added '[]' skip /fs-fix
 touch "$dir/$key.passed"

@@ -29,6 +29,7 @@ jobs:
 
       - name: Report upstream releases and unresolved Fullsend threads
         if: github.event_name != 'pull_request' && github.repository == 'eval-hub/eval-hub'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -83,11 +84,14 @@ jobs:
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
       - name: Validate the manifest and lint each review agent
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          # Ask the CLI to validate a copy without contacting the managed repositories.
-          cp repos.yaml "$RUNNER_TEMP/repos.yaml"
-          fullsend repos set -f "$RUNNER_TEMP/repos.yaml" github.fullsend_ref "$(yq -er '.github.fullsend_ref' repos.yaml)"
+          # A no-op repos set skips schema validation. Restore the pin on a copy missing it.
+          ref=$(yq -er '.github.fullsend_ref' repos.yaml)
+          yq 'del(.github.fullsend_ref)' repos.yaml > "$RUNNER_TEMP/repos.yaml"
+          fullsend repos set -f "$RUNNER_TEMP/repos.yaml" github.fullsend_ref "$ref"
           # A shared default must not hide a missing per-repository emergency switch.
           yq -o=json repos.yaml | jq -e '(.github.repos | length) > 0 and
             all(.github.repos[]; (.config.kill_switch | type) == "boolean")

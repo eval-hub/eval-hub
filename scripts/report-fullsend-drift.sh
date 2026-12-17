@@ -31,7 +31,11 @@ compare_config() {
 jq -c '.repos[]' <<< "$report" | while IFS= read -r entry; do
   repo=$(jq -r '.owner + "/" + .repo' <<< "$entry")
   if jq -e '.error' <<< "$entry" > /dev/null; then
-    result=$(compare_config "$repo")
+    if ! result=$(compare_config "$repo"); then
+      echo "- $repo — status and managed config unavailable"
+      echo "::warning::Could not check Fullsend configuration for $repo" >&2
+      continue
+    fi
     echo "- $repo — managed config $result (full status unavailable)"
     echo "::warning::Could only check the public configuration for $repo" >&2
   else
