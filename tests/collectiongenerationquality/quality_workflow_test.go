@@ -15,6 +15,15 @@ import (
 )
 
 func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
+	for _, state := range []api.OverallState{api.OverallStatePending, api.OverallStateRunning} {
+		t.Run(string(state), func(t *testing.T) {
+			testQualityWorkflowAgainstRESTFixture(t, state)
+		})
+	}
+}
+
+func testQualityWorkflowAgainstRESTFixture(t *testing.T, admissionState api.OverallState) {
+	t.Helper()
 	const fixtureName, tenant = "EvalHub customer support quality", "fixture-tenant"
 	defaultThreshold := float32(0.75)
 	var created, cleanedUp, namedCollectionReads atomic.Int64
@@ -60,7 +69,7 @@ func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
 			w.Header().Set("Location", generationPath+"/"+id)
 			reply(http.StatusAccepted, generationResponse{
 				Resource: api.Resource{ID: id, Tenant: api.Tenant(tenant)},
-				Status:   api.CollectionGenerationStatus{State: api.OverallStatePending},
+				Status:   api.CollectionGenerationStatus{State: admissionState},
 			})
 		case req.Method == http.MethodGet && strings.HasPrefix(path, generationPath+"/"):
 			id := strings.TrimPrefix(path, generationPath+"/")

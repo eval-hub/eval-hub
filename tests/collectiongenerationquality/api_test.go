@@ -130,8 +130,9 @@ func (c fvtClient) generate(ctx context.Context, request api.CollectionGeneratio
 		return nil, "", fmt.Errorf("generation admission returned an invalid resource identity")
 	}
 	location := generationPath + "/" + url.PathEscape(id)
-	if headers.Get("Location") != location || admitted.Status.State != api.OverallStatePending || admitted.Result != nil {
-		return nil, id, fmt.Errorf("generation %q did not return the expected pending resource and Location", id)
+	state := admitted.Status.State
+	if headers.Get("Location") != location || admitted.Result != nil || (state != api.OverallStatePending && state != api.OverallStateRunning) {
+		return nil, id, fmt.Errorf("generation %q admission should return a pending or running resource, the expected Location, and no result (state %q)", id, state)
 	}
 	var collection json.RawMessage
 	err = wait.PollUntilContextCancel(ctx, interval, true, func(ctx context.Context) (bool, error) {

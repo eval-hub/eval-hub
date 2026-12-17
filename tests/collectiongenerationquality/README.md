@@ -62,5 +62,5 @@ support. Overall is the mean of Validity, Relevance, and Coverage in percent.
 Run the offline scoring and fixture checks without contacting an EvalHub service.
 
 ```bash
-go test ./tests/collectiongenerationquality
+FVT_GENERATION_QUALITY_REPORT_DIR= go test ./tests/collectiongenerationquality
 ```
