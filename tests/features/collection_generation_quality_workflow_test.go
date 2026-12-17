@@ -170,7 +170,7 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 	t.Setenv("FVT_CA_CERT_PATH", "")
 
 	reportDir := t.TempDir()
-	t.Setenv("FVT_GENERATION_QUALITY_REPORT_DIR", reportDir)
+	t.Setenv("FVT_REPORT_DIR", reportDir)
 	baseURL, err := url.Parse(server.URL)
 	if err != nil {
 		t.Fatal(err)

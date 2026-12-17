@@ -73,7 +73,7 @@ type runReport struct {
 }
 
 func (sc *collectionGenerationScenario) scoreCustomerSupportProposal(ctx context.Context) error {
-	reportDir := os.Getenv("FVT_GENERATION_QUALITY_REPORT_DIR")
+	reportDir := os.Getenv("FVT_REPORT_DIR")
 	if reportDir == "" {
 		return godog.ErrSkip
 	}

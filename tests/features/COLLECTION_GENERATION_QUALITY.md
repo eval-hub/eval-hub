@@ -67,7 +67,7 @@ highest rating and multiplies by the fraction of selected entries with positive
 support. Overall is the mean of Validity, Relevance, and Coverage in percent.
 
 The default FVT tags exclude the quality scenario. The dedicated job selects
-it and supplies `FVT_GENERATION_QUALITY_REPORT_DIR` for the scoring artifacts.
+it and supplies `FVT_REPORT_DIR` for the scoring artifacts.
 Run the offline scoring and REST fixture checks with Go's test filter.
 
 ```bash
