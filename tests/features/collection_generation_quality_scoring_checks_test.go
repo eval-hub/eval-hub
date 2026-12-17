@@ -1,4 +1,4 @@
-package collectiongenerationquality
+package features
 
 import (
 	"encoding/json"

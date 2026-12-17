@@ -19,6 +19,11 @@ Feature: Collection generation
     And I set the wait deadline to "{{env:FVT_GENERATION_WAIT_DEADLINE|10m}}"
     And I set the wait interval to "{{env:FVT_GENERATION_WAIT_INTERVAL|2s}}"
 
+  # Shepard selects this tag and supplies FVT_GENERATION_QUALITY_REPORT_DIR.
+  @collection_generation_quality
+  Scenario: Score one customer-support proposal
+    Then I generate and score one customer-support proposal
+
   # Run against an unconfigured server with FVT_GENERATION_UNCONFIGURED=true.
   @collection_generation_unconfigured @negative
   Scenario: Valid generation is unavailable when the feature is unconfigured

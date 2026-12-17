@@ -1,21 +1,18 @@
-package collectiongenerationquality
+package features
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
-	"testing"
-	"time"
 
 	"github.com/cucumber/godog"
-	"github.com/eval-hub/eval-hub/internal/testhelpers"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/validation"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
@@ -26,15 +23,13 @@ const (
 )
 
 type qualityRun struct {
-	client         fvtClient
+	generation     *collectionGenerationScenario
 	request        api.CollectionGenerationRequest
 	profile        promptProfile
 	ratings        map[benchmarkKey]map[string]float64
 	catalog        map[benchmarkKey][]string
 	catalogEntries []catalogEntry
 	reportDir      string
-	waitDeadline   time.Duration
-	waitInterval   time.Duration
 }
 
 type attemptReport struct {
@@ -77,54 +72,32 @@ type runReport struct {
 	CapabilitySupport map[string]scoreStats `json:"capability_support"`
 }
 
-func TestCollectionGenerationQuality(t *testing.T) {
+func (sc *collectionGenerationScenario) scoreCustomerSupportProposal(ctx context.Context) error {
 	reportDir := os.Getenv("FVT_GENERATION_QUALITY_REPORT_DIR")
 	if reportDir == "" {
-		t.Skip("live collection quality runs are opt-in through the dedicated Jenkins job")
+		return godog.ErrSkip
 	}
-	reportDir, err := filepath.Abs(reportDir)
+	for _, key := range []string{"SERVER_URL", "X_TENANT", "AUTH_TOKEN", "FVT_GENERATION_MODEL_NAME", "FVT_GENERATION_MODEL_URL"} {
+		if strings.TrimSpace(os.Getenv(key)) == "" {
+			return fmt.Errorf("%s is required for live generation quality FVT", key)
+		}
+	}
+	run, err := sc.newQualityRun(reportDir)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	if err := os.MkdirAll(reportDir, 0o750); err != nil {
-		t.Fatal(err)
+	if err := run.captureCatalog(ctx); err != nil {
+		return err
 	}
-	run, err := newQualityRun(reportDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runQualitySuite(t, run)
+	return run.runProposal(ctx)
 }
 
-func runQualitySuite(t *testing.T, run *qualityRun) {
-	t.Helper()
-	suite := godog.TestSuite{
-		Name: "Collection generation quality",
-		ScenarioInitializer: func(scenario *godog.ScenarioContext) {
-			scenario.Step(`^I capture the catalog for the customer-support prompt$`, run.captureCatalog)
-			scenario.Step(`^I generate and score one proposal without persisting a collection$`, run.runProposal)
-		},
-		Options: &godog.Options{
-			Paths:    []string{"collection_generation_quality.feature"},
-			Tags:     "@collection_generation_quality",
-			Format:   "junit:" + filepath.Join(run.reportDir, "junit-collection-generation-quality.xml") + ",pretty",
-			Strict:   true,
-			TestingT: t,
-		},
-	}
-	if status := suite.Run(); status != 0 {
-		t.Fatalf("quality FVT exited with status %d", status)
-	}
-}
+//go:embed testdata/collection_generation_quality/*.json
+var collectionQualityFixtures embed.FS
 
 func readFixture[T any](name string) (T, error) {
 	var fixture T
-	files, err := os.OpenRoot("testdata")
-	if err != nil {
-		return fixture, err
-	}
-	defer func() { _ = files.Close() }()
-	data, err := files.ReadFile(name)
+	data, err := collectionQualityFixtures.ReadFile("testdata/collection_generation_quality/" + name)
 	if err != nil {
 		return fixture, err
 	}
@@ -134,25 +107,8 @@ func readFixture[T any](name string) (T, error) {
 	return fixture, nil
 }
 
-func newQualityRun(reportDir string) (*qualityRun, error) {
-	required := []string{"SERVER_URL", "X_TENANT", "AUTH_TOKEN", "FVT_GENERATION_MODEL_NAME", "FVT_GENERATION_MODEL_URL"}
-	for _, key := range required {
-		if strings.TrimSpace(os.Getenv(key)) == "" {
-			return nil, fmt.Errorf("%s is required for live generation quality FVT", key)
-		}
-	}
-	baseURL := strings.TrimRight(os.Getenv("SERVER_URL"), "/")
-	serverURL, err := url.Parse(baseURL)
-	if err != nil || serverURL.Host == "" || serverURL.User != nil || serverURL.RawQuery != "" ||
-		serverURL.Fragment != "" || (serverURL.Scheme != "http" && serverURL.Scheme != "https") {
-		return nil, fmt.Errorf("SERVER_URL must be an HTTP(S) base URL")
-	}
-	deadline, err := envDuration("FVT_GENERATION_WAIT_DEADLINE", 10*time.Minute)
-	if err != nil {
-		return nil, err
-	}
-	interval, err := envDuration("FVT_GENERATION_WAIT_INTERVAL", 2*time.Second)
-	if err != nil {
+func (sc *collectionGenerationScenario) newQualityRun(reportDir string) (*qualityRun, error) {
+	if err := os.MkdirAll(reportDir, 0o750); err != nil {
 		return nil, err
 	}
 	profile, err := readFixture[promptProfile](promptFile)
@@ -173,28 +129,8 @@ func newQualityRun(reportDir string) (*qualityRun, error) {
 	if err := writeArtifact(reportDir, ratingsFile, ratings); err != nil {
 		return nil, err
 	}
-	transport, err := testhelpers.NewFVTTransport()
-	if err != nil {
-		return nil, err
-	}
-	model := api.ModelRef{Name: os.Getenv("FVT_GENERATION_MODEL_NAME"), URL: os.Getenv("FVT_GENERATION_MODEL_URL")}
-	if secret := os.Getenv("FVT_GENERATION_MODEL_SECRET_REF"); secret != "" {
-		model.Auth = &api.ModelAuth{SecretRef: secret}
-	}
 	return &qualityRun{
-		client: fvtClient{
-			client: &http.Client{
-				Transport: transport,
-				Timeout:   30 * time.Second,
-				CheckRedirect: func(*http.Request, []*http.Request) error {
-					return http.ErrUseLastResponse
-				},
-			},
-			baseURL: baseURL,
-			tenant:  os.Getenv("X_TENANT"),
-			user:    os.Getenv("X_USER"),
-			token:   os.Getenv("AUTH_TOKEN"),
-		},
+		generation: sc,
 		request: api.CollectionGenerationRequest{
 			EvaluationGoal:   profile.EvaluationGoal,
 			CollectionName:   "EvalHub customer support quality",
@@ -202,26 +138,12 @@ func newQualityRun(reportDir string) (*qualityRun, error) {
 			MaxBenchmarks:    maxBenchmarks,
 			Strictness:       "moderate",
 			GenerationEffort: "standard",
-			Model:            model,
+			Model:            configuredGenerationModel(),
 		},
-		profile:      profile,
-		ratings:      index,
-		reportDir:    reportDir,
-		waitDeadline: deadline,
-		waitInterval: interval,
+		profile:   profile,
+		ratings:   index,
+		reportDir: reportDir,
 	}, nil
-}
-
-func envDuration(key string, fallback time.Duration) (time.Duration, error) {
-	raw := os.Getenv(key)
-	if raw == "" {
-		return fallback, nil
-	}
-	duration, err := time.ParseDuration(raw)
-	if err != nil || duration <= 0 {
-		return 0, fmt.Errorf("%s must be a positive duration", key)
-	}
-	return duration, nil
 }
 
 func writeArtifact(dir, name string, value any) error {
@@ -239,7 +161,7 @@ func writeArtifact(dir, name string, value any) error {
 
 func (r *qualityRun) captureCatalog(ctx context.Context) error {
 	var err error
-	r.catalogEntries, r.catalog, err = r.client.snapshotCatalog(ctx, r.profile.ProviderIDs)
+	r.catalogEntries, r.catalog, err = r.snapshotCatalog(ctx)
 	if err != nil {
 		return err
 	}
@@ -268,7 +190,7 @@ func (r *qualityRun) runProposal(ctx context.Context) error {
 	if err := writeArtifact(r.reportDir, "proposal-01.json", result); err != nil {
 		failures = append(failures, err)
 	}
-	finalCatalog, _, err := r.client.snapshotCatalog(ctx, r.profile.ProviderIDs)
+	finalCatalog, _, err := r.snapshotCatalog(ctx)
 	switch {
 	case err != nil:
 		report.CatalogDrift = "unable to verify final catalog: " + err.Error()
@@ -285,33 +207,112 @@ func (r *qualityRun) runProposal(ctx context.Context) error {
 
 func (r *qualityRun) attempt(ctx context.Context) (report attemptReport, err error) {
 	report.Attempt = 1
-	ctx, cancel := context.WithTimeout(ctx, r.waitDeadline)
+	sc := r.generation
+	ctx, cancel := context.WithTimeout(ctx, sc.waitDeadline)
 	defer cancel()
-	initialCount, err := r.client.countNamedCollections(ctx, r.request.CollectionName)
+	if err := sc.recordCollectionBaseline(ctx); err != nil {
+		return report, err
+	}
+	payload, err := json.Marshal(r.request)
 	if err != nil {
 		return report, err
 	}
-	collection, id, err := r.client.generate(ctx, r.request, r.waitInterval)
-	report.GenerationID = id
-	if id != "" {
-		defer func() { err = errors.Join(err, r.client.deleteGeneration(id)) }()
+	err = sc.submitGeneration(ctx, payload)
+	// Keep the ID captured from the POST even when admission validation fails.
+	report.GenerationID = sc.lastId
+	if id := report.GenerationID; id != "" {
+		defer func() {
+			err = errors.Join(err, sc.deleteGeneration(ctx, id))
+		}()
 	}
 	if err != nil {
 		return report, err
 	}
-	report.Collection = collection
+	if err := sc.trackAdmission(); err != nil {
+		return report, err
+	}
+	if err := sc.pollGeneration(ctx, api.OverallStateCompleted.String(), nil); err != nil {
+		return report, err
+	}
+	report.Collection = sc.collectionJSON
 	score, err := scoreProposal(report.Collection, r.profile, r.catalog, r.ratings)
 	if err != nil {
 		return report, err
 	}
 	report.Score = &score
-	if err := r.client.verifyProposal(ctx, r.request, id, collection, r.catalog, initialCount); err != nil {
+	if err := r.verifyProposal(ctx, report.Collection); err != nil {
 		return report, err
 	}
 	if score.OverallPercentage == nil {
 		return report, fmt.Errorf("proposal scores unavailable, missing benchmark capability ratings: %+v", score.MissingBenchmarkRatings)
 	}
 	return report, nil
+}
+
+func (r *qualityRun) snapshotCatalog(ctx context.Context) ([]catalogEntry, map[benchmarkKey][]string, error) {
+	entries := make([]catalogEntry, 0)
+	index := make(map[benchmarkKey][]string)
+	for _, providerID := range r.profile.ProviderIDs {
+		provider, err := r.generation.readGenerationProvider(ctx, providerID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if provider.Resource.ID != providerID || len(provider.Benchmarks) == 0 {
+			return nil, nil, fmt.Errorf("provider %q returned the wrong ID or no benchmarks", providerID)
+		}
+		for _, benchmark := range provider.Benchmarks {
+			key := benchmarkKey{ProviderID: providerID, BenchmarkID: benchmark.ID}
+			if _, duplicate := index[key]; duplicate || benchmark.ID == "" {
+				return nil, nil, fmt.Errorf("duplicate or empty benchmark ID in provider %q: %q", providerID, benchmark.ID)
+			}
+			metrics := slices.Clone(benchmark.Metrics)
+			if benchmark.PrimaryScore != nil && benchmark.PrimaryScore.Metric != "" {
+				metrics = append(metrics, benchmark.PrimaryScore.Metric)
+			}
+			slices.Sort(metrics)
+			metrics = slices.Compact(metrics)
+			entries = append(entries, catalogEntry{benchmarkKey: key, Metrics: metrics})
+			index[key] = metrics
+		}
+	}
+	slices.SortFunc(entries, func(a, b catalogEntry) int {
+		if order := strings.Compare(a.ProviderID, b.ProviderID); order != 0 {
+			return order
+		}
+		return strings.Compare(a.BenchmarkID, b.BenchmarkID)
+	})
+	return entries, index, nil
+}
+
+func (r *qualityRun) verifyProposal(ctx context.Context, raw json.RawMessage) error {
+	validator, err := validation.NewValidator()
+	if err != nil {
+		return err
+	}
+	var collection api.CollectionConfig
+	if err := json.Unmarshal(raw, &collection); err != nil {
+		return fmt.Errorf("decode proposed collection: %w", err)
+	}
+	if err := validator.Struct(collection); err != nil {
+		return fmt.Errorf("generation proposal failed the collection schema: %w", err)
+	}
+	if collection.Name != r.request.CollectionName || len(collection.Benchmarks) > r.request.MaxBenchmarks {
+		return errors.New("generation proposal failed the expected name or selection size contract")
+	}
+	if !allNonempty(collection.Domains, domainPattern.MatchString) {
+		return errors.New("generation proposal must include lowercase snake_case domains")
+	}
+	for _, benchmark := range collection.Benchmarks {
+		key := benchmarkKey{ProviderID: benchmark.ProviderID, BenchmarkID: benchmark.ID}
+		metrics, found := r.catalog[key]
+		if !found {
+			return fmt.Errorf("proposal selected unknown benchmark %s/%s", key.ProviderID, key.BenchmarkID)
+		}
+		if benchmark.PrimaryScore != nil && !slices.Contains(metrics, benchmark.PrimaryScore.Metric) {
+			return fmt.Errorf("proposal selected unadvertised metric %q for %s/%s", benchmark.PrimaryScore.Metric, key.ProviderID, key.BenchmarkID)
+		}
+	}
+	return r.generation.checkGenerationDryRun(ctx, collection.Name)
 }
 
 func (r *runReport) addScore(score *proposalScore) {

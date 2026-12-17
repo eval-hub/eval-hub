@@ -1,7 +1,8 @@
 # Collection generation quality FVT
 
 The dedicated Shepard `Jenkinsfile.evalhub-collection-generation-quality` job selects
-the `@collection_generation_quality` suite. It uses the existing generation FVT
+the `@collection_generation_quality` scenario in
+[`collection_generation.feature`](collection_generation.feature). It uses the existing generation FVT
 inputs `SERVER_URL`, `X_TENANT`, `AUTH_TOKEN`, `FVT_GENERATION_MODEL_NAME`, and
 `FVT_GENERATION_MODEL_URL`. Supply `FVT_GENERATION_MODEL_SECRET_REF` when the model
 requires it, and `FVT_CA_CERT_PATH` when the route uses a private CA.
@@ -12,7 +13,10 @@ filters by DeepEval, LM Evaluation Harness, and RULER, and lets the generator
 choose from those providers. It checks the proposal contract and verifies that
 the generation ID is inaccessible as an evaluation job and that the count of
 collections with the proposal name stays the same. It cleans up the generation
-record through the generation API.
+record through the generation API. The functional and quality scenarios share
+the REST client, tracking and cleanup steps, and the feature background. The
+background defaults `X_USER` to `test-user`, the generation wait deadline to
+`10m`, and the poll interval to `2s`.
 
 Before generation, the test saves a normalized snapshot of the three
 providers' advertised benchmark IDs and metrics. A second read detects
@@ -21,7 +25,7 @@ snapshot and the versioned benchmark capability ratings.
 
 ## Benchmark capability ratings
 
-`testdata/customer_support_benchmark_capability_ratings.json` contains **draft**
+`testdata/collection_generation_quality/customer_support_benchmark_capability_ratings.json` contains **draft**
 ratings based on catalog task descriptions, plus the ratings supplied in
 Kahila's write-up. Each entry identifies its provider and benchmark separately.
 The draft includes the catalog IDs on the upstream and RHOAI 3.7 EA1 refs used
@@ -49,7 +53,10 @@ prompt, catalog snapshot, ratings, and model configuration. A failed REST or
 scoring contract fails the job. Numeric quality scores are reported without
 a pass floor.
 
-Validity averages five component fractions. Each benchmark's primary metric
+Validity averages five component fractions. The quality scenario requires the
+proposal to supply lowercase snake_case domains, as specified by the Validity
+rubric. The deprecated `category` field cannot satisfy that check. Each
+benchmark's primary metric
 must be supplied and advertised to earn credit. Each benchmark threshold and
 the collection threshold must be supplied and numeric within `[0, 1]`,
 inclusive. An explicit zero passes. Each omitted value scores zero for its
@@ -59,8 +66,10 @@ capability rating for every selected entry. Coverage weights each capability's
 highest rating and multiplies by the fraction of selected entries with positive
 support. Overall is the mean of Validity, Relevance, and Coverage in percent.
 
-Run the offline scoring and fixture checks without contacting an EvalHub service.
+The default FVT tags exclude the quality scenario. The dedicated job selects
+it and supplies `FVT_GENERATION_QUALITY_REPORT_DIR` for the scoring artifacts.
+Run the offline scoring and REST fixture checks with Go's test filter.
 
 ```bash
-FVT_GENERATION_QUALITY_REPORT_DIR= go test ./tests/collectiongenerationquality
+go test ./tests/features -run '^Test(QualityWorkflowAgainstRESTFixture|PilotRatingsCoverPromptCapabilities|IndexRatingsRejectsNullCapabilityRating|Score)'
 ```

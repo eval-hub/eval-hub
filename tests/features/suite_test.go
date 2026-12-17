@@ -19,7 +19,7 @@ var opts = godog.Options{
 	Output:   colors.Colored(os.Stdout),
 	Format:   "junit:bin/junit-fvt.xml",
 	Strict:   true,
-	Tags:     "~@ignore && ~@non-admin",
+	Tags:     "~@ignore && ~@non-admin && ~@collection_generation_quality",
 	Paths:    []string{"."},
 	TestingT: nil,
 }
