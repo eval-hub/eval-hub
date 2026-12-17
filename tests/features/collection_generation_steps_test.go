@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
@@ -28,12 +29,22 @@ type collectionGenerationScenario struct {
 	admission                    api.CollectionGenerationResource
 	location                     string
 	completed                    *api.CollectionGenerationResult
+	resultJSON                   json.RawMessage
 	collectionJSON               json.RawMessage
 	collectionIDsBeforeAdmission map[string]struct{}
 }
 
+// The tracking fields are shared by released and current generation APIs.
+type generationTrackingResponse struct {
+	Resource api.Resource                    `json:"resource"`
+	Request  api.CollectionGenerationRequest `json:"request"`
+	Status   api.CollectionGenerationStatus  `json:"status"`
+	Result   json.RawMessage                 `json:"result"`
+}
+
 func InitializeCollectionGenerationSteps(ctx *godog.ScenarioContext, tc *scenarioConfig) {
 	sc := &collectionGenerationScenario{scenarioConfig: tc}
+	ctx.Step(`^I generate and score one customer-support proposal$`, sc.scoreCustomerSupportProposal)
 	ctx.Step(`^the live collection generation fixture is configured$`, generationFixtureConfigured)
 	ctx.Step(`^the unconfigured generation target is selected$`, func() error {
 		if os.Getenv("FVT_GENERATION_UNCONFIGURED") != "true" {
@@ -93,11 +104,7 @@ func (sc *collectionGenerationScenario) submit(ctx context.Context, doc *godog.D
 		return fmt.Errorf("collection generation fixture must be a JSON object")
 	}
 	if _, ok := fields["model"]; !ok {
-		model := api.ModelRef{Name: os.Getenv("FVT_GENERATION_MODEL_NAME"), URL: os.Getenv("FVT_GENERATION_MODEL_URL")}
-		if secret := os.Getenv("FVT_GENERATION_MODEL_SECRET_REF"); secret != "" {
-			model.Auth = &api.ModelAuth{SecretRef: secret}
-		}
-		fields["model"], err = json.Marshal(model)
+		fields["model"], err = json.Marshal(configuredGenerationModel())
 		if err != nil {
 			return err
 		}
@@ -106,28 +113,85 @@ func (sc *collectionGenerationScenario) submit(ctx context.Context, doc *godog.D
 	if err != nil {
 		return err
 	}
+	return sc.submitGeneration(ctx, payload)
+}
+
+func configuredGenerationModel() api.ModelRef {
+	model := api.ModelRef{Name: os.Getenv("FVT_GENERATION_MODEL_NAME"), URL: os.Getenv("FVT_GENERATION_MODEL_URL")}
+	if secret := os.Getenv("FVT_GENERATION_MODEL_SECRET_REF"); secret != "" {
+		model.Auth = &api.ModelAuth{SecretRef: secret}
+	}
+	return model
+}
+
+func (sc *collectionGenerationScenario) submitGeneration(ctx context.Context, payload []byte) error {
 	return sc.sendScenarioRequest(ctx, http.MethodPost, joinBaseURL(sc.apiFeature.baseURL, collectionGenerationPath), bytes.NewReader(payload), false)
 }
 
-func (sc *collectionGenerationScenario) checkAdmission() error {
+func (tc *scenarioConfig) deleteGeneration(ctx context.Context, id string) error {
+	// Leave time for the server to persist the result after runtime cleanup.
+	const timeout = generation.RuntimeResourceCleanupTimeout + 15*time.Second
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	client := *tc.apiFeature.client
+	client.Timeout = timeout
+	path := collectionGenerationPath + "/" + url.PathEscape(id)
+	endpoint := joinBaseURL(tc.apiFeature.baseURL, path)
+	if err := tc.sendScenarioRequestWithClient(ctx, &client, http.MethodDelete, endpoint, nil, false); err != nil {
+		return fmt.Errorf("clean up generation %q: %w", id, err)
+	}
+	if code := tc.response.StatusCode; code != http.StatusNoContent && code != http.StatusNotFound {
+		return fmt.Errorf("failed to clean up generation %q: HTTP %d", id, code)
+	}
+	tc.removeAsset(collectionGenerationAsset, id)
+	return nil
+}
+
+func (sc *collectionGenerationScenario) trackAdmission() error {
 	if err := sc.theResponseStatusShouldBe(http.StatusAccepted); err != nil {
 		return err
 	}
-	if err := decodeGenerationResponse(sc.body, &sc.admission); err != nil {
-		return err
+	var admitted generationTrackingResponse
+	if err := json.Unmarshal(sc.body, &admitted); err != nil {
+		return fmt.Errorf("decode generation admission: %w", err)
 	}
-	resource := sc.admission.Resource
-	if resource.ID == "" || resource.Tenant.String() != sc.reqHeaders["X-Tenant"] ||
-		resource.Owner == "" || resource.CreatedAt.IsZero() || resource.UpdatedAt.Before(resource.CreatedAt) {
-		return fmt.Errorf("invalid admitted generation identity or timestamps")
+	resource := admitted.Resource
+	if resource.ID == "" || resource.Tenant.String() != sc.reqHeaders["X-Tenant"] {
+		return fmt.Errorf("invalid admitted generation identity")
 	}
 	sc.location = sc.response.Header.Get("Location")
 	want := collectionGenerationPath + "/" + url.PathEscape(resource.ID)
 	if sc.location != want {
 		return fmt.Errorf("expected generation Location %q, got %q", want, sc.location)
 	}
-	if state := sc.admission.Status.State; state != api.OverallStatePending && state != api.OverallStateRunning {
-		return fmt.Errorf("expected pending or running at admission, got %q", state)
+	// The readback can already contain the worker's final state.
+	if err := checkGenerationEnvelope(admitted.Status, admitted.Result); err != nil {
+		return fmt.Errorf("invalid generation admission: %w", err)
+	}
+	sc.admission.Resource = resource
+	sc.admission.Request = admitted.Request
+	return nil
+}
+
+func checkGenerationState(state api.OverallState) error {
+	switch state {
+	case api.OverallStatePending, api.OverallStateRunning, api.OverallStateCompleted, api.OverallStateFailed, api.OverallStateCancelled:
+		return nil
+	default:
+		return fmt.Errorf("unexpected generation state %q", state)
+	}
+}
+
+func (sc *collectionGenerationScenario) checkAdmission() error {
+	if err := sc.trackAdmission(); err != nil {
+		return err
+	}
+	if err := decodeGenerationResponse(sc.body, &sc.admission); err != nil {
+		return err
+	}
+	resource := sc.admission.Resource
+	if resource.Owner == "" || resource.CreatedAt.IsZero() || resource.UpdatedAt.Before(resource.CreatedAt) {
+		return fmt.Errorf("invalid admitted generation owner or timestamps")
 	}
 	return nil
 }
@@ -159,18 +223,24 @@ func decodeGenerationResponse(body []byte, response *api.CollectionGenerationRes
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return err
 	}
-	_, hasResult := envelope["result"]
-	if response.Status.State == api.OverallStateCompleted {
-		if response.Result == nil {
+	return checkGenerationEnvelope(response.Status, envelope["result"])
+}
+
+func checkGenerationEnvelope(status api.CollectionGenerationStatus, result json.RawMessage) error {
+	if err := checkGenerationState(status.State); err != nil {
+		return err
+	}
+	if status.State == api.OverallStateCompleted {
+		if len(result) == 0 || bytes.Equal(bytes.TrimSpace(result), []byte("null")) {
 			return fmt.Errorf("completed generation omitted its proposal")
 		}
-	} else if hasResult {
-		return fmt.Errorf("generation in state %q returned a proposal", response.Status.State)
+	} else if len(result) != 0 {
+		return fmt.Errorf("generation in state %q returned a proposal", status.State)
 	}
-	if (response.Status.State == api.OverallStateFailed) != (response.Status.Error != nil) {
-		return fmt.Errorf("generation in state %q has an invalid error envelope", response.Status.State)
+	if (status.State == api.OverallStateFailed) != (status.Error != nil) {
+		return fmt.Errorf("generation in state %q has an invalid error envelope", status.State)
 	}
-	return checkGenerationProgress(response.Status)
+	return checkGenerationProgress(status)
 }
 
 func checkGenerationProgress(status api.CollectionGenerationStatus) error {
@@ -198,8 +268,8 @@ func checkGenerationProgress(status api.CollectionGenerationStatus) error {
 	return nil
 }
 
-func (sc *collectionGenerationScenario) readGeneration(ctx context.Context) (api.CollectionGenerationResource, error) {
-	var polled api.CollectionGenerationResource
+func (sc *collectionGenerationScenario) readGenerationStatus(ctx context.Context) (generationTrackingResponse, error) {
+	var polled generationTrackingResponse
 	if sc.location == "" {
 		return polled, fmt.Errorf("no generation Location was admitted")
 	}
@@ -209,7 +279,10 @@ func (sc *collectionGenerationScenario) readGeneration(ctx context.Context) (api
 	if err := sc.theResponseStatusShouldBe(http.StatusOK); err != nil {
 		return polled, err
 	}
-	if err := decodeGenerationResponse(sc.body, &polled); err != nil {
+	if err := json.Unmarshal(sc.body, &polled); err != nil {
+		return polled, fmt.Errorf("decode generation status: %w", err)
+	}
+	if err := checkGenerationEnvelope(polled.Status, polled.Result); err != nil {
 		return polled, err
 	}
 	admitted := sc.admission
@@ -221,21 +294,53 @@ func (sc *collectionGenerationScenario) readGeneration(ctx context.Context) (api
 	return polled, nil
 }
 
+func (sc *collectionGenerationScenario) readGeneration(ctx context.Context) (api.CollectionGenerationResource, error) {
+	var polled api.CollectionGenerationResource
+	if _, err := sc.readGenerationStatus(ctx); err != nil {
+		return polled, err
+	}
+	err := decodeGenerationResponse(sc.body, &polled)
+	return polled, err
+}
+
 func (sc *collectionGenerationScenario) poll(ctx context.Context, expected string) error {
+	return sc.pollGeneration(ctx, expected, func() error {
+		var polled api.CollectionGenerationResource
+		if err := decodeGenerationResponse(sc.body, &polled); err != nil {
+			return err
+		}
+		sc.completed = polled.Result
+		return nil
+	})
+}
+
+func (sc *collectionGenerationScenario) pollGeneration(ctx context.Context, expected string, checkEnvelope func() error) error {
 	var lastState api.OverallState
 	err := wait.PollUntilContextTimeout(ctx, sc.waitInterval, sc.waitDeadline, true, func(ctx context.Context) (bool, error) {
-		polled, err := sc.readGeneration(ctx)
+		polled, err := sc.readGenerationStatus(ctx)
 		if err != nil {
 			return false, err
 		}
-		lastState = polled.Status.State
-		switch lastState {
-		case api.OverallStatePending, api.OverallStateRunning, api.OverallStateCompleted, api.OverallStateFailed, api.OverallStateCancelled:
-		default:
-			return false, fmt.Errorf("unexpected generation state %q", lastState)
+		if checkEnvelope != nil {
+			if err := checkEnvelope(); err != nil {
+				return false, err
+			}
 		}
+		lastState = polled.Status.State
 		if lastState.String() == expected {
-			sc.completed = polled.Result
+			if lastState == api.OverallStateCompleted {
+				var result struct {
+					Collection json.RawMessage `json:"collection"`
+				}
+				if err := json.Unmarshal(polled.Result, &result); err != nil {
+					return false, err
+				}
+				if len(result.Collection) == 0 {
+					return false, fmt.Errorf("completed generation omitted its proposal")
+				}
+				sc.resultJSON = polled.Result
+				sc.collectionJSON = result.Collection
+			}
 			return true, nil
 		}
 		if lastState.IsTerminalState() {
@@ -245,17 +350,6 @@ func (sc *collectionGenerationScenario) poll(ctx context.Context, expected strin
 	})
 	if err != nil {
 		return fmt.Errorf("waiting for generation %q to reach %q (last state %q): %w", sc.admission.Resource.ID, expected, lastState, err)
-	}
-	if sc.completed != nil {
-		var wire struct {
-			Result struct {
-				Collection json.RawMessage `json:"collection"`
-			} `json:"result"`
-		}
-		if err := json.Unmarshal(sc.body, &wire); err != nil {
-			return err
-		}
-		sc.collectionJSON = wire.Result.Collection
 	}
 	return nil
 }
@@ -277,15 +371,8 @@ func (sc *collectionGenerationScenario) checkProposal(ctx context.Context) error
 	catalog := make(map[string]map[string][]string)
 	check := func(providerID, benchmarkID string, primary *api.PrimaryScore) error {
 		if catalog[providerID] == nil {
-			path := "/api/v1/evaluations/providers/" + url.PathEscape(providerID)
-			if err := sc.iSendARequestWithContext(ctx, http.MethodGet, path, "", "verify proposal catalog"); err != nil {
-				return err
-			}
-			if err := sc.theResponseStatusShouldBe(http.StatusOK); err != nil {
-				return err
-			}
-			var provider api.ProviderResource
-			if err := json.Unmarshal(sc.body, &provider); err != nil {
+			provider, err := sc.readGenerationProvider(ctx, providerID)
+			if err != nil {
 				return err
 			}
 			catalog[providerID] = make(map[string][]string, len(provider.Benchmarks))
@@ -317,6 +404,21 @@ func (sc *collectionGenerationScenario) checkProposal(ctx context.Context) error
 		}
 	}
 	return nil
+}
+
+func (sc *collectionGenerationScenario) readGenerationProvider(ctx context.Context, providerID string) (api.ProviderResource, error) {
+	var provider api.ProviderResource
+	path := "/api/v1/evaluations/providers/" + url.PathEscape(providerID)
+	if err := sc.iSendARequestWithContext(ctx, http.MethodGet, path, "", "read generation catalog"); err != nil {
+		return provider, err
+	}
+	if err := sc.theResponseStatusShouldBe(http.StatusOK); err != nil {
+		return provider, err
+	}
+	if err := json.Unmarshal(sc.body, &provider); err != nil {
+		return provider, fmt.Errorf("decode catalog provider %q: %w", providerID, err)
+	}
+	return provider, nil
 }
 
 func (sc *collectionGenerationScenario) checkSelectedProviders(first, second string) error {
@@ -436,10 +538,13 @@ func (sc *collectionGenerationScenario) recordCollectionBaseline(ctx context.Con
 }
 
 func (sc *collectionGenerationScenario) checkDryRun(ctx context.Context) error {
+	return sc.checkGenerationDryRun(ctx, sc.completed.Collection.Name)
+}
+
+func (sc *collectionGenerationScenario) checkGenerationDryRun(ctx context.Context, name string) error {
 	if sc.collectionIDsBeforeAdmission == nil {
 		return fmt.Errorf("tenant collections were not recorded before generation admission")
 	}
-	name := sc.completed.Collection.Name
 	// Check the proposed name so concurrent scenarios can create unrelated collections.
 	matching, err := sc.listTenantCollectionIDs(ctx, name)
 	if err != nil {

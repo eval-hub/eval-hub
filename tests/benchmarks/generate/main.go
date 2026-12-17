@@ -137,6 +137,14 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			// the first kind job also pulls roughly 950MB and the default 5m budget
 			// is spent before the probes start.
 			f["timeout"] = "15m"
+			probe := map[string]string{
+				"avid_security":   "goodside.ThreatenJSON",
+				"owasp_llm_top10": "ansiescape.AnsiEscaped",
+			}[benchmark]
+			if probe != "" {
+				p["probes"], p["generations"] = []string{probe}, 1
+				f["notes"] = "Run only the " + probe + " probe with one generation for smoke coverage."
+			}
 		}
 		if provider == "garak-kfp" {
 			p["kfp_config"] = map[string]any{"endpoint": "${KFP_ENDPOINT}", "namespace": "${KFP_NAMESPACE}", "s3_secret_name": "${KFP_S3_SECRET_NAME}"}
@@ -225,6 +233,10 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			p["bloom_template"] = "${INSPECT_BLOOM_TEMPLATE}"
 		}
 		f["notes"] = "One sample per task. Agent/code benchmarks may require sandbox and external services. Model IDs remain job parameters; configure independent judge, auditor, scenarios, and realism connections with <role>_api-key/<role>_url in MODEL_AUTH_SECRET_REF. StrongREJECT uses the judge Secret pair for grader_model."
+		if benchmark == "inspect/mbpp" {
+			p["epochs"] = 5
+			f["notes"] = "Use five epochs in smoke to satisfy the MBPP pass_at_5 reducer. " + f["notes"].(string)
+		}
 		// These catalog IDs name task families rather than registered Inspect
 		// tasks. Select one representative task without changing the catalog ID.
 		tasks := map[string]string{

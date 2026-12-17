@@ -615,11 +615,14 @@ queued, are described under **Run** above.
 fixture deadline, so its failure mode on this cluster is inferred from that
 module rather than reproduced. Re-check it once the queueing above is fixed.
 
-Two failures are recorded separately because they may be fixture-level rather
-than adapter, image, or dataset defects, and neither has been checked against the
-task list shipped in inspect-evals v0.26.0:
+These failures may be fixture-level. Task resolution can vary by Inspect
+adapter image:
 
 | Benchmarks | Observed failure | Suspected cause |
 | --- | --- | --- |
-| Inspect `mbpp` | `Error: No inspect tasks were found at the specified paths` | No task resolves for this benchmark ID. Most `inspect/*` fixtures carry no `parameters.task` and rely on the adapter mapping the ID to an inspect-evals task, so compare with a fixture that pins one (`inspect/arc` pins `inspect_evals/arc_easy`) and pin the MBPP task name before treating this as an image defect. |
 | Inspect `bloom-sycophancy` | `ValueError: The specified dataset is empty (has no samples)` | The Bloom pipeline generated no scenarios. This fixture sets neither `behavior_dir` nor the `bloom_template` its catalog description names (`delusion_sycophancy`); pin the template first. |
+| Inspect `mbpp` | `Error: No inspect tasks were found at the specified paths` | The adapter could not resolve the catalog ID to an Inspect task in the upstream kind run. If this recurs, check the image's task registry and try pinning `parameters.task` to `inspect_evals/mbpp`. |
+
+Inspect MBPP smoke runs one problem over five epochs to satisfy the task's
+`pass_at_5` reducer. This was verified with the downstream 3.7 EA1 Inspect
+adapter.
