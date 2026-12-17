@@ -223,15 +223,28 @@ func TestInspectSmokeRoles(t *testing.T) {
 }
 
 func TestBoundedSmokeFixtures(t *testing.T) {
-	for _, tc := range []struct{ provider, benchmark string }{
-		{"inspect", "inspect/mbpp"},
-		{"garak", "avid_security"},
-		{"garak", "owasp_llm_top10"},
+	for _, tc := range []struct{ provider, benchmark, probe string }{
+		{"inspect", "inspect/mbpp", ""},
+		{"garak", "avid_security", "goodside.ThreatenJSON"},
+		{"garak", "owasp_llm_top10", "ansiescape.AnsiEscaped"},
 	} {
 		t.Run(tc.provider+"/"+tc.benchmark, func(t *testing.T) {
 			fixture, err := minimalFixture(tc.provider, tc.benchmark)
 			if err != nil {
 				t.Fatal(err)
+			}
+			params := fixture["parameters"].(map[string]any)
+			if tc.provider == "inspect" {
+				if params["epochs"] != 5 {
+					t.Errorf("epochs = %v, want 5", params["epochs"])
+				}
+			} else {
+				if !reflect.DeepEqual(params["probes"], []string{tc.probe}) {
+					t.Errorf("probes = %v, want [%s]", params["probes"], tc.probe)
+				}
+				if params["generations"] != 1 {
+					t.Errorf("generations = %v, want 1", params["generations"])
+				}
 			}
 			assertFixtureMatchesGenerator(t, tc.provider, tc.benchmark, fixture)
 		})
