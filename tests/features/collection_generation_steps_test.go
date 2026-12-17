@@ -29,6 +29,7 @@ type collectionGenerationScenario struct {
 	admission                    api.CollectionGenerationResource
 	location                     string
 	completed                    *api.CollectionGenerationResult
+	resultJSON                   json.RawMessage
 	collectionJSON               json.RawMessage
 	collectionIDsBeforeAdmission map[string]struct{}
 }
@@ -38,9 +39,7 @@ type generationTrackingResponse struct {
 	Resource api.Resource                    `json:"resource"`
 	Request  api.CollectionGenerationRequest `json:"request"`
 	Status   api.CollectionGenerationStatus  `json:"status"`
-	Result   *struct {
-		Collection json.RawMessage `json:"collection"`
-	} `json:"result"`
+	Result   json.RawMessage                 `json:"result"`
 }
 
 func InitializeCollectionGenerationSteps(ctx *godog.ScenarioContext, tc *scenarioConfig) {
@@ -166,7 +165,7 @@ func (sc *collectionGenerationScenario) trackAdmission() error {
 		return fmt.Errorf("expected generation Location %q, got %q", want, sc.location)
 	}
 	// The readback can already contain the worker's final state.
-	if err := checkGenerationState(admitted.Status.State); err != nil {
+	if err := checkGenerationEnvelope(admitted.Status, admitted.Result); err != nil {
 		return fmt.Errorf("invalid generation admission: %w", err)
 	}
 	sc.admission.Resource = resource
@@ -224,18 +223,24 @@ func decodeGenerationResponse(body []byte, response *api.CollectionGenerationRes
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return err
 	}
-	_, hasResult := envelope["result"]
-	if response.Status.State == api.OverallStateCompleted {
-		if response.Result == nil {
+	return checkGenerationEnvelope(response.Status, envelope["result"])
+}
+
+func checkGenerationEnvelope(status api.CollectionGenerationStatus, result json.RawMessage) error {
+	if err := checkGenerationState(status.State); err != nil {
+		return err
+	}
+	if status.State == api.OverallStateCompleted {
+		if len(result) == 0 || bytes.Equal(bytes.TrimSpace(result), []byte("null")) {
 			return fmt.Errorf("completed generation omitted its proposal")
 		}
-	} else if hasResult {
-		return fmt.Errorf("generation in state %q returned a proposal", response.Status.State)
+	} else if len(result) != 0 {
+		return fmt.Errorf("generation in state %q returned a proposal", status.State)
 	}
-	if (response.Status.State == api.OverallStateFailed) != (response.Status.Error != nil) {
-		return fmt.Errorf("generation in state %q has an invalid error envelope", response.Status.State)
+	if (status.State == api.OverallStateFailed) != (status.Error != nil) {
+		return fmt.Errorf("generation in state %q has an invalid error envelope", status.State)
 	}
-	return checkGenerationProgress(response.Status)
+	return checkGenerationProgress(status)
 }
 
 func checkGenerationProgress(status api.CollectionGenerationStatus) error {
@@ -276,6 +281,9 @@ func (sc *collectionGenerationScenario) readGenerationStatus(ctx context.Context
 	}
 	if err := json.Unmarshal(sc.body, &polled); err != nil {
 		return polled, fmt.Errorf("decode generation status: %w", err)
+	}
+	if err := checkGenerationEnvelope(polled.Status, polled.Result); err != nil {
+		return polled, err
 	}
 	admitted := sc.admission
 	if polled.Resource.ID != admitted.Resource.ID || polled.Resource.Tenant != admitted.Resource.Tenant ||
@@ -319,15 +327,19 @@ func (sc *collectionGenerationScenario) pollGeneration(ctx context.Context, expe
 			}
 		}
 		lastState = polled.Status.State
-		if err := checkGenerationState(lastState); err != nil {
-			return false, err
-		}
 		if lastState.String() == expected {
 			if lastState == api.OverallStateCompleted {
-				if polled.Result == nil || len(polled.Result.Collection) == 0 {
+				var result struct {
+					Collection json.RawMessage `json:"collection"`
+				}
+				if err := json.Unmarshal(polled.Result, &result); err != nil {
+					return false, err
+				}
+				if len(result.Collection) == 0 {
 					return false, fmt.Errorf("completed generation omitted its proposal")
 				}
-				sc.collectionJSON = polled.Result.Collection
+				sc.resultJSON = polled.Result
+				sc.collectionJSON = result.Collection
 			}
 			return true, nil
 		}

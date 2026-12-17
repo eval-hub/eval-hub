@@ -131,7 +131,7 @@ func (c *validityChecks) check(passed bool, failures *[]string, field string) {
 
 func (c validityChecks) score() float64 {
 	if c.total == 0 {
-		return 1
+		return 0
 	}
 	return float64(c.passed) / float64(c.total)
 }

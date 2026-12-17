@@ -145,6 +145,15 @@ func TestScoreValidityDeductsForOmittedAndInvalidFields(t *testing.T) {
 	assertScore(t, "validity", &score.Validity, 0.44)
 }
 
+func TestScoreValidityEmptyBenchmarkList(t *testing.T) {
+	score := scoreValidity(proposal{Domains: []string{"writing"}, Tags: []string{"writing"}}, nil)
+	for _, component := range []string{"benchmark_selection", "catalog_ids", "primary_metrics"} {
+		if value := score.ValidityComponents[component]; value != 0 {
+			t.Errorf("%s earned %.2f with zero benchmarks", component, value)
+		}
+	}
+}
+
 func assertScore(t *testing.T, name string, actual *float64, want float64) {
 	t.Helper()
 	if actual == nil {

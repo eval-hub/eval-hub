@@ -16,6 +16,7 @@ import (
 	"github.com/cucumber/godog"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
 	"github.com/eval-hub/eval-hub/pkg/api"
+	"sigs.k8s.io/yaml"
 )
 
 type qualityWorkflowFixture struct {
@@ -23,6 +24,12 @@ type qualityWorkflowFixture struct {
 	wrongTenant    bool
 	categoryOnly   bool
 	noReportDir    bool
+	pollStates     []api.OverallState
+	incomplete     bool
+	wrongError     bool
+	unrated        bool
+	drift          bool
+	dryRunChanged  bool
 	wantError      string
 }
 
@@ -30,6 +37,23 @@ func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
 	for _, state := range []api.OverallState{api.OverallStatePending, api.OverallStateRunning, api.OverallStateCompleted} {
 		t.Run(string(state), func(t *testing.T) {
 			testQualityWorkflowAgainstRESTFixture(t, qualityWorkflowFixture{admissionState: state})
+		})
+	}
+	for _, tc := range []struct {
+		name    string
+		fixture qualityWorkflowFixture
+	}{
+		{"poll progression", qualityWorkflowFixture{pollStates: []api.OverallState{api.OverallStatePending, api.OverallStateRunning, api.OverallStateCompleted}}},
+		{"failed generation", qualityWorkflowFixture{pollStates: []api.OverallState{api.OverallStateFailed}, wantError: "unexpected terminal generation state"}},
+		{"wrong error envelope", qualityWorkflowFixture{wrongError: true, wantError: "invalid error envelope"}},
+		{"incomplete result", qualityWorkflowFixture{incomplete: true, wantError: "proposal requires a named collection, YAML, and rationale"}},
+		{"unrated selection", qualityWorkflowFixture{unrated: true, wantError: "missing benchmark capability ratings"}},
+		{"catalog drift", qualityWorkflowFixture{drift: true, wantError: "catalog changed during generation"}},
+		{"dry run created a collection", qualityWorkflowFixture{dryRunChanged: true, wantError: "generation created collection"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.fixture.admissionState = api.OverallStatePending
+			testQualityWorkflowAgainstRESTFixture(t, tc.fixture)
 		})
 	}
 	t.Run("wrong admission tenant", func(t *testing.T) {
@@ -71,30 +95,58 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 	const evaluationsPath = "/api/v1/evaluations"
 	defaultThreshold := float32(0.75)
 	var created, polled, cleanedUp, namedCollectionReads atomic.Int64
+	pollStates := fixture.pollStates
+	if len(pollStates) == 0 {
+		pollStates = []api.OverallState{api.OverallStateCompleted}
+	}
 	providerBenchmarks := map[string]string{
 		"deepeval": "summarization", "lm_evaluation_harness": "ifeval", "ruler": "qa-squad",
 	}
+	if fixture.unrated {
+		providerBenchmarks["lm_evaluation_harness"] = "unrated"
+	}
 	generationResponse := func(id string, state api.OverallState) map[string]any {
 		// The timing fields are absent on the RHOAI 3.7 EA1 response.
+		status := api.CollectionGenerationStatus{State: state}
+		if state == api.OverallStateFailed || (state == api.OverallStateCompleted && fixture.wrongError) {
+			status.Error = &api.CollectionGenerationError{Code: "fixture_failure", Message: "fixture generation failed"}
+		}
 		response := map[string]any{
 			"resource": api.Resource{ID: id, Tenant: api.Tenant(tenant)},
-			"status":   api.CollectionGenerationStatus{State: state},
+			"status":   status,
 		}
 		if state == api.OverallStateCompleted {
+			benchmarkID := providerBenchmarks["lm_evaluation_harness"]
 			collection := api.CollectionConfig{
 				Name: fixtureName, Domains: []string{"instruction_and_output_reliability"}, Tags: []string{"formatting"},
 				Benchmarks: []api.CollectionBenchmarkConfig{{
-					Ref: api.Ref{ID: "ifeval"}, ProviderID: "lm_evaluation_harness",
+					Ref: api.Ref{ID: benchmarkID}, ProviderID: "lm_evaluation_harness",
 				}},
 			}
 			if fixture.categoryOnly {
 				collection.Category = "instruction_and_output_reliability"
 				collection.Domains = nil
 			}
-			response["result"] = map[string]any{
+			serialized, err := yaml.Marshal(collection)
+			if err != nil {
+				t.Errorf("marshal fixture collection: %v", err)
+			}
+			result := map[string]any{
 				"actions":    []map[string]string{{"name": "finalize_proposal", "outcome": "success"}},
 				"collection": collection,
+				"yaml":       string(serialized),
+				"rationale":  "Test instruction following",
+				"explanation": api.CollectionGenerationExplanation{
+					SelectedBenchmarks: []api.CollectionGenerationBenchmarkReason{{
+						ProviderID: "lm_evaluation_harness", ID: benchmarkID, Reason: "Measures instruction following",
+					}},
+					RejectedBenchmarks: []api.CollectionGenerationBenchmarkReason{},
+				},
 			}
+			if fixture.incomplete {
+				delete(result, "yaml")
+			}
+			response["result"] = result
 		}
 		return response
 	}
@@ -121,10 +173,14 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 		switch {
 		case req.Method == http.MethodGet && strings.HasPrefix(path, evaluationsPath+"/providers/"):
 			provider := strings.TrimPrefix(path, evaluationsPath+"/providers/")
+			metrics := []string{"inst_level_strict_acc"}
+			if fixture.drift && cleanedUp.Load() > 0 {
+				metrics = append(metrics, "added_metric")
+			}
 			reply(http.StatusOK, api.ProviderResource{
 				Resource: api.Resource{ID: provider},
 				ProviderConfig: api.ProviderConfig{Benchmarks: []api.BenchmarkResource{{
-					ID: providerBenchmarks[provider], Metrics: []string{"inst_level_strict_acc"},
+					ID: providerBenchmarks[provider], Metrics: metrics,
 					PrimaryScore: &api.PrimaryScore{Metric: "inst_level_strict_acc"},
 					PassCriteria: &api.PassCriteria{Threshold: &defaultThreshold},
 				}}},
@@ -148,15 +204,23 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 			reply(http.StatusAccepted, response)
 		case req.Method == http.MethodGet && strings.HasPrefix(path, collectionGenerationPath+"/"):
 			id := strings.TrimPrefix(path, collectionGenerationPath+"/")
-			polled.Add(1)
-			reply(http.StatusOK, generationResponse(id, api.OverallStateCompleted))
+			index := int(polled.Add(1)) - 1
+			if index >= len(pollStates) {
+				t.Errorf("unexpected generation status read %d", index+1)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			reply(http.StatusOK, generationResponse(id, pollStates[index]))
 		case req.Method == http.MethodGet && path == evaluationsPath+"/collections":
 			if name := req.URL.Query().Get("name"); name != "" && name != fixtureName {
 				t.Errorf("dry-run lookup queried wrong collection name: %s", req.URL.RawQuery)
 			}
-			namedCollectionReads.Add(1)
+			collectionID := "existing-collection"
+			if namedCollectionReads.Add(1) > 1 && fixture.dryRunChanged {
+				collectionID = "created-collection"
+			}
 			reply(http.StatusOK, map[string]any{"total_count": 1, "items": []map[string]any{{
-				"resource": map[string]string{"id": "existing-collection"},
+				"resource": map[string]string{"id": collectionID},
 				"name":     fixtureName,
 			}}})
 		case req.Method == http.MethodGet && strings.HasPrefix(path, evaluationsPath+"/jobs/fixture-"):
@@ -191,6 +255,9 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 		t.Setenv("FVT_REPORT_DIR", "")
 	} else {
 		t.Setenv("FVT_REPORT_DIR", reportDir)
+		if err := writeArtifact(reportDir, afterCatalogFile, "stale"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	junitPath := filepath.Join(reportDir, "junit-collection-generation-quality.xml")
 	baseURL, err := url.Parse(server.URL)
@@ -239,37 +306,21 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 	}
 	for _, artifact := range []string{
 		"junit-collection-generation-quality.xml", promptFile, ratingsFile, catalogFile,
-		"proposal-01.json", "scores.json",
+		proposalFile, scoresFile,
 	} {
 		info, err := os.Stat(filepath.Join(reportDir, artifact))
 		if err != nil || info.Size() == 0 {
 			t.Fatalf("missing or empty %s: %v", artifact, err)
 		}
 	}
-	if fixture.wantError != "" {
-		data, err := os.ReadFile(filepath.Join(reportDir, "proposal-01.json"))
-		if err != nil {
+	if fixture.drift {
+		if _, err := os.Stat(filepath.Join(reportDir, afterCatalogFile)); err != nil {
 			t.Fatal(err)
 		}
-		var report attemptReport
-		if err := json.Unmarshal(data, &report); err != nil {
-			t.Fatal(err)
-		}
-		if report.GenerationID != "fixture-1" || !strings.Contains(report.Error, fixture.wantError) {
-			t.Fatalf("unexpected proposal failure: ID %q, error %q", report.GenerationID, report.Error)
-		}
-		if (fixture.wrongTenant || fixture.admissionState == "") && polled.Load() != 0 {
-			t.Fatalf("polled a generation after rejecting its admission response")
-		}
-		return
+	} else if _, err := os.Stat(filepath.Join(reportDir, afterCatalogFile)); !os.IsNotExist(err) {
+		t.Fatalf("stale catalog snapshot was not removed: %v", err)
 	}
-	if polled.Load() != 1 {
-		t.Fatalf("want one generation status read, got %d", polled.Load())
-	}
-	if namedCollectionReads.Load() != 2 {
-		t.Fatalf("want named collection checks before and after generation, got %d reads", namedCollectionReads.Load())
-	}
-	data, err := os.ReadFile(filepath.Join(reportDir, "scores.json"))
+	data, err := os.ReadFile(filepath.Join(reportDir, scoresFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,11 +328,41 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 	if err := json.Unmarshal(data, &report); err != nil {
 		t.Fatal(err)
 	}
-	coverage := report.Scores["coverage"]
-	if report.Attempts != 1 || report.Failures != 0 || report.Unscorable != 0 || coverage.Count != 1 {
+	if fixture.drift {
+		if report.CatalogDrift != fixture.wantError || report.Scores == nil {
+			t.Fatalf("unexpected catalog drift summary: %+v", report)
+		}
+		return
+	}
+	if fixture.wantError != "" {
+		data, err := os.ReadFile(filepath.Join(reportDir, proposalFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var proposal proposalReport
+		if err := json.Unmarshal(data, &proposal); err != nil {
+			t.Fatal(err)
+		}
+		if proposal.GenerationID != "fixture-1" || !strings.Contains(proposal.Error, fixture.wantError) || report.Error != proposal.Error {
+			t.Fatalf("unexpected proposal failure: ID %q, error %q", proposal.GenerationID, proposal.Error)
+		}
+		if fixture.unrated && (report.Scores == nil || report.Scores.OverallPercentage != nil || len(report.Scores.MissingBenchmarkRatings) != 1) {
+			t.Fatalf("unexpected scores for an unrated benchmark: %+v", report.Scores)
+		}
+		if (fixture.wrongTenant || fixture.admissionState == "") && polled.Load() != 0 {
+			t.Fatalf("polled a generation after rejecting its admission response")
+		}
+		return
+	}
+	if polled.Load() != int64(len(pollStates)) {
+		t.Fatalf("want %d generation status reads, got %d", len(pollStates), polled.Load())
+	}
+	if namedCollectionReads.Load() != 2 {
+		t.Fatalf("want named collection checks before and after generation, got %d reads", namedCollectionReads.Load())
+	}
+	if report.Scores == nil || report.Error != "" {
 		t.Fatalf("unexpected summary: %+v", report)
 	}
-	assertScore(t, "coverage mean", &coverage.Mean, 0.25)
-	validity := report.Scores["validity"]
-	assertScore(t, "validity mean with omitted metrics and thresholds", &validity.Mean, 0.6)
+	assertScore(t, "coverage", report.Scores.Coverage, 0.25)
+	assertScore(t, "validity with omitted metrics and thresholds", &report.Scores.Validity, 0.6)
 }

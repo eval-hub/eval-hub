@@ -5,7 +5,8 @@ the `@collection_quality` scenario in
 [`collection_generation.feature`](collection_generation.feature). It uses the existing generation FVT
 inputs `SERVER_URL`, `X_TENANT`, `AUTH_TOKEN`, `FVT_GENERATION_MODEL_NAME`, and
 `FVT_GENERATION_MODEL_URL`. Supply `FVT_GENERATION_MODEL_SECRET_REF` when the model
-requires it, and `FVT_CA_CERT_PATH` when the route uses a private CA.
+requires it. Use a verified HTTPS route for the Jenkins `SERVER_URL` and supply
+`FVT_CA_CERT_PATH` when the route uses a private CA.
 
 Each quality FVT run submits the customer-support goal once through the REST
 generation API, using a fixed collection name and generation options. It
@@ -13,7 +14,9 @@ filters by DeepEval, LM Evaluation Harness, and RULER, and lets the generator
 choose from those providers. It checks the proposal contract and verifies that
 the generation ID is inaccessible as an evaluation job and that the count of
 collections with the proposal name stays the same. It cleans up the generation
-record through the generation API. The functional and quality scenarios share
+record through the generation API. Run the job in a test tenant where other
+clients do not create collections with the fixed proposal name during the run.
+The functional and quality scenarios share
 the REST client, tracking and cleanup steps, and the feature background. The
 background defaults `X_USER` to `test-user`, the generation wait deadline to
 `10m`, and the poll interval to `2s`.
@@ -22,6 +25,9 @@ Before generation, the test saves a normalized snapshot of the three
 providers' advertised benchmark IDs and metrics. A second read detects
 changes to those IDs and metrics during generation. The scorer uses the first
 snapshot and the versioned benchmark capability ratings.
+Catalog drift or a failed final catalog read fails the scenario and sets
+`catalog_drift` in `scores.json`. When the catalog changes, the job also writes
+`evalhub_benchmark_index_after.json`.
 
 ## Benchmark capability ratings
 
@@ -47,7 +53,8 @@ attempt. Removing a benchmark leaves its existing rating unused.
 ## Results
 
 Jenkins archives the prompt profile, capability ratings, catalog snapshot,
-`proposal-01.json`, `scores.json`, and JUnit XML. Compare the archived proposals
+`proposal.json`, `scores.json`, and JUnit XML. The score summary contains one
+set of scores per build. Compare the archived proposals
 and scores across builds. To isolate differences in generation, use the same
 prompt, catalog snapshot, ratings, and model configuration. A failed REST or
 scoring contract fails the job. Numeric quality scores are reported without
@@ -56,7 +63,9 @@ a pass floor.
 Validity averages five component fractions. The quality scenario requires the
 proposal to supply lowercase snake_case domains, as specified by the Validity
 rubric. The deprecated `category` field cannot satisfy that check. Each
-benchmark's primary metric
+benchmark count supplied in a proposal must match its benchmark list. The
+current REST collection format omits that optional count. Each benchmark's
+primary metric
 must be supplied and advertised to earn credit. Each benchmark threshold and
 the collection threshold must be supplied and numeric within `[0, 1]`,
 inclusive. An explicit zero passes. Each omitted value scores zero for its

@@ -11,14 +11,17 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/eval-hub/eval-hub/internal/eval_hub/validation"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
 const (
-	promptFile  = "customer_support_prompt.json"
-	ratingsFile = "customer_support_benchmark_capability_ratings.json"
-	catalogFile = "evalhub_benchmark_index.json"
+	promptFile       = "customer_support_prompt.json"
+	ratingsFile      = "customer_support_benchmark_capability_ratings.json"
+	catalogFile      = "evalhub_benchmark_index.json"
+	afterCatalogFile = "evalhub_benchmark_index_after.json"
+	proposalFile     = "proposal.json"
+	scoresFile       = "scores.json"
 )
 
 type qualityRun struct {
@@ -31,44 +34,24 @@ type qualityRun struct {
 	reportDir      string
 }
 
-type attemptReport struct {
-	Attempt      int             `json:"attempt"`
+type proposalReport struct {
 	GenerationID string          `json:"generation_id,omitempty"`
 	Collection   json.RawMessage `json:"collection,omitempty"`
 	Score        *proposalScore  `json:"score,omitempty"`
 	Error        string          `json:"error,omitempty"`
 }
 
-type scoreStats struct {
-	Count int     `json:"count"`
-	Mean  float64 `json:"mean"`
-	Min   float64 `json:"min"`
-	Max   float64 `json:"max"`
-}
-
-func (s *scoreStats) add(value float64) {
-	if s.Count == 0 {
-		s.Min, s.Max = value, value
-	}
-	s.Count++
-	s.Mean += (value - s.Mean) / float64(s.Count)
-	s.Min, s.Max = min(s.Min, value), max(s.Max, value)
-}
-
 type runReport struct {
-	PromptID          string                `json:"prompt_id"`
-	Model             string                `json:"model"`
-	ProviderIDs       []string              `json:"provider_ids"`
-	MaxBenchmarks     int                   `json:"max_benchmarks"`
-	Strictness        string                `json:"strictness"`
-	Effort            string                `json:"generation_effort"`
-	Attempts          int                   `json:"attempts"`
-	Failures          int                   `json:"failures"`
-	Unscorable        int                   `json:"unscorable"`
-	CatalogDrift      string                `json:"catalog_drift,omitempty"`
-	UnratedCatalog    []benchmarkKey        `json:"unrated_catalog_benchmarks,omitempty"`
-	Scores            map[string]scoreStats `json:"scores"`
-	CapabilitySupport map[string]scoreStats `json:"capability_support"`
+	PromptID       string         `json:"prompt_id"`
+	Model          string         `json:"model"`
+	ProviderIDs    []string       `json:"provider_ids"`
+	MaxBenchmarks  int            `json:"max_benchmarks"`
+	Strictness     string         `json:"strictness"`
+	Effort         string         `json:"generation_effort"`
+	CatalogDrift   string         `json:"catalog_drift,omitempty"`
+	UnratedCatalog []benchmarkKey `json:"unrated_catalog_benchmarks,omitempty"`
+	Scores         *proposalScore `json:"scores"`
+	Error          string         `json:"error,omitempty"`
 }
 
 func (sc *collectionGenerationScenario) scoreCustomerSupportProposal(ctx context.Context) error {
@@ -109,6 +92,17 @@ func readFixture[T any](name string) (T, error) {
 func (sc *collectionGenerationScenario) newQualityRun(reportDir string) (*qualityRun, error) {
 	if err := os.MkdirAll(reportDir, 0o750); err != nil {
 		return nil, err
+	}
+	files, err := os.OpenRoot(reportDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = files.Close() }()
+	// A reused directory can contain output from an earlier failed or completed run.
+	for _, name := range []string{promptFile, ratingsFile, catalogFile, afterCatalogFile, proposalFile, "proposal-01.json", scoresFile} {
+		if err := files.Remove(name); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("remove stale quality artifact %q: %w", name, err)
+		}
 	}
 	profile, err := readFixture[promptProfile](promptFile)
 	if err != nil {
@@ -171,7 +165,6 @@ func (r *qualityRun) runProposal(ctx context.Context) error {
 	report := runReport{
 		PromptID: r.profile.ID, Model: r.request.Model.Name, ProviderIDs: r.profile.ProviderIDs,
 		MaxBenchmarks: r.request.MaxBenchmarks, Strictness: r.request.Strictness, Effort: r.request.GenerationEffort,
-		Attempts: 1, Scores: make(map[string]scoreStats), CapabilitySupport: make(map[string]scoreStats),
 	}
 	for _, entry := range r.catalogEntries {
 		if _, ok := r.ratings[entry.benchmarkKey]; !ok {
@@ -179,14 +172,14 @@ func (r *qualityRun) runProposal(ctx context.Context) error {
 		}
 	}
 	var failures []error
-	result, err := r.attempt(ctx)
+	result, err := r.generateProposal(ctx)
 	if err != nil {
 		result.Error = err.Error()
-		report.Failures = 1
+		report.Error = result.Error
 		failures = append(failures, err)
 	}
-	report.addScore(result.Score)
-	if err := writeArtifact(r.reportDir, "proposal-01.json", result); err != nil {
+	report.Scores = result.Score
+	if err := writeArtifact(r.reportDir, proposalFile, result); err != nil {
 		failures = append(failures, err)
 	}
 	finalCatalog, _, err := r.snapshotCatalog(ctx)
@@ -195,20 +188,17 @@ func (r *qualityRun) runProposal(ctx context.Context) error {
 		report.CatalogDrift = "unable to verify final catalog: " + err.Error()
 	case !reflect.DeepEqual(r.catalogEntries, finalCatalog):
 		report.CatalogDrift = "catalog changed during generation"
-		failures = append(failures, writeArtifact(r.reportDir, "evalhub_benchmark_index_after.json", finalCatalog))
+		failures = append(failures, writeArtifact(r.reportDir, afterCatalogFile, finalCatalog))
 	}
 	if report.CatalogDrift != "" {
 		failures = append(failures, errors.New(report.CatalogDrift))
 	}
-	failures = append(failures, writeArtifact(r.reportDir, "scores.json", report))
+	failures = append(failures, writeArtifact(r.reportDir, scoresFile, report))
 	return errors.Join(failures...)
 }
 
-func (r *qualityRun) attempt(ctx context.Context) (report attemptReport, err error) {
-	report.Attempt = 1
+func (r *qualityRun) generateProposal(ctx context.Context) (report proposalReport, err error) {
 	sc := r.generation
-	ctx, cancel := context.WithTimeout(ctx, sc.waitDeadline)
-	defer cancel()
 	if err := sc.recordCollectionBaseline(ctx); err != nil {
 		return report, err
 	}
@@ -234,12 +224,27 @@ func (r *qualityRun) attempt(ctx context.Context) (report attemptReport, err err
 		return report, err
 	}
 	report.Collection = sc.collectionJSON
+	// Released responses can omit action timings. Decode the result separately
+	// from its action records so the rest of the contract can still be checked.
+	var result struct {
+		api.CollectionGenerationResult
+		Actions []json.RawMessage `json:"actions"`
+	}
+	if err := json.Unmarshal(sc.resultJSON, &result); err != nil {
+		return report, fmt.Errorf("decode generation result: %w", err)
+	}
+	if result.Actions == nil || len(result.Actions) > 50 || result.Explanation.RejectedBenchmarks == nil {
+		return report, errors.New("generation result has a missing or invalid actions or rejected benchmarks array")
+	}
+	if err := generation.ValidateResult(r.request, result.CollectionGenerationResult); err != nil {
+		return report, fmt.Errorf("invalid generation result: %w", err)
+	}
 	score, err := scoreProposal(report.Collection, r.profile, r.catalog, r.ratings)
 	if err != nil {
 		return report, err
 	}
 	report.Score = &score
-	if err := r.verifyProposal(ctx, report.Collection); err != nil {
+	if err := r.verifyProposal(ctx, result.Collection); err != nil {
 		return report, err
 	}
 	if score.OverallPercentage == nil {
@@ -283,21 +288,7 @@ func (r *qualityRun) snapshotCatalog(ctx context.Context) ([]catalogEntry, map[b
 	return entries, index, nil
 }
 
-func (r *qualityRun) verifyProposal(ctx context.Context, raw json.RawMessage) error {
-	validator, err := validation.NewValidator()
-	if err != nil {
-		return err
-	}
-	var collection api.CollectionConfig
-	if err := json.Unmarshal(raw, &collection); err != nil {
-		return fmt.Errorf("decode proposed collection: %w", err)
-	}
-	if err := validator.Struct(collection); err != nil {
-		return fmt.Errorf("generation proposal failed the collection schema: %w", err)
-	}
-	if collection.Name != r.request.CollectionName || len(collection.Benchmarks) > r.request.MaxBenchmarks {
-		return errors.New("generation proposal failed the expected name or selection size contract")
-	}
+func (r *qualityRun) verifyProposal(ctx context.Context, collection api.CollectionConfig) error {
 	if !allNonempty(collection.Domains, domainPattern.MatchString) {
 		return errors.New("generation proposal must include lowercase snake_case domains")
 	}
@@ -312,28 +303,4 @@ func (r *qualityRun) verifyProposal(ctx context.Context, raw json.RawMessage) er
 		}
 	}
 	return r.generation.checkGenerationDryRun(ctx, collection.Name)
-}
-
-func (r *runReport) addScore(score *proposalScore) {
-	if score == nil || score.OverallPercentage == nil {
-		r.Unscorable++
-	}
-	if score == nil {
-		return
-	}
-	for name, value := range map[string]*float64{
-		"validity": &score.Validity, "relevance": score.Relevance, "coverage": score.Coverage,
-		"overall_percentage": score.OverallPercentage,
-	} {
-		if value != nil {
-			stats := r.Scores[name]
-			stats.add(*value)
-			r.Scores[name] = stats
-		}
-	}
-	for capability, value := range score.CapabilitySupport {
-		stats := r.CapabilitySupport[capability]
-		stats.add(value)
-		r.CapabilitySupport[capability] = stats
-	}
 }
