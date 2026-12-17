@@ -604,7 +604,11 @@ func InitializeTestSuite(ctx *godog.TestSuiteContext) {
 }
 
 func InitializeScenario(ctx *godog.ScenarioContext) {
-	tc := createScenarioConfig(apiFeat)
+	initializeScenario(ctx, apiFeat)
+}
+
+func initializeScenario(ctx *godog.ScenarioContext, feature *apiFeature) {
+	tc := createScenarioConfig(feature)
 
 	ctx.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
 		return ctx, ctx.Err()
