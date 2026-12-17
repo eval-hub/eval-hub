@@ -4582,12 +4582,12 @@
           "started_at": {
             "type": "string",
             "format": "date-time",
-            "description": "RFC3339 start time"
+            "description": "RFC3339 start time. Server-generated values use UTC and include up to nine fractional digits, omitting trailing zeros and the fraction for whole seconds. Parse timestamps before comparing them."
           },
           "completed_at": {
             "type": "string",
             "format": "date-time",
-            "description": "RFC3339 completion time"
+            "description": "RFC3339 completion time. Server-generated values use UTC and include up to nine fractional digits, omitting trailing zeros and the fraction for whole seconds. Parse timestamps before comparing them."
           }
         }
       },
