@@ -3,6 +3,31 @@
 tracker:
     github:
         allowed_targets: {}
+kill_switch: false
+agents:
+    - name: review
+      trigger: |-
+        (event.entity.kind == "change_proposal"
+
+          && !("skip-review" in event.state.labels)
+          && (event.transition.kind in ["opened", "synchronized", "marked_ready"]
+            || (event.transition.kind == "label_changed"
+              && event.transition.label.name == "ready-for-review"
+              && event.transition.label.action == "added")))
+        || (event.transition.kind == "comment_added"
+
+          && has(event.transition.comment.command)
+          && event.transition.comment.command == "/fs-review"
+          && event.actor.kind == "human"
+          && (event.entity.kind == "change_proposal"
+            || has(event.entity.linked_change_proposal)))
+      harness:
+        env:
+            runner:
+                REVIEW_FINDING_SEVERITY_THRESHOLD: medium
+                REVIEW_CLOSE_ON_REJECT: "false"
+            sandbox:
+                REVIEW_FINDING_SEVERITY_THRESHOLD: medium
 inference:
     project: it-gcp-adlc
     wif_provider: projects/99586216838/locations/global/workloadIdentityPools/fullsend-inference/providers/gh-eval-hub-eval-hub
