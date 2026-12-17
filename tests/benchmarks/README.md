@@ -623,4 +623,4 @@ the task list shipped in inspect-evals v0.26.0:
 | Inspect `bloom-sycophancy` | `ValueError: The specified dataset is empty (has no samples)` | The Bloom pipeline generated no scenarios. This fixture sets neither `behavior_dir` nor the `bloom_template` its catalog description names (`delusion_sycophancy`); pin the template first. |
 
 Inspect MBPP smoke runs one problem over five epochs to satisfy the task's
-`pass_at_5` reducer. Jenkins build #82 verified this fixture on the 3.7 EA1 adapter.
+`pass_at_5` reducer.
