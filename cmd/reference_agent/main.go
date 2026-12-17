@@ -20,25 +20,32 @@ const (
 	runLimit = 300 * time.Second
 )
 
+// maxOutputBytes bounds a result on stdout; a variable so tests can force the limit.
+var maxOutputBytes int64 = 16 * 1024
+
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "serve" {
-		if err := serve(); err != nil {
-			fmt.Fprintln(os.Stderr, "lookup service failed")
-			os.Exit(5)
+	os.Exit(cli(os.Args, os.Stdin, os.Stdout, os.Stderr, serve))
+}
+
+func cli(args []string, stdin io.Reader, stdout, stderr io.Writer, serveFn func() error) int {
+	if len(args) == 2 && args[1] == "serve" {
+		if err := serveFn(); err != nil {
+			_, _ = fmt.Fprintln(stderr, "lookup service failed")
+			return 5
 		}
-		return
+		return 0
 	}
-	if len(os.Args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: reference-agent [serve]")
-		os.Exit(2)
+	if len(args) != 1 {
+		_, _ = fmt.Fprintln(stderr, "usage: reference-agent [serve]")
+		return 2
 	}
 	// Also bound a stalled stdin or stdout pipe, outside HTTP request contexts.
 	time.AfterFunc(runLimit, func() { os.Exit(4) })
-	code := run(context.Background(), os.Stdin, os.Stdout, os.Getenv("REFERENCE_AGENT_MODEL_URL"), os.Getenv("REFERENCE_AGENT_LOOKUP_URL"))
+	code := run(context.Background(), stdin, stdout, os.Getenv("REFERENCE_AGENT_MODEL_URL"), os.Getenv("REFERENCE_AGENT_LOOKUP_URL"))
 	if code != 0 {
-		fmt.Fprintln(os.Stderr, "reference benchmark failed")
+		_, _ = fmt.Fprintln(stderr, "reference benchmark failed")
 	}
-	os.Exit(code)
+	return code
 }
 
 func validEndpoint(raw string) bool {
@@ -76,7 +83,7 @@ func run(ctx context.Context, in io.Reader, out io.Writer, modelURL, lookupURL s
 		return 4
 	}
 	body, err := json.Marshal(result)
-	if err != nil || len(body)+1 > 16*1024 {
+	if err != nil || int64(len(body))+1 > maxOutputBytes {
 		return 5
 	}
 	if n, err := out.Write(append(body, '\n')); err != nil || n != len(body)+1 {

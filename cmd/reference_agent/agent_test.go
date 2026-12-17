@@ -157,6 +157,7 @@ func TestExecutionFailure(t *testing.T) {
 		"missing":       `{"choices":[]}`,
 		"invalid":       `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":""}}]}`,
 		"bad arguments": `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"1","type":"function","function":{"name":"lookup","arguments":"{"}}]}}]}`,
+		"wrong role":    `{"choices":[{"finish_reason":"stop","message":{"role":"tool","content":"hello"}}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
