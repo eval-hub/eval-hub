@@ -1,0 +1,33 @@
+# Lookup endpoint for supervisors only. OpenShell must also enforce the per-benchmark policy.
+# Keep both selectors in the same peer. For external services use the CIDR variant instead.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-lookup
+  namespace: openshell-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      openshell.ai/boundary-role: supervisor
+  policyTypes:
+    - Egress
+  egress:
+    # In-cluster approved lookup service.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              # kubernetes.io/metadata.name: <lookup-service-namespace>
+              kubernetes.io/metadata.name: lookup-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: approved-lookup
+      ports:
+        - protocol: TCP
+          port: 8091 # LOOKUP_PORT
+    # External approved lookup service: comment out the block above.
+    # - to:
+    #     - ipBlock:
+    #         cidr: 198.51.100.0/28 # LOOKUP_ENDPOINT_CIDR
+    #   ports:
+    #     - protocol: TCP
+    #       port: 443
