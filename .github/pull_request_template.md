@@ -1,6 +1,6 @@
-<!-- Maintainers apply the `ready-for-review` label once the PR is ready for
-     review: it opts the PR into CodeRabbit and signals that the approval
-     ruleset should be satisfied. See CONTRIBUTING.md → Review Process. -->
+<!-- Maintainers apply ready-for-review for CodeRabbit and human review.
+     To avoid another automatic Fullsend run, apply skip-review first.
+     See CONTRIBUTING.md → Review Process. -->
 
 ## What and why
 

@@ -1,0 +1,109 @@
+name: Fullsend configuration
+
+on:
+  pull_request:
+    paths:
+      - repos.yaml
+      - .github/workflows/fullsend-config.yml
+      - scripts/check-fullsend-review.sh
+      - scripts/report-fullsend-drift.sh
+  schedule:
+    - cron: '17 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Report upstream releases and unresolved Fullsend threads
+        if: github.event_name != 'pull_request' && github.repository == 'eval-hub/eval-hub'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          pinned=$(yq -er '.github.fullsend_ref' repos.yaml)
+          latest=$(gh api repos/fullsend-ai/fullsend/releases/latest --jq .tag_name)
+          echo "Fullsend pin **$pinned** · [Latest release $latest](https://github.com/fullsend-ai/fullsend/releases/latest)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$latest" != "$pinned" ]]; then
+            echo "::notice::Compare the upstream review trigger and protected paths before upgrading."
+          fi
+
+          echo '### Unresolved Fullsend threads on open PRs' >> "$GITHUB_STEP_SUMMARY"
+          yq -er '.github.repos[].name' repos.yaml | while read -r repo; do
+            gh api --paginate "repos/$repo/pulls?state=open&per_page=100" --jq '.[].number' |
+            while read -r number; do
+              # GraphQL binds the variables via -F.
+              # shellcheck disable=SC2016
+              gh api graphql --paginate -F owner="${repo%/*}" -F name="${repo#*/}" -F number="$number" -f query='
+                query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $number) {
+                      reviewThreads(first: 100, after: $endCursor) {
+                        pageInfo { hasNextPage endCursor }
+                        nodes { isResolved comments(first: 1) { nodes { author { login } url } } }
+                      }
+                    }
+                  }
+                }' --jq '.data.repository.pullRequest.reviewThreads.nodes[]
+                  | select(.isResolved == false) | .comments.nodes[0]
+                  | select(.author.login == "fullsend-ai-review" or .author.login == "fullsend-ai-review[bot]") | .url'
+            done > "$RUNNER_TEMP/threads"
+            echo "- $repo — $(wc -l < "$RUNNER_TEMP/threads") unresolved" >> "$GITHUB_STEP_SUMMARY"
+            cut -d '#' -f 1 "$RUNNER_TEMP/threads" | sort | uniq -c |
+            while read -r count url; do
+              echo "  - [PR #${url##*/}]($url) — $count" >> "$GITHUB_STEP_SUMMARY"
+            done
+          done
+
+      - name: Verify the pinned Fullsend CLI
+        shell: bash
+        run: |
+          version=0.59.0
+          sha256=73e4b62ee74a0a7578d3b81cc81166f5db0985e94b2afb8f9d65c24081fc9b79
+          if [[ "$(yq -er '.github.fullsend_ref' repos.yaml)" != "v$version" ]]; then
+            echo "::error::Update the Fullsend CLI version and Linux amd64 checksum with repos.yaml"
+            exit 1
+          fi
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://github.com/fullsend-ai/fullsend/releases/download/v$version/fullsend_${version}_linux_amd64.tar.gz" -o fullsend.tar.gz
+          echo "$sha256  fullsend.tar.gz" | sha256sum -c -
+          tar -xzf fullsend.tar.gz fullsend
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Validate the manifest and lint each review agent
+        shell: bash
+        run: |
+          # Ask the CLI to validate a copy without contacting the managed repositories.
+          cp repos.yaml "$RUNNER_TEMP/repos.yaml"
+          fullsend repos set -f "$RUNNER_TEMP/repos.yaml" github.fullsend_ref "$(yq -er '.github.fullsend_ref' repos.yaml)"
+          # A shared default must not hide a missing per-repository emergency switch.
+          yq -o=json repos.yaml | jq -e '(.github.repos | length) > 0 and
+            all(.github.repos[]; (.config.kill_switch | type) == "boolean")
+            or error("Set a boolean config.kill_switch on every repository")' > /dev/null
+          mkdir -p "$RUNNER_TEMP/review"
+          yq -e -o=json -I=0 '. as $root | .github.repos[] |
+            {"name": .name, "config": ($root.defaults.config * $root.github.config * .config)}' repos.yaml |
+          while IFS= read -r entry; do
+            jq -r '.name' <<< "$entry"
+            jq -e '.config' <<< "$entry" > "$RUNNER_TEMP/review/config.yaml"
+            fullsend lint review --forge github --fullsend-dir "$RUNNER_TEMP/review"
+            bash scripts/check-fullsend-review.sh "$RUNNER_TEMP/review"
+          done
+
+      - name: Compare deployed Fullsend settings with repos.yaml
+        if: github.event_name != 'pull_request' && github.repository == 'eval-hub/eval-hub' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/report-fullsend-drift.sh >> "$GITHUB_STEP_SUMMARY"
