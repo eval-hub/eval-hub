@@ -165,9 +165,22 @@ func (sc *collectionGenerationScenario) trackAdmission() error {
 	if sc.location != want {
 		return fmt.Errorf("expected generation Location %q, got %q", want, sc.location)
 	}
+	// The readback can already contain the worker's final state.
+	if err := checkGenerationState(admitted.Status.State); err != nil {
+		return fmt.Errorf("invalid generation admission: %w", err)
+	}
 	sc.admission.Resource = resource
 	sc.admission.Request = admitted.Request
 	return nil
+}
+
+func checkGenerationState(state api.OverallState) error {
+	switch state {
+	case api.OverallStatePending, api.OverallStateRunning, api.OverallStateCompleted, api.OverallStateFailed, api.OverallStateCancelled:
+		return nil
+	default:
+		return fmt.Errorf("unexpected generation state %q", state)
+	}
 }
 
 func (sc *collectionGenerationScenario) checkAdmission() error {
@@ -306,10 +319,8 @@ func (sc *collectionGenerationScenario) pollGeneration(ctx context.Context, expe
 			}
 		}
 		lastState = polled.Status.State
-		switch lastState {
-		case api.OverallStatePending, api.OverallStateRunning, api.OverallStateCompleted, api.OverallStateFailed, api.OverallStateCancelled:
-		default:
-			return false, fmt.Errorf("unexpected generation state %q", lastState)
+		if err := checkGenerationState(lastState); err != nil {
+			return false, err
 		}
 		if lastState.String() == expected {
 			if lastState == api.OverallStateCompleted {

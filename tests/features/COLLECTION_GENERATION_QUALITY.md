@@ -1,7 +1,7 @@
 # Collection generation quality FVT
 
 The dedicated Shepard `Jenkinsfile.evalhub-collection-generation-quality` job selects
-the `@collection_generation_quality` scenario in
+the `@collection_quality` scenario in
 [`collection_generation.feature`](collection_generation.feature). It uses the existing generation FVT
 inputs `SERVER_URL`, `X_TENANT`, `AUTH_TOKEN`, `FVT_GENERATION_MODEL_NAME`, and
 `FVT_GENERATION_MODEL_URL`. Supply `FVT_GENERATION_MODEL_SECRET_REF` when the model
@@ -67,7 +67,8 @@ highest rating and multiplies by the fraction of selected entries with positive
 support. Overall is the mean of Validity, Relevance, and Coverage in percent.
 
 The default FVT tags exclude the quality scenario. The dedicated job selects
-it and supplies `FVT_REPORT_DIR` for the scoring artifacts.
+it and supplies `FVT_REPORT_DIR` for the scoring artifacts. The scenario fails
+if the directory setting is empty.
 Run the offline scoring and REST fixture checks with Go's test filter.
 
 ```bash

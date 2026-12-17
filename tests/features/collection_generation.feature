@@ -20,7 +20,7 @@ Feature: Collection generation
     And I set the wait interval to "{{env:FVT_GENERATION_WAIT_INTERVAL|2s}}"
 
   # Shepard selects this tag and supplies FVT_REPORT_DIR.
-  @collection_generation_quality
+  @collection_quality
   Scenario: Score one customer-support proposal
     Then I generate and score one customer-support proposal
 

@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cucumber/godog"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/validation"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
@@ -74,8 +73,8 @@ type runReport struct {
 
 func (sc *collectionGenerationScenario) scoreCustomerSupportProposal(ctx context.Context) error {
 	reportDir := os.Getenv("FVT_REPORT_DIR")
-	if reportDir == "" {
-		return godog.ErrSkip
+	if strings.TrimSpace(reportDir) == "" {
+		return errors.New("FVT_REPORT_DIR is required for the collection quality scenario")
 	}
 	for _, key := range []string{"SERVER_URL", "X_TENANT", "AUTH_TOKEN", "FVT_GENERATION_MODEL_NAME", "FVT_GENERATION_MODEL_URL"} {
 		if strings.TrimSpace(os.Getenv(key)) == "" {

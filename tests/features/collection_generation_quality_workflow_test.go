@@ -22,6 +22,7 @@ type qualityWorkflowFixture struct {
 	admissionState api.OverallState
 	wrongTenant    bool
 	categoryOnly   bool
+	noReportDir    bool
 	wantError      string
 }
 
@@ -36,6 +37,17 @@ func TestQualityWorkflowAgainstRESTFixture(t *testing.T) {
 			admissionState: api.OverallStatePending,
 			wrongTenant:    true,
 			wantError:      "invalid admitted generation identity",
+		})
+	})
+	t.Run("missing admission state", func(t *testing.T) {
+		testQualityWorkflowAgainstRESTFixture(t, qualityWorkflowFixture{
+			wantError: "unexpected generation state",
+		})
+	})
+	t.Run("missing report directory", func(t *testing.T) {
+		testQualityWorkflowAgainstRESTFixture(t, qualityWorkflowFixture{
+			noReportDir: true,
+			wantError:   "FVT_REPORT_DIR is required for the collection quality scenario",
 		})
 	})
 	t.Run("category without domains", func(t *testing.T) {
@@ -87,6 +99,11 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 		return response
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if fixture.noReportDir {
+			t.Errorf("unexpected REST request with no report directory: %s %s", req.Method, req.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		if req.Header.Get("X-Tenant") != tenant || req.Header.Get("X-User") != "test-user" ||
 			req.Header.Get("Authorization") != "Bearer fixture-token" {
 			t.Errorf("request to %s lacked the fixture identity", req.URL.Path)
@@ -170,7 +187,12 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 	t.Setenv("FVT_CA_CERT_PATH", "")
 
 	reportDir := t.TempDir()
-	t.Setenv("FVT_REPORT_DIR", reportDir)
+	if fixture.noReportDir {
+		t.Setenv("FVT_REPORT_DIR", "")
+	} else {
+		t.Setenv("FVT_REPORT_DIR", reportDir)
+	}
+	junitPath := filepath.Join(reportDir, "junit-collection-generation-quality.xml")
 	baseURL, err := url.Parse(server.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -193,14 +215,24 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 		},
 		Options: &godog.Options{
 			Paths:  []string{"collection_generation.feature"},
-			Tags:   "@collection_generation_quality",
-			Format: "junit:" + filepath.Join(reportDir, "junit-collection-generation-quality.xml"),
+			Tags:   "@collection_quality",
+			Format: "junit:" + junitPath,
 			Strict: true,
 		},
 	}
 	status := suite.Run()
 	if (status != 0) != (fixture.wantError != "") {
 		t.Fatalf("quality FVT exited with status %d, expected error %q", status, fixture.wantError)
+	}
+	if fixture.noReportDir {
+		junit, err := os.ReadFile(junitPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(junit), fixture.wantError) {
+			t.Fatalf("JUnit report omitted the configuration error %q", fixture.wantError)
+		}
+		return
 	}
 	if created.Load() != 1 || cleanedUp.Load() != 1 {
 		t.Fatalf("want one created and cleaned-up generation, got %d and %d", created.Load(), cleanedUp.Load())
@@ -226,8 +258,8 @@ func testQualityWorkflowAgainstRESTFixture(t *testing.T, fixture qualityWorkflow
 		if report.GenerationID != "fixture-1" || !strings.Contains(report.Error, fixture.wantError) {
 			t.Fatalf("unexpected proposal failure: ID %q, error %q", report.GenerationID, report.Error)
 		}
-		if fixture.wrongTenant && polled.Load() != 0 {
-			t.Fatalf("polled a generation after rejecting its tenant")
+		if (fixture.wrongTenant || fixture.admissionState == "") && polled.Load() != 0 {
+			t.Fatalf("polled a generation after rejecting its admission response")
 		}
 		return
 	}
