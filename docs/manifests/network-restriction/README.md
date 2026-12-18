@@ -13,6 +13,7 @@ Stop if the deployment uses a different topology.
 | `12-networkpolicy-allow-model.yaml` | Supervisor access to the model |
 | `13-networkpolicy-allow-lookup.yaml` | Supervisor access to lookup, subject to the active benchmark policy |
 | `14-networkpolicy-allow-gateway.yaml` | Supervisor registration and streams to the gateway |
+| `19-adminnetworkpolicy-supervisor-peer-deny.yaml` | Higher-precedence admin deny of supervisor-to-supervisor boundary-port traffic |
 | `20-adminnetworkpolicy-backstop.yaml` | Admin-tier restrictions, preserving driver-managed control traffic |
 | `21-egressfirewall-backstop.yaml` | Optional extra protection for external destinations only |
 | `30-probe.yaml` | Unprivileged namespace controls without OpenShell role labels |
@@ -30,10 +31,11 @@ reject overlaps with forbidden destinations. Run server-side dry runs first.
 Apply 00, then 10–14. Leave workload egress to the driver's per-pair
 `os-control-<id>` policy. Never broaden the supervisor selectors to all pods.
 The admin policy's control exception passes traffic to this driver policy.
+It cannot tell pairs apart, so 19 denies supervisors the boundary port.
 Only the active OpenShell policy distinguishes the two benchmarks.
 
 The pinned driver's additive supervisor allowance requires a verified
-higher-priority control. Apply 20 before admitting any evaluation. Check the
+higher-priority control. Apply 19, then 20, before admitting any evaluation. Check the
 served API first. A cluster serving ClusterNetworkPolicy requires a separately
 validated translation. An EgressFirewall cannot substitute for internal
 protection. The probe pods alone cannot demonstrate supervisor isolation.

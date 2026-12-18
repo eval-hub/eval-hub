@@ -1,0 +1,37 @@
+# Companion to 20. The admin tier cannot match a source to its paired
+# destination, so 20's pass-paired-control rule would otherwise hand
+# supervisor-to-supervisor traffic on the boundary port down to the
+# NetworkPolicy tier, where the pinned driver's additive supervisor egress
+# rule allows it. This policy selects only supervisors and denies them the
+# boundary port of every supervisor, so only workloads keep the control path.
+# It must take precedence over 20: keep its priority number lower than 20's.
+# Use the same namespace, labels and BOUNDARY_PORT as 20. All values are examples.
+apiVersion: policy.networking.k8s.io/v1alpha1
+kind: AdminNetworkPolicy
+metadata:
+  name: openshell-supervisor-peer-deny
+spec:
+  priority: 49
+  subject:
+    pods:
+      namespaceSelector:
+        matchLabels:
+          evalhub.io/sandbox-namespace: "true"
+      podSelector:
+        matchLabels:
+          openshell.ai/boundary-role: supervisor
+  egress:
+    - name: deny-supervisor-to-supervisor-control
+      action: Deny
+      to:
+        - pods:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: openshell-sandboxes
+            podSelector:
+              matchLabels:
+                openshell.ai/boundary-role: supervisor
+      ports:
+        - portNumber:
+            protocol: TCP
+            port: 9443 # BOUNDARY_PORT

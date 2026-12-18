@@ -1,8 +1,9 @@
 # OpenShell v0.1.12 with runtime-initiated control, dedicated supervisors
 # and a shared sandbox namespace. Verify the installed ANP schema, priority,
 # actual backend ports and peer labels before applying. All values are examples.
-# Pass defers to the lower tiers. It preserves the driver's per-pair control
-# allowance rather than granting connectivity between every pair.
+# Pass defers to the lower tiers. The admin tier cannot match pairs, so
+# pass-paired-control relies on the driver's per-pair control allowance and
+# on 19, which must be applied first to deny supervisors this port.
 # Use the matching 11–14 selectors. For external services switch BOTH layers
 # to approved CIDRs. Keep the final catch-all after all required exceptions.
 apiVersion: policy.networking.k8s.io/v1alpha1

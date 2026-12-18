@@ -69,7 +69,7 @@ Record the gateway Service, its backend port and the driver's TCP
 `boundary_port`. For each in-cluster endpoint, confirm the Service selector,
 EndpointSlice addresses, backend ports and actual pod labels. Match both
 namespace and pod labels. Confirm the DNS pod selector too. Review all
-examples in 11–14 and 20 against the approved bindings. For external
+examples in 11–14, 19 and 20 against the approved bindings. For external
 services use the same approved CIDRs in both layers. Do not apply unedited
 templates. Verify the served API and use `oc apply --dry-run=server` before applying.
 
@@ -89,9 +89,10 @@ Record the redacted outputs in the evidence checklist. If an unrelated
 NetworkPolicy already exists in the namespace, stop and reconcile it with the
 namespace owner before proceeding.
 
-Record whether the list contains `openshell-sandbox-backstop`. If it does
-or the list fails, leave existing policies untouched, skip creation of
-manifest 20 and consult the platform owner before Step 5.
+Record whether the list contains `openshell-sandbox-backstop` or
+`openshell-supervisor-peer-deny`. If it contains either or the list fails,
+leave existing policies untouched, skip creation of manifests 19 and 20 and
+consult the platform owner before Step 5.
 
 Save the original firewall YAML privately, including its UID and ordered
 `spec.egress` rules. Record absence only if the command succeeds with empty
@@ -224,17 +225,24 @@ affected driver, stop. The optional EgressFirewall in 21 can supplement the
 admin policy for external destinations only.
 
 ```sh
-# Only after confirmed absence in Step 1. Record the UID returned by create.
+# Only after confirmed absence in Step 1. Record each UID returned by create.
+# Create 19 first so supervisors never get 20's control-port pass on its own.
+oc create --dry-run=server -f 19-adminnetworkpolicy-supervisor-peer-deny.yaml &&
+  oc create -f 19-adminnetworkpolicy-supervisor-peer-deny.yaml -o jsonpath='{.metadata.uid}{"\n"}'
 oc create --dry-run=server -f 20-adminnetworkpolicy-backstop.yaml &&
   oc create -f 20-adminnetworkpolicy-backstop.yaml -o jsonpath='{.metadata.uid}{"\n"}'
-oc get adminnetworkpolicy openshell-sandbox-backstop -o yaml
+oc get adminnetworkpolicy openshell-supervisor-peer-deny openshell-sandbox-backstop -o yaml
 ```
+
+If 19 fails to create, stop and do not create 20 without it. Confirm that
+19's priority number is lower than 20's, so 19 takes precedence.
 
 The admin policy passes the runtime-to-supervisor control port to the
 driver's per-pair policy. It also passes supervisor-to-gateway traffic,
-DNS and approved upstream endpoints. Verify that only the matching pair
-has a lower-tier control allowance. Repeat Step 3 and require a fresh
-sandbox lifecycle in Step 6.
+DNS and approved upstream endpoints. The admin tier cannot match pairs, so
+19 denies every supervisor the boundary port of every supervisor. Verify
+that only the matching pair has a lower-tier control allowance. Repeat
+Step 3 and require a fresh sandbox lifecycle in Step 6.
 
 **The decisive test (isolated stack only, maintenance window):**
 
@@ -291,6 +299,12 @@ lookup endpoint, internal listener, external denial target, Kubernetes API
 (`https://kubernetes.default.svc/`), metadata addresses and another test
 tenant's endpoint. Use matched controls on each path. Verify gateway and
 DNS connectivity from supervisor traffic during sandbox startup.
+
+For the supervisor peer check, keep two qualification sandboxes alive at
+once. From supervisor A, try supervisor B's pod IP on `BOUNDARY_PORT` and
+require DENIED. The matching live control is B's paired runtime connecting
+to the same IP and port. Repeat in the other direction. A supervisor that
+reaches another supervisor's control port fails qualification.
 
 Require approved model and lookup reachability and confirmed denials for
 every other test above. Repeat for IPv6 where enabled. Use a live internal
@@ -374,11 +388,11 @@ the engagement's evidence store — this checklist is the index.
 | 6 | Namespace policies | Step 2 | default-deny and four supervisor-only allows | |
 | 7 | Default-deny controls and ingress | Step 3 | live listener and confirmed blocks | |
 | 8 | Driver-generated rules | Step 4 | post-create selectors and preflight decision recorded | |
-| 9 | Backstop on affected driver | Step 5 | independent internal and external enforcement | |
+| 9 | Backstop on affected driver | Step 5 | 19 created before 20 and takes precedence; independent internal and external enforcement | |
 | 10 | Backstop alone | Step 5 | model reachable, external and listener blocked, separate IPv4/IPv6 metadata results, temporary namespace deleted | |
 | 11 | Supervisor and workload identities | Step 6 | pinned image, UIDs, SCC, network mode, nodes | |
 | 12 | Supervisor allows | Step 6 | model, lookup, gateway and DNS work | |
-| 13 | Supervisor denials | Step 6 | internal, external, other tenant, API and IPv4/IPv6 metadata confirmed independently | |
+| 13 | Supervisor denials | Step 6 | internal, external, other tenant, another sandbox's supervisor on `BOUNDARY_PORT`, API and IPv4/IPv6 metadata confirmed independently | |
 | 14 | Workload isolation | Step 6 | only paired control connection permitted directly | |
 | 15 | Fresh sandbox lifecycle | Step 6 | User membership, control workspace denial, Ready, active policy, exec, deletion and storage pass | |
 | 16 | Both agents | Step 6 | full matrix on same nodes, verified effective hashes | |
@@ -396,13 +410,17 @@ oc delete networkpolicy default-deny allow-dns allow-model allow-lookup allow-ga
 oc delete pod probe-workload probe-supervisor -n openshell-sandboxes --ignore-not-found
 ```
 
-Only if Step 1 recorded absence and Step 5 created the backstop, use the
-UID from that create response. A UID mismatch stops deletion. Leave any
-replacement in place.
+Only if Step 1 recorded absence and Step 5 created the admin policies, use
+the UIDs from those create responses. A UID mismatch stops deletion. Leave
+any replacement in place. Delete 20 before 19, so supervisors never keep
+the control-port pass without the peer deny.
 
 ```sh
 oc delete --raw=/apis/policy.networking.k8s.io/v1alpha1/adminnetworkpolicies/openshell-sandbox-backstop -f - <<EOF
 {"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"${backstop_uid:?set recorded Step 5 UID}"}}
+EOF
+oc delete --raw=/apis/policy.networking.k8s.io/v1alpha1/adminnetworkpolicies/openshell-supervisor-peer-deny -f - <<EOF
+{"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"${peer_deny_uid:?set recorded Step 5 UID}"}}
 EOF
 ```
 
