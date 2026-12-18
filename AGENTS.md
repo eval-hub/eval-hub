@@ -225,6 +225,20 @@ Add exactly one attribution trailer per commit and do not stack several.
 
 For DCO sign-off, use `git commit -s` (or `git commit --signoff`). Do **not** include a `Signed-off-by` line in the commit message body; `-s` appends it from the author's configured `user.name` and `user.email`.
 
+## Production container build
+
+The production image for eval-hub is built by Konflux from the
+[`red-hat-data-services/eval-hub`](https://github.com/red-hat-data-services/eval-hub)
+repository using `Dockerfile.konflux`
+(<https://github.com/red-hat-data-services/eval-hub/blob/main/Dockerfile.konflux>),
+not from the `Containerfile` in this repository. The `Containerfile` here is
+for upstream and development builds only.
+
+When reviewing or making changes that affect the production image — base
+images, build steps, dependencies, the Go toolchain version, build arguments
+— flag that the downstream Konflux `Dockerfile.konflux` must be kept in sync
+separately; a change merged here does not reach production on its own.
+
 ## Architecture Overview
 
 Layout and request flow: **ARCHITECTURE.md** (in this repository). Supplementary docs: <https://github.com/eval-hub/eval-hub.github.io>.
