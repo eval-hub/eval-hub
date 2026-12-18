@@ -1,0 +1,48 @@
+# Qualification only. No ordinary Job or local runtime is registered.
+id: reference-agent
+name: Reference Agent
+title: Reference Agent
+description: Evaluate inventory lookups inside one fresh sandbox per benchmark.
+benchmarks:
+  - id: agent-local-lookup
+    name: Local inventory lookup
+    description: Retrieve the three inventory codes from the bundled fixture.
+    sandbox:
+      policy_ref: model-only
+    metadata:
+      schema_version: 1
+      evaluation_targets: [agent]
+      test_data:
+        requirement: bundled
+        accepted_types: []
+      model_roles:
+        - role: target
+          required: true
+          capabilities: [chat_completions, tool_calling]
+    metrics: [accuracy, tool_use_rate]
+    primary_score:
+      metric: accuracy
+      lower_is_better: false
+    pass_criteria:
+      threshold: 1.0
+  - id: agent-remote-lookup
+    name: Remote inventory lookup
+    description: Retrieve the same codes from the approved lookup service.
+    sandbox:
+      policy_ref: model-and-lookup
+    metadata:
+      schema_version: 1
+      evaluation_targets: [agent]
+      test_data:
+        requirement: bundled
+        accepted_types: []
+      model_roles:
+        - role: target
+          required: true
+          capabilities: [chat_completions, tool_calling]
+    metrics: [accuracy, tool_use_rate]
+    primary_score:
+      metric: accuracy
+      lower_is_better: false
+    pass_criteria:
+      threshold: 1.0

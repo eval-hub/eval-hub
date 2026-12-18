@@ -101,7 +101,7 @@ func loggerForRequest(logger *slog.Logger, req *http.Request) *slog.Logger {
 func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *slog.Logger, secretMountPath, saTokenPath string, retryMaxAttempts int, retryBaseBackoff time.Duration) *httputil.ReverseProxy {
 	secretCache := loadSecretCache(secretMountPath, logger)
 
-	var transport http.RoundTripper = &roundTripperFromClient{client: client}
+	var transport http.RoundTripper = &modelClientRoundTripper{client: client}
 	if retryMaxAttempts > 0 && defaultTarget != nil {
 		// Use the model HTTP client's timeout as the retry budget. The
 		// sidecar server sets no request deadline, so this is the only
@@ -216,8 +216,7 @@ func NewModelReverseProxy(defaultTarget *url.URL, client *http.Client, logger *s
 	return rp
 }
 
-// modelRoundTripper wraps an inner RoundTripper and intercepts requests marked with the
-// xModelAuthError sentinel header, returning 400 Bad Request without forwarding.
+// modelRoundTripper handles model auth errors and forwards model requests.
 type modelRoundTripper struct {
 	inner  http.RoundTripper
 	logger *slog.Logger
@@ -231,6 +230,56 @@ func (t *modelRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		return newSyntheticResponse(req, http.StatusBadRequest, strings.NewReader(errMsg+"\n")), nil
 	}
 	return t.inner.RoundTrip(req)
+}
+
+type modelClientRoundTripper struct {
+	client *http.Client
+}
+
+func (t *modelClientRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return doModelProxyRequest(t.client, req)
+}
+
+func isModelWebSocketUpgrade(req *http.Request) bool {
+	// ReverseProxy validates the Connection token before forwarding Upgrade.
+	// Keep the exact protocol match: ReverseProxy compares the full Upgrade
+	// value, and Go's transport forces HTTP/1.1 only for an exact WebSocket match.
+	return strings.EqualFold(req.Header.Get("Upgrade"), "websocket")
+}
+
+// doModelProxyRequest forwards requests for both the per-job and local model proxies.
+func doModelProxyRequest(client *http.Client, req *http.Request) (*http.Response, error) {
+	if client.Timeout <= 0 || !isModelWebSocketUpgrade(req) {
+		return client.Do(req)
+	}
+
+	// Client.Timeout hides the Write method ReverseProxy needs on a 101 body.
+	// Keep the same transport and redirect policy, but enforce the budget via
+	// the request context so we can stop the timer once the upgrade succeeds.
+	upgradeClient := *client
+	upgradeClient.Timeout = 0
+	ctx, cancel := context.WithCancelCause(req.Context())
+	timer := time.AfterFunc(client.Timeout, func() { cancel(context.DeadlineExceeded) })
+	stopOnCancel := context.AfterFunc(ctx, func() { timer.Stop() })
+
+	resp, err := upgradeClient.Do(req.WithContext(ctx))
+	if err != nil {
+		cancel(err)
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		// Detach the cancellation callback before checking whether the timer stopped or fired.
+		stopOnCancel()
+		if !timer.Stop() {
+			// The timer fired (or the downstream canceled) as the 101 arrived.
+			cancel(context.DeadlineExceeded)
+			_ = resp.Body.Close()
+			return nil, context.Cause(ctx)
+		}
+	}
+	// Keep the timer active while ReverseProxy copies a non-101 body. net/http
+	// cancels the parent request context when the handler returns, stopping the timer.
+	return resp, nil
 }
 
 // retryRoundTripper retries transient upstream failures with exponential backoff.
@@ -508,6 +557,12 @@ func (t *retryRoundTripper) forwardOnce(req *http.Request, deadline time.Time) (
 }
 
 func (t *retryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	// The model client bounds the handshake itself. A retry deadline or body
+	// wrapper would interfere with the writable stream returned by a 101.
+	if isModelWebSocketUpgrade(req) {
+		return t.inner.RoundTrip(req)
+	}
+
 	// Only retry requests the Rewrite function marked as primary-route (routed
 	// to the model.url endpoint) AND that are idempotent inference operations.
 	// The context key carries the routing decision from credential resolution —

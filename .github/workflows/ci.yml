@@ -409,8 +409,8 @@ jobs:
         cache: true
     - name: Run Gosec Security Scanner
       env:
-        GOSECGOVERSION: go1.27.4
-        GOTOOLCHAIN: go1.27.4
+        GOSECGOVERSION: go1.27.5
+        GOTOOLCHAIN: go1.27.5
       # Pinned past the v2.30.0 tag on purpose: the tag commit's action.yml still
       # resolved the gosec 2.29.0 image (sha256:a6cd2f30…), which bundles
       # golang.org/x/tools v0.49.0 and cannot read Go 1.27 export data
@@ -419,7 +419,7 @@ jobs:
       # the first commit whose action.yml references the gosec 2.30.0 image
       # (x/tools v0.52.0, export data version 5).  Move to v2.30.1 or later once
       # a tag publishes that image, and keep this pin in step with go.mod.
-      uses: securego/gosec@4d3f35919d6561487c5a1f528f3086c8f35c34b3 # v2.30.0 image
+      uses: securego/gosec@87d3941c7c6185759d8a693b57c32b229d0be44f # v2.30.0 image
       with:
         args: >-
           -fmt sarif -out gosec-results.sarif -stdout -verbose=text
@@ -427,7 +427,7 @@ jobs:
           --exclude-rules=internal/eval_hub/runtimes/local/local_runtime\.go:G204;internal/eval_runtime_sidecar/proxy/http_client\.go:G402;internal/eval_hub/runtimes/shared/data_sources\.go:G101;internal/eval_hub/maintenance/resource_janitor\.go:G118,G404
           ./...
     - name: Upload SARIF file to GitHub Security tab
-      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       if: always()
       with:
         sarif_file: gosec-results.sarif
@@ -463,6 +463,14 @@ jobs:
         tags: evalhub:pr-check
     - name: Dry-run Docker image
       run: docker run --rm evalhub:pr-check /app/eval-hub --local --help
+    - name: Check idle startup and reference agent execution
+      run: |
+        container=$(docker run -d --rm --network none evalhub:pr-check sleep infinity)
+        trap 'docker rm -f "$container"' EXIT
+        # With no job on stdin the agent must reject the input with exit code 3.
+        status=0
+        docker exec "$container" /app/reference-agent || status=$?
+        test "$status" -eq 3
 
   docker-build-push:
     runs-on: ubuntu-latest

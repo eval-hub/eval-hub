@@ -399,12 +399,12 @@ start-inspector-mcp:
 
 lint: vet golangci-lint ## Lint the code (go vet + golangci-lint)
 
-# Pinned for the Go toolchain declared in go.mod, currently go 1.27.4: v2.15.0
+# Pinned for the Go toolchain declared in go.mod, currently go 1.27.5: v2.15.0
 # bundles golang.org/x/tools v0.52.0, which understands Go 1.27 export data
 # (version 5). v2.12.2 and v2.13.x predate that support and fail under
-# GOTOOLCHAIN=go1.27.4 with "cannot decode ... export data version 5 is greater
+# GOTOOLCHAIN=go1.27.5 with "cannot decode ... export data version 5 is greater
 # than maximum supported version 4"; v2.14.0 is the oldest release that works, so
-# this pin must not be downgraded below v2.14.0 while go.mod targets go 1.27.4.
+# this pin must not be downgraded below v2.14.0 while go.mod targets go 1.27.5.
 # Keep in sync with .github/workflows/golangci-lint.yml (see AGENTS.md -> Code
 # Quality): bump both when go.mod or this version changes.
 GOLANGCI_LINT_VERSION ?= v2.15.0
@@ -433,10 +433,10 @@ $(GOLANGCI_LINT):
 	@echo "Installing golangci-lint $(GOLANGCI_LINT_VERSION) with $(GO_TOOLCHAIN) into $(dir $(GOLANGCI_LINT))..."
 	GOBIN='$(dir $(GOLANGCI_LINT))' GOTOOLCHAIN=$(GO_TOOLCHAIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
-# Pinned for the Go toolchain declared in go.mod, currently go 1.27.4: v1.9.0
+# Pinned for the Go toolchain declared in go.mod, currently go 1.27.5: v1.9.0
 # bundles golang.org/x/tools v0.52.0. v1.1.4 (x/tools v0.29.0) panics in the SSA
 # builder with `panic: unexpected expr: *ast.KeyValueExpr` while analysing the
-# linux-tagged standard-library sources under go1.27.4, so it fails on the Linux
+# linux-tagged standard-library sources under go1.27.5, so it fails on the Linux
 # CI runner even though it can pass on macOS with the same binary. Like
 # golangci-lint this tool parses the standard library, so the pin must move with
 # go.mod (see AGENTS.md -> Code Quality).
@@ -515,7 +515,7 @@ test: ## Run unit tests (including fuzz seed corpora and a short fuzzing pass)
 	@echo "Running unit tests..."
 	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./internal/... ./cmd/... ./pkg/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
 	# An explicit test filter runs feature helper unit tests instead of the Godog suite.
-	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/features/... -run "^Test" | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
+	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/features/... ./tests/feasibility/... -run "^Test" | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
 	@$(MAKE) test-fuzz
 	@echo "Unit tests complete"
 
@@ -562,7 +562,7 @@ test-coverage: $(BIN_DIR) ## Run unit tests with coverage
 test-race: ## Run unit tests with race detector but without coverage
 	@echo "Running unit tests with race detector..."
 	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) ./internal/... ./cmd/... ./pkg/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
-	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/features/... -run "^Test" | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
+	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) ./tests/features/... ./tests/feasibility/... -run "^Test" | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
 	@echo "Race tests complete"
 
 test-fvt-race: start-service ## Run FVT (API + MCP) with race detector but without coverage
@@ -603,7 +603,7 @@ SERVER_URL ?= http://localhost:8080
 
 FVT_TESTS ?= ./tests/features/...
 FVT_OUTPUT ?= --godog.format=junit:${PWD}/$(BIN_DIR)/junit-fvt-report.xml,pretty
-FVT_TAGS ?= --godog.tags=~@ignore && ~@mlflow && ~@cluster && ~@local_runtime && ~@benchmark_providers
+FVT_TAGS ?= --godog.tags=~@ignore && ~@mlflow && ~@cluster && ~@local_runtime && ~@benchmark_providers && ~@collection_quality
 FVT_CONCURRENCY ?= 1
 
 .PHONY: test-benchmarks test-benchmarks-kind test-benchmarks-kind-latest test-benchmarks-kind-deploy test-benchmarks-kind-token-check generate-benchmark-configs

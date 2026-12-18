@@ -229,6 +229,35 @@ func (w *readDeadlineRecorder) SetReadDeadline(deadline time.Time) error {
 	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(deadline)
 }
 
+func TestNewModelProxy_NoReadDeadlineForBodylessUpgrade(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(upstream.Close)
+
+	retries := 1
+	cfg := &config.Config{Sidecar: &config.SidecarConfig{Model: &config.SidecarModelConfig{
+		URL: upstream.URL, HTTPTimeout: time.Second, RetryMaxAttempts: &retries,
+	}}}
+	handler, err := newModelProxy(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	request.Header.Set("Connection", "Upgrade")
+	request.Header.Set("Upgrade", "websocket")
+	response := httptest.NewRecorder()
+	writer := &readDeadlineRecorder{ResponseWriter: response}
+	handler.ServeHTTP(writer, request)
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want upstream rejection %d", response.Code, http.StatusUnauthorized)
+	}
+	if !writer.deadline.IsZero() {
+		t.Fatal("bodyless WebSocket upgrade unexpectedly set a server read deadline")
+	}
+}
+
 func TestNewModelProxy_StalledUploadAbortsAtReadDeadline(t *testing.T) {
 	// Regression test through the real HTTP handler: Go's HTTP/1 server
 	// body holds a mutex while reading, so the retry transport's timeout

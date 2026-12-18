@@ -225,9 +225,49 @@ Add exactly one attribution trailer per commit and do not stack several.
 
 For DCO sign-off, use `git commit -s` (or `git commit --signoff`). Do **not** include a `Signed-off-by` line in the commit message body; `-s` appends it from the author's configured `user.name` and `user.email`.
 
+## Production container build
+
+The production image for eval-hub is built by Konflux from the
+[`red-hat-data-services/eval-hub`](https://github.com/red-hat-data-services/eval-hub)
+repository using `Dockerfile.konflux`
+(<https://github.com/red-hat-data-services/eval-hub/blob/main/Dockerfile.konflux>),
+not from the `Containerfile` in this repository. The `Containerfile` here is
+for upstream and development builds only.
+
+When reviewing or making changes that affect the production image — base
+images, build steps, dependencies, the Go toolchain version, build arguments
+— flag that the downstream Konflux `Dockerfile.konflux` must be kept in sync
+separately; a change merged here does not reach production on its own.
+
 ## Architecture Overview
 
 Layout and request flow: **ARCHITECTURE.md** (in this repository). Supplementary docs: <https://github.com/eval-hub/eval-hub.github.io>.
+
+### Automated code reviews
+
+- Prioritize correctness, security, regressions and API compatibility. For each
+  defect, cite the affected code, a plausible input or sequence of events, and
+  the resulting impact. Label unverified assumptions as questions.
+- Recommend the smallest fix within the PR's scope. Avoid speculative edge
+  cases and abstractions for hypothetical future requirements.
+- On re-review, check previous findings and defects introduced by the latest
+  changes. Reopen settled decisions only when new evidence warrants it.
+  Check existing threads before reporting the same issue as another reviewer.
+
+### Cross-repository reviews
+
+Use [BOOKMARKS.md](./BOOKMARKS.md) to trace a changed interface to its consumers.
+Check REST fields against the Python SDK, job payloads and callbacks against
+adapters, and deployment settings against the TrustyAI operator. Consider
+whether an older deployed client or adapter can still use the changed service.
+
+Use the [RHOAI Next architecture](https://github.com/opendatahub-io/architecture-context/tree/main/architecture/rhoai.next/eval-hub/.analyzer)
+for development and the matching release directory for release-specific work,
+for example [RHOAI 3.7](https://github.com/opendatahub-io/architecture-context/tree/main/architecture/rhoai-3.7/eval-hub/.analyzer).
+
+For a compatibility finding, cite the affected consumer, file and revision,
+and show which input or behavior breaks. If the consumer is unavailable,
+identify the unverified assumption and what would confirm it.
 
 ### Project Structure
 

@@ -1,4 +1,3 @@
-@cluster @collection_generation
 Feature: Collection generation
   A tenant can generate a dry-run collection proposal and track it independently of evaluation jobs.
 
@@ -19,8 +18,13 @@ Feature: Collection generation
     And I set the wait deadline to "{{env:FVT_GENERATION_WAIT_DEADLINE|10m}}"
     And I set the wait interval to "{{env:FVT_GENERATION_WAIT_INTERVAL|2s}}"
 
+  # Shepard selects this tag and supplies FVT_REPORT_DIR.
+  @collection_quality @ignore
+  Scenario: Score one customer-support proposal
+    Then I generate and score one customer-support proposal
+
   # Run against an unconfigured server with FVT_GENERATION_UNCONFIGURED=true.
-  @collection_generation_unconfigured @negative
+  @cluster @collection_generation @collection_generation_unconfigured @negative
   Scenario: Valid generation is unavailable when the feature is unconfigured
     Given the unconfigured generation target is selected
     When I send a POST request to "/api/v1/evaluations/collections/generation" with body:
@@ -30,7 +34,7 @@ Feature: Collection generation
     Then the collection generation request should be rejected with 503
     And the response should equal the value "collection_generation_not_configured" at path "message_code"
 
-  @collection_generation_live
+  @cluster @collection_generation @collection_generation_live
   Rule: A configured service admits valid requests and exposes their durable outcome
 
     Background:
@@ -95,7 +99,7 @@ Feature: Collection generation
       When I submit a collection generation request with:
         """
         {
-          "evaluation_goal":"Compare math reasoning using benchmarks from both Inspect and Lighteval",
+          "evaluation_goal":"Create an evaluation collection for math reasoning. Select one relevant benchmark from Inspect and one from LightEval.",
           "provider_filter":" inspect , lighteval ",
           "max_benchmarks":100,
           "strictness":"strict",

@@ -302,7 +302,8 @@ type ExperimentConfig struct {
 type DateTime string
 
 func DateTimeToString(date time.Time) DateTime {
-	return DateTime(date.Format("2006-01-02T15:04:05Z07:00"))
+	// Preserve fractions accepted by DateTimeFromString without padding whole seconds.
+	return DateTime(date.Format(time.RFC3339Nano))
 }
 
 func DateTimeFromString(date DateTime) (time.Time, error) {

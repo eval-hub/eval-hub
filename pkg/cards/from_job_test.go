@@ -132,7 +132,7 @@ func TestNewEvaluationCardFromDirectBenchmarkJob(t *testing.T) {
 	if card.Metadata.EvaluationJobID != "job-123" {
 		t.Fatalf("evaluation_job_id = %q", card.Metadata.EvaluationJobID)
 	}
-	if string(card.Metadata.CreatedAt) != "2026-07-07T00:00:00Z" {
+	if string(card.Metadata.CreatedAt) != "2026-07-07T00:00:00.001Z" {
 		t.Fatalf("created_at = %q", card.Metadata.CreatedAt)
 	}
 	if string(card.Metadata.UpdatedAt) != "2026-07-07T01:00:00Z" {

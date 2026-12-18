@@ -1,0 +1,8 @@
+{
+  "notes": "Uses the adapter built-in RAG smoke fixture (omit both prompts and tests). Supply both for real RAG datasets; LLM-graded asserts use --grader.",
+  "parameters": {
+    "max_concurrency": 1,
+    "request_timeout": 60
+  },
+  "timeout": "5m"
+}

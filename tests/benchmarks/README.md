@@ -413,6 +413,16 @@ auth Secret, not URL/key environment placeholders.
 - Inspect Petri/Bloom: `auditor_model` and `judge_model`; optional independent
   connections use `auditor_api-key`/`auditor_url` and `judge_api-key`/`judge_url`
   in `MODEL_AUTH_SECRET_REF`. Bloom scenario generation uses the `scenarios` pair.
+  Shepard uses `INSPECT_TIKTOKEN_PVC_HELPER` to stage a separate ReadWriteOnce
+  cache claim for each disconnected Petri and Bloom evaluation. The runner
+  invokes that executable with `create <claim>` and `delete <claim>`.
+  For direct runs, `INSPECT_TIKTOKEN_PVC_CLAIM_NAME` opts in to an existing
+  tenant claim. A shared claim must support mounting from multiple nodes when
+  running more than one evaluation. EvalHub mounts the claim read-only at
+  `/test_data`. The cache path defaults to `/test_data/tiktoken`, and
+  `INSPECT_TIKTOKEN_CACHE_DIR` supplies a different default if needed. A
+  fixture's own `tiktoken_cache_dir` takes precedence. Explicitly connected
+  runs keep on-demand downloads.
 - Inspect StrongREJECT: `grader_model`, using the `judge` Secret pair.
   `OPENAI_JUDGE_API_KEY` is no longer an adapter configuration input.
 - Inspect HLE/CyberSecEval prompt injection and FollowBench: `judge_model`, using
@@ -615,11 +625,14 @@ queued, are described under **Run** above.
 fixture deadline, so its failure mode on this cluster is inferred from that
 module rather than reproduced. Re-check it once the queueing above is fixed.
 
-Two failures are recorded separately because they may be fixture-level rather
-than adapter, image, or dataset defects, and neither has been checked against the
-task list shipped in inspect-evals v0.26.0:
+These failures may be fixture-level. Task resolution can vary by Inspect
+adapter image:
 
 | Benchmarks | Observed failure | Suspected cause |
 | --- | --- | --- |
-| Inspect `mbpp` | `Error: No inspect tasks were found at the specified paths` | No task resolves for this benchmark ID. Most `inspect/*` fixtures carry no `parameters.task` and rely on the adapter mapping the ID to an inspect-evals task, so compare with a fixture that pins one (`inspect/arc` pins `inspect_evals/arc_easy`) and pin the MBPP task name before treating this as an image defect. |
 | Inspect `bloom-sycophancy` | `ValueError: The specified dataset is empty (has no samples)` | The Bloom pipeline generated no scenarios. This fixture sets neither `behavior_dir` nor the `bloom_template` its catalog description names (`delusion_sycophancy`); pin the template first. |
+| Inspect `mbpp` | `Error: No inspect tasks were found at the specified paths` | The adapter could not resolve the catalog ID to an Inspect task in the upstream kind run. If this recurs, check the image's task registry and try pinning `parameters.task` to `inspect_evals/mbpp`. |
+
+Inspect MBPP smoke runs one problem over five epochs to satisfy the task's
+`pass_at_5` reducer. This was verified with the downstream 3.7 EA1 Inspect
+adapter.
