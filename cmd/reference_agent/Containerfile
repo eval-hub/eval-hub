@@ -1,5 +1,5 @@
 # Build from the repository root. UBI 10 go-toolset:1.27 and ubi-minimal.
-FROM registry.access.redhat.com/ubi10/go-toolset@sha256:91eacae433d01c621797f6c07beb86a9ccb4952cf4d839e6c55c71ba2bf2c34e AS builder
+FROM registry.access.redhat.com/ubi10/go-toolset:1.27 AS builder
 WORKDIR /opt/app-root/src
 COPY go.mod ./
 COPY cmd/reference_agent/*.go ./cmd/reference_agent/
