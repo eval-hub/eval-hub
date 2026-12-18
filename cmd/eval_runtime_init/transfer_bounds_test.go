@@ -13,10 +13,11 @@ import (
 func TestS3TransferManagerBoundsTransferBuffers(t *testing.T) {
 	// These counts come from transfermanager's private async writer. Recheck
 	// them when the selected version changes or the module is replaced.
-	// v0.6.6 re-audited 2026-12-14: internal/io/async_writer_at.go is unchanged
-	// (jobQueueDepth 64, numWriteWorkers 32); the v0.6.4-v0.6.6 changelogs list
-	// dependency-only updates.
-	const auditedVersion = "v0.6.6"
+	// v0.6.9 re-audited 2026-12-18: internal/io/async_writer_at.go is identical
+	// to v0.6.6 (jobQueueDepth 64, numWriteWorkers 32); the v0.6.7-v0.6.9
+	// changelogs list dependency-only updates (smithy-go, SDK modules, minimum
+	// Go 1.25).
+	const auditedVersion = "v0.6.9"
 	output, err := exec.Command("go", "list", "-m", "-f", "{{.Version}}{{with .Replace}} (replaced){{end}}",
 		"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager").CombinedOutput()
 	if err != nil {
