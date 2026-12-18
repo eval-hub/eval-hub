@@ -1,0 +1,117 @@
+---
+config:
+  look: classic
+---
+sequenceDiagram
+    autonumber
+    actor U as Client / SDK
+    participant E as EvalHub API / runtime
+    participant R as TrustyAI reconciler
+    participant P as Platform sandbox service
+    participant I as Identity issuer / token broker
+    participant G as OpenShell gateway / driver
+    participant K as Guardrails / K8s controllers
+    participant S as Job sandbox (primary evaluator)
+    participant B as Trusted per-job broker
+    participant C as Child sandbox
+    participant X as Trusted integration relay
+
+    U->>E: Submit evaluation with provider / collection
+    E->>E: Authorize tenant and resolve required profiles and capabilities
+    alt Mandatory sandbox or required capability unavailable
+        E-->>U: Descriptive error, no plain Job fallback
+    else Kueue-enabled installation with no qualified admission adapter
+        E-->>U: Refuse as unsupported before any sandbox launches, never dispatched unqueued
+    else Preflight passes
+        E->>E: Persist evaluation and durable dispatch intent
+        E->>R: Create versioned SandboxedEvaluation (idempotent)
+        E-->>U: Evaluation ID through existing asynchronous API
+        R->>P: Ensure job (tenant UID, profiles, envelope, deadline)
+        P->>P: Obtain aggregate admission for the declared footprint, through the qualified Kueue adapter where present
+        P->>I: Obtain automation and job identity (audience, subject, role claim)
+        P->>G: Ensure tenant workspace in the sandbox namespace, templates, credential and provider bindings, membership
+        Note over P,B: One workspace per tenant, job-scoped capability,<br/>broker outside sandbox
+        R->>R: Create the per-job broker, relay and capability Secret in the instance adapter namespace
+        P->>B: Register per-job gateway user membership and lifecycle workload authorization
+        B->>P: Observe own-job lifecycle intent with workload authentication
+        B->>G: CreateSandbox with request_id from the correlation key and the complete approved profile
+        G->>I: Validate token audience, subject and workspace role
+        G->>K: Create sandbox resources in the dedicated sandbox namespace
+        K->>K: Per-sandbox admission: image, limits, runtime, policy, storage
+        Note over G,K: Namespace guardrails<br/>attested at install/upgrade,<br/>per-sandbox admission on<br/>every create
+        K-->>G: Attest readiness and release approved execution
+        G->>S: Start sandbox runtime / evaluator
+        Note over S: Receives only the<br/>job-scoped broker<br/>capability, never a<br/>gateway credential or<br/>pod-creation token
+        G-->>B: Workspace and sandbox names/IDs, sandbox namespace UID
+        B->>P: Persist job-bound sandbox observations
+        P-->>R: Return acknowledged observations for CR status
+        R->>E: Mirror benchmark Running and provenance
+        loop Each qualified child request within declared limits (permitted where the approved profile declares children)
+            S->>B: Kubernetes-shaped create (job authentication)
+            B->>B: Reject foreign jobs, bind caller and validate kind, image, fan-out, depth, TTL
+            B->>I: Obtain user-role token for this workspace
+            B->>G: Create child with pinned policy and provider bindings
+            G->>I: Validate token audience, subject and workspace role
+            G->>G: Independently authorize workspace and effective profile
+            G->>K: Submit child Sandbox for the same admission path
+            K->>K: Per-sandbox admission: image, limits, runtime, policy, storage
+            K->>C: Start child sandbox
+            G-->>B: Child sandbox ID and state
+            B-->>S: Logical Pod-compatible result
+            S->>B: exec / log / attach
+            B->>G: Qualified remote-execution / stream operation
+            G->>C: Supervisor-mediated command / observation
+            C-->>G: Output, stream state and exit status
+            G-->>B: Stream / exit status
+            B-->>S: Qualified Kubernetes-compatible stream
+        end
+        S->>X: Job-bound events and result artifacts
+        X->>X: Bind tenant, evaluation and benchmark, enforce destination allowlist
+        X->>E: Authorized tenant / evaluation / benchmark update
+        alt Completion or failure
+            R->>R: Record execution outcome and freeze child spawning
+        else Cancel request or absolute deadline
+            U->>E: Cancel evaluation (or deadline fires)
+            E->>R: Reconcile cancellation / deadline
+        end
+        Note over R,K: Removal order is normative: freeze, revoke,<br/>terminate and export, delete sandboxes, delete<br/>adapters, verify
+        R->>P: Persist generation-bound freeze, capability revocation and stop intent
+        B->>P: Observe own-job intent, reject creates, revoke capability and acknowledge
+        B->>G: StopSandbox for the primary and its children, preserving storage
+        G->>K: Terminate workloads and supervisors
+        B->>P: Acknowledge termination and closed streams
+        P-->>R: Revocation and termination confirmed
+        R->>P: Persist final export intent
+        X->>P: Observe own-job export intent and acknowledge staged or trusted storage export
+        P-->>R: Verified export state or retained artifact references
+        alt Required export complete or authorized data disposition
+            R->>P: Persist sandbox deletion intent after verified export or disposition
+            B->>P: Observe acknowledged deletion permission
+            B->>G: DeleteSandbox with allow_missing for the primary and children
+            G->>K: Delete the job's sandbox resources from the shared namespace
+            K-->>P: Sandbox deletion, PVC/PV reclamation and job-scoped state absence
+            alt Sandbox deletion and reclamation confirmed
+                P->>P: Revoke job gateway and lifecycle identities
+                P-->>R: Identity revocation confirmed
+                R->>R: Delete adapter Kubernetes objects last, leaving tenant workspace and bindings
+                R->>P: Report verified adapter absence under operator workload identity
+                alt Adapter absence and all cleanup evidence verified
+                    P-->>R: CleanupComplete plus audit / deletion evidence, release capacity
+                    R->>E: Final outcome + export / cleanup provenance
+                    R->>R: Remove finalizer
+                else Adapter deletion or verification blocked
+                    P-->>R: CleanupBlocked with retained resource IDs
+                    R->>R: Keep finalizer, retry, alert and record durable orphan responsibility
+                end
+            else Sandbox deletion or reclamation blocked
+                P-->>R: CleanupBlocked with retained resource IDs
+                R->>R: Keep finalizer, retry and alert
+            end
+        else Required export blocked
+            R->>P: Retain stopped output and durable cleanup intent for bounded recovery
+            R->>R: Keep finalizer, transfer responsibility only by explicit administrator action
+            R->>E: Results failure and visible cleanup / retention state
+        end
+        Note over R,K: Platform TTL sweeper recovers after crashes,<br/>timeout is not cleanup success
+        Note over I,G: Issuer outage or an invalid<br/>or expired identity fails<br/>closed, with no shared<br/>service identity
+    end

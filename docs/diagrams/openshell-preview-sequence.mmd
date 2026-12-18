@@ -1,0 +1,99 @@
+---
+title: Agent evaluation lifecycle — RHOAI 3.7 GA release (Developer Preview)
+config:
+  look: classic
+  sequence:
+    actorMargin: 48
+    width: 174
+    height: 50
+    messageMargin: 22
+    diagramMarginX: 24
+    diagramMarginY: 16
+    noteMargin: 10
+    mirrorActors: true
+    showSequenceNumbers: false
+  themeCSS: |
+    text[y="-25"] { text-anchor: middle; transform: translateX(2.6%); font-size: 22px !important; font-weight: bold; fill: #233d56 !important; }
+    rect.actor { fill: #233d56 !important; stroke: #233d56 !important; }
+    text.actor, text.actor tspan { fill: white !important; font-weight: bold; }
+    .note { fill: #f9fbfe !important; stroke: #8ca4bc !important; }
+    .noteText, .noteText tspan { fill: #183955 !important; }
+    .actor-line { stroke: #97a8b7 !important; }
+---
+sequenceDiagram
+    participant U as User<br/>REST API or SDK
+    participant E as EvalHub API<br/>and runtime
+    participant L as Launcher namespace<br/>Job and sidecar
+    participant G as OpenShell gateway<br/>and driver
+    participant S as Agent sandbox<br/>and supervisor
+    participant M as Model and tool<br/>endpoints
+    rect rgb(233, 241, 252)
+        Note over U,M: 1. Admission — Administrator has bound the project namespace UID to a dedicated workspace
+        U->>E: Submit one benchmark with X-Tenant
+        E->>E: Verify project UID and workspace<br/>Resolve trusted benchmark policy_ref
+        break Missing policy, tenant approval absent or caller override
+            E-->>U: Reject before reserving a slot
+        end
+        E->>E: Atomically reserve per-tenant slot<br/>in launcher namespace if eligible
+        break Disabled, Kueue enabled, invalid request or busy project
+            E-->>U: Reject before launch
+        end
+        E-->>U: Evaluation ID
+        E->>L: Start Job with tenant credentials<br/>and pinned native policy
+    end
+    rect rgb(232, 247, 241)
+        Note over U,M: 2. Execution — Only the launcher has the workspace credential
+        L->>G: Create with approved policy<br/>and run UUID as request ID
+        G->>S: Provision fresh sandbox via controller
+        break Create outcome unknown
+            L-->>E: Keep slot blocked until reconciled by run ID
+        end
+        G-->>L: Sandbox ID and readiness
+        L->>E: Persist sandbox ID for original tenant
+        E-->>L: Confirm ID recorded
+        L->>G: Read sandbox policy status
+        G-->>L: Load state, revision and active version
+        break Cannot confirm the approved policy is active by the deadline
+            L->>G: Delete without executing the agent
+            L-->>E: Fail run and block slot if deletion is uncertain
+            E-->>U: Policy verification failed
+        end
+        L->>E: Record verified policy hash and active version
+        L->>G: Execute approved agent task
+        G->>S: Start agent and evaluator
+        alt Task returns a result
+            loop Until task ends or step limit is reached
+                S->>M: Call model through supervisor
+                M-->>S: Tool request or final answer
+                opt Tool needs network access
+                    S->>S: Check destination against this run’s policy
+                    S->>M: Send only permitted tool requests
+                end
+            end
+            S->>S: Score agent actions and task outcome
+            L->>G: Fetch result on task exit
+            S-->>G: Result file
+            G-->>L: Bounded result
+            L->>L: Validate task outcome and metrics
+        else Client cancels during execution
+            U->>E: Cancel
+            E->>L: Cancel only the matched launcher Job
+        else Failure or deadline
+            L->>L: Abort task and begin cleanup
+        end
+    end
+    rect rgb(251, 244, 228)
+        Note over U,M: 3. Teardown — Completion, failure, cancellation and deadline all require deletion
+        alt Launcher available and deletion confirmed
+            L->>G: Stop execution and delete sandbox
+            G->>S: Remove sandbox and reclaim storage
+            G-->>L: Confirm deletion
+            L-->>E: Sidecar sends status with original X-Tenant
+            E->>E: Verify tenant and run ID<br/>Release verified slot
+            E-->>U: Outcome and score if successful
+        else Launcher lost, gateway unavailable or cleanup uncertain
+            E->>E: Keep recovery record and block slot
+            E-->>U: Show unresolved cleanup
+            Note over E,S: Administrator verifies ownership, reconciles by run ID and confirms volume reclamation<br/>before releasing the slot. Never replay execution or fall back to a plain Job.
+        end
+    end
