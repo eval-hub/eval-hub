@@ -169,8 +169,8 @@ parameters:
 
   - name: num_tasks
     type: integer
-    default: 5
-    description: Number of tasks to run.
+    default: null
+    description: Optional task cap. Defaults to all staged records, or five inline/generated tasks. Explicit caps report loaded, selected and dropped counts.
 
   - name: max_steps
     type: integer
