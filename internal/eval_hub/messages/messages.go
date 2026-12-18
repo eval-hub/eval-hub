@@ -26,7 +26,7 @@ var (
 		"The {{.Type}} resource '{{.ResourceId}}' was not found.",
 		"resource_not_found",
 	)
-	// CollectionGenerationNotConfigured The temporary generation API implementation is not active without mock=true.
+	// CollectionGenerationNotConfigured Generation admission requires a worker runtime, image, and guardrails.
 	CollectionGenerationNotConfigured = createMessage(
 		constants.HTTPCodeServiceUnavailable,
 		"Collection generation is not configured.",
@@ -78,6 +78,12 @@ var (
 		constants.HTTPCodeConflict,
 		"The job {{.Id}} can not be {{.NewStatus}} because it is '{{.Status}}'.",
 		"job_can_not_be_updated",
+	)
+
+	BenchmarkCanNotBeUpdated = createMessage(
+		constants.HTTPCodeConflict,
+		"Benchmark {{.Index}} cannot be marked {{.NewStatus}} because its state is '{{.Status}}'.",
+		"benchmark_can_not_be_updated",
 	)
 
 	// PostProcessingSourceNotCompleted The source evaluation job must be completed.

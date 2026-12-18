@@ -77,3 +77,8 @@ properties:
       CollectionConfig.evaluation_targets vocabulary. Used to auto-populate
       collection-level evaluation_targets when not explicitly set on the collection.
       Example values: model, agent.
+      Deprecated: declare metadata.evaluation_targets instead. This field stays
+      readable as a deprecated alias, and metadata.evaluation_targets wins when
+      both are present.
+  metadata:
+    $ref: ./BenchmarkMetadata.yaml

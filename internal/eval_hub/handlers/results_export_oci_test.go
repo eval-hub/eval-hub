@@ -134,7 +134,7 @@ func TestOCIReportingSuccessAndUnchangedTerminalCallback(t *testing.T) {
 			exporter := &ociOutcomeExporter{result: evalcards.ExportResult{OCIArtifact: publishedCard()}, err: errors.New("MLflow upload failed")}
 			storage := &ociReportingStorage{job: job, done: make(chan struct{})}
 			h := &Handlers{validate: newOCIWorkflowValidator(t), resultsExporter: exporter, bundlePublisherFactory: &stubBundleFactory{ref: publishedBundle()}}
-			h.onEvaluationJobUpdated(context.Background(), storage, func(context.Context) (*api.EvaluationJobResource, error) { return job, nil }, api.OverallStateRunning, nil)
+			h.onEvaluationJobUpdated(context.Background(), storage, func(context.Context) (*api.EvaluationJobResource, error) { return job, nil }, abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStateRunning, NewState: state}, nil)
 			awaitExportSignal(t, storage.done)
 			want := []api.OCIProcessingState{api.OCIProcessingRunning, api.OCIProcessingCompleted}
 			if !reflect.DeepEqual(storage.calls, want) {
@@ -157,7 +157,7 @@ func TestOCIReportingSuccessAndUnchangedTerminalCallback(t *testing.T) {
 			if !bytes.Equal(before, after) || job.Results.Benchmarks[0].Metrics["accuracy"] != 0.7 {
 				t.Fatal("evaluation status or benchmark results changed")
 			}
-			h.onEvaluationJobUpdated(context.Background(), storage, func(context.Context) (*api.EvaluationJobResource, error) { return job, nil }, state, nil)
+			h.onEvaluationJobUpdated(context.Background(), storage, func(context.Context) (*api.EvaluationJobResource, error) { return job, nil }, abstractions.EvaluationJobUpdateOutcome{PreviousState: state, NewState: state}, nil)
 			if exporter.calls != 1 || !reflect.DeepEqual(storage.calls, want) {
 				t.Fatal("unchanged callback repeated exports or regressed progress")
 			}

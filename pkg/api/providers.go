@@ -52,7 +52,25 @@ type BenchmarkResource struct {
 	// EvaluationTargets lists the AI entity types this benchmark evaluates (snake_case).
 	// Used to auto-populate CollectionConfig.EvaluationTargets when the collection does not set it explicitly.
 	// Example values: model, agent.
+	//
+	// Deprecated: declare Metadata.EvaluationTargets instead. This field stays
+	// readable as a deprecated alias, and Metadata.EvaluationTargets wins when
+	// both are present.
 	EvaluationTargets []string `mapstructure:"evaluation_targets" yaml:"evaluation_targets" json:"evaluation_targets,omitempty"`
+
+	// Metadata is the declarative capability metadata for this benchmark.
+	// It is declared per benchmark; a provider has no metadata block of its own.
+	Metadata *BenchmarkMetadata `mapstructure:"metadata" yaml:"metadata" json:"metadata,omitempty"`
+}
+
+// EffectiveEvaluationTargets returns the evaluation targets declared by the
+// benchmark metadata, falling back to the deprecated top-level
+// evaluation_targets field. Metadata wins when both are set.
+func (b BenchmarkResource) EffectiveEvaluationTargets() []string {
+	if b.Metadata != nil && len(b.Metadata.EvaluationTargets) > 0 {
+		return b.Metadata.EvaluationTargets
+	}
+	return b.EvaluationTargets
 }
 
 type ProviderConfig struct {

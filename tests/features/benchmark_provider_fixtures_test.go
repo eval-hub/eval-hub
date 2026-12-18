@@ -7,6 +7,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/eval-hub/eval-hub/internal/safefile"
+	"github.com/eval-hub/eval-hub/internal/testhelpers"
+	"go.yaml.in/yaml/v4"
 )
 
 // Keep the provider scenarios' result-count assertions in sync with the job
@@ -23,6 +27,9 @@ func TestBenchmarkProviderFixtureCounts(t *testing.T) {
 	}
 	jobStep := regexp.MustCompile(`(?m)^\s*When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/([^"]+)"$`)
 	countStep := regexp.MustCompile(`(?m)^\s*And the array at path "results.benchmarks" in the response should have length (\d+)$`)
+	failedWaitStep := regexp.MustCompile(`(?m)^\s*And I wait for the evaluation job status to be "failed"$`)
+	failedStateStep := regexp.MustCompile(`(?m)^\s*And the response should contain the value "failed" at path "\$\.status\.state"$`)
+	benchmarkErrorStep := regexp.MustCompile(`(?m)^\s*And the response should contain the value ".+" at path "\$\.status\.benchmarks\[0\]\.error_message\.message"$`)
 
 	for _, scenario := range scenarios[1:] {
 		name, _, _ := strings.Cut(scenario, "\n")
@@ -32,7 +39,16 @@ func TestBenchmarkProviderFixtureCounts(t *testing.T) {
 			if len(job) == 0 && len(count) == 0 {
 				t.Skip("scenario does not submit a job fixture")
 			}
-			if len(job) != 2 || len(count) != 2 {
+			if len(job) != 2 {
+				t.Fatal("scenario with a result-count assertion must submit a job fixture")
+			}
+			if len(count) != 2 {
+				// Expected-failure scenarios that verify both the failed job state and
+				// its benchmark error do not produce successful benchmark results.
+				if failedWaitStep.MatchString(scenario) && failedStateStep.MatchString(scenario) && benchmarkErrorStep.MatchString(scenario) {
+					t.Log("allowing expected-failure scenario without a benchmark result-count assertion")
+					return
+				}
 				t.Fatal("scenario must submit a job fixture and assert its benchmark result count")
 			}
 			want, err := strconv.Atoi(count[1])
@@ -69,5 +85,44 @@ func TestBenchmarkProviderFixtureCounts(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// The group 3 scenario is ignored in FVT, so check its catalog references here.
+func TestInspectGroup3FixtureMatchesCatalog(t *testing.T) {
+	const providerID = "inspect"
+	root, err := testhelpers.RepoRoot()
+	if err != nil {
+		t.Fatalf("locate repository root: %v", err)
+	}
+	data, err := safefile.ReadFile(root, filepath.Join("config", "providers", providerID+".yaml"))
+	if err != nil {
+		t.Fatalf("read Inspect catalog: %v", err)
+	}
+	var catalog struct {
+		Benchmarks []struct {
+			ID string `yaml:"id"`
+		} `yaml:"benchmarks"`
+	}
+	if err := yaml.Unmarshal(data, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	registered := make(map[string]bool, len(catalog.Benchmarks))
+	for _, benchmark := range catalog.Benchmarks {
+		registered[benchmark.ID] = true
+	}
+
+	expectedFields, err := loadExpectedFieldsConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := evaluateJsonnetPayloadDocument(t, &scenarioConfig{}, "evaluation_job_inspect_group3.jsonnet")
+	for _, benchmark := range doc.Benchmarks {
+		if benchmark.ProviderID != providerID || !registered[benchmark.ID] {
+			t.Errorf("group 3 submits %s/%s, which is absent from the Inspect catalog", benchmark.ProviderID, benchmark.ID)
+		}
+		if len(expectedFields[providerID][benchmark.ID].AdditionalInfo) == 0 {
+			t.Errorf("group 3 benchmark %s has no expected additional_info fields", benchmark.ID)
+		}
 	}
 }

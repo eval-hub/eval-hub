@@ -108,6 +108,15 @@ image that reads the role-specific projected Secret entries. Optional
 `judge_api-key` and `judge_url` entries select a separate judge connection;
 without them Ragas uses the evaluated model's endpoint and credential.
 
+### ATIF scenario requirements
+
+The scenarios use `MODEL_URL`, `MODEL_NAME`, and `MODEL_AUTH_SECRET_REF`. The
+FVT requires `MODEL_AUTH_SECRET_REF` to name an existing Secret in the evaluation
+job's namespace, even when the model endpoint does not require authentication.
+They also require `MLFLOW_TRACKING_URI`. Test data is cloned from
+`eval-hub/eval-hub-contrib` at the pinned revision in the fixture; evaluation
+pods need GitHub access. Set `ATIF_TEST_DATA_GIT_REF` to override the revision.
+
 ### Local Server Mode (Default)
 
 If `SERVER_URL` is not set, the tests will automatically start the server in a separate goroutine before running the test suite. The server will be started on:
@@ -139,15 +148,43 @@ catalogs for runs against a model endpoint:
   smoke run bounded.
 - GuideLLM uses `throughput` and `quick_perf_test`; the broader scheduling and
   performance profiles are excluded from this baseline run.
+- DataBench uses `databench_lite` with a single example for result and artifact
+  checks. Its test-block assertion is temporarily disabled because the provider
+  has no agreed `pass_criteria.threshold` yet (RHAI-138328).
+- Inspect result coverage runs groups 4 and 5. Group 4 includes HumanEval,
+  MBPP, GSM8K, MATH, AIME 2024/2025, MMLU-Pro, BBH, and ARC; it omits SWE-Bench
+  because the adapter image lacks its optional dependency, and MMLU/GPQA because
+  Inspect cannot resolve those tasks. Group 5 includes HellaSwag, Winogrande,
+  TruthfulQA, SimpleQA, BFCL, and a custom ARC-Easy task; it omits HLE/GAIA
+  because their datasets are gated and AgentDojo/TheAgentCompany because their
+  optional dependencies are unavailable. Petri groups 1/2 and Bloom group 3
+  remain ignored because they need at least 12,289 tokens, above the current
+  12,288-token endpoint limit. DocVQA remains ignored until a vision endpoint
+  is configured. The test-block assertions for groups 4/5 are temporarily
+  disabled while standard Inspect pass criteria are missing (RHAI-138376).
+- RULER uses 13 cases split across three groups: NIAH single-noise/essay/UUID/
+  multikey; NIAH needle-background/multikey-UUID/multivalue/multiquery; and
+  variable-tracking/common-words/frequency-words/QA-SQuAD/QA-HotpotQA. Each uses
+  a 4,096-token context and one sample to keep these runs bounded.
 - LightEval uses two groups of generative tasks. The LiteLLM endpoint backend
   does not implement loglikelihood, and the affected TruthfulQA generation
   formatter requires fields absent from its dataset. The baseline also omits
   the AIME and LiveCodeBench cases.
+- ATIF covers one trajectory benchmark with separate result-verification and
+  MLflow artifact-readback scenarios.
 - LM Evaluation Harness omits ACLUE, CMMLU, SCROLLS, and Pile tasks that fail
   dataset loading because remote-code trust is not enabled. It also omits
   `careqa_open_perplexity` and `tinyTruthfulQA`, which require additional
   packages, and the affected HumanEval/MBPP tasks that require code execution
   opt-in or are unavailable in the adapter.
+- CLEAR artifact scenarios are ignored until the target environment supplies a
+  seeded MLflow trace experiment. MTEB uses `MTEB_MODEL_NAME` when set, otherwise
+  it defaults to `sentence-transformers/all-MiniLM-L6-v2`; the sample-limit
+  scenario also verifies no-MLflow behavior, while the artifact scenario
+  (`@mlflow`) requires an available MLflow experiment. Both MTEB scenarios are
+  `@connected`: the adapter downloads the embedding model and task data from
+  Hugging Face at runtime, so evaluation pods need Hugging Face access or a
+  configured mirror.
 
 These selections do not change the provider catalogs. Individual catalog
 benchmarks can still be run through the opt-in [benchmark smoke suite](../benchmarks/README.md).
@@ -176,7 +213,8 @@ go test ./tests/features -run '^TestBenchmarkProviderFixtureCounts$'
 | `@info` | Authenticated service metadata and tenant queue tests in `info.feature` |
 | `@mcp` | MCP tool and resource scenarios in `mcp.feature` |
 | `@cluster` | Tests that require the Kubernetes cluster runtime (default `make test-fvt` excludes them via `~@cluster` in `FVT_TAGS`) |
-| `@local_runtime` | Scenarios that require a **fully functional local evaluation runtime**—eval-hub in local mode (embedded FVT server with `LocalMode`, or a binary started with `--local`). Use for flows such as local evaluation jobs that run to completion. Distinct from `@cluster`. **Excluded by default for `make test-fvt`/CI** via `~@local_runtime` in Makefile `FVT_TAGS`; `suite_test.go` only defaults to `~@ignore`, so plain `go test ./tests/features/...` does not exclude `@local_runtime` unless you set `GODOG_TAGS` |
+| `@collection_quality` | [Collection generation quality scoring](COLLECTION_GENERATION_QUALITY.md), excluded by default and selected by the dedicated Shepard job |
+| `@local_runtime` | Scenarios that require a **fully functional local evaluation runtime**—eval-hub in local mode (embedded FVT server with `LocalMode`, or a binary started with `--local`). Use for flows such as local evaluation jobs that run to completion. Distinct from `@cluster`. **Excluded by default for `make test-fvt`/CI** via `~@local_runtime` in Makefile `FVT_TAGS`; plain `go test ./tests/features/...` includes `@local_runtime` by default. Use `GODOG_TAGS` to select scenarios explicitly |
 | `@local` | Still used on some evaluation scenarios in `evaluations.feature` for local (non-cluster) job flows; prefer `@local_runtime` for new scenarios that depend on full local job/runtime execution |
 | `@gpu` | GPU resource management scenarios in `gpu_resources.feature`; requires a cluster with GPU test setup (see `GPU_TESTING.md`) |
 | `@kueue` | Scenarios that require Kueue queue integration (`evaluation_jobs.feature`, `gpu_resources.feature`) |

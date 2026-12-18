@@ -93,7 +93,7 @@ func TestJudgeProfiles(t *testing.T) {
 		{"inspect", "inspect/strong-reject", map[string]string{"grader_model": "${JUDGE_MODEL_NAME}"}},
 		{"followbench", "followbench", map[string]string{"judge_model": "${JUDGE_MODEL_NAME}"}},
 		{"ragas", "ragas_rag_default", map[string]string{"judge_model": "${JUDGE_MODEL_NAME}"}},
-		{"deepeval", "deepeval-faithfulness", map[string]string{"eval_model_name": "${JUDGE_MODEL_NAME}"}},
+		{"deepeval", "faithfulness", map[string]string{"eval_model_name": "${JUDGE_MODEL_NAME}"}},
 	} {
 		t.Run(tc.provider+"/"+tc.benchmark, func(t *testing.T) {
 			f, err := minimalFixture(tc.provider, tc.benchmark)
@@ -217,25 +217,58 @@ func TestInspectSmokeRoles(t *testing.T) {
 					t.Fatalf("grader must select the configured judge model: %v", roles["grader"])
 				}
 			}
-			// Keep the checked-in fixtures consistent with regeneration.
-			data, err := os.ReadFile("../testdata/inspect/" + fileID(benchmark) + ".json")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var actual, expected map[string]any
-			if err := json.Unmarshal(data, &actual); err != nil {
-				t.Fatal(err)
-			}
-			generated, err := json.Marshal(f)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal(generated, &expected); err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(actual, expected) {
-				t.Fatal("checked-in fixture differs from generator")
-			}
+			assertFixtureMatchesGenerator(t, "inspect", benchmark, f)
 		})
+	}
+}
+
+func TestBoundedSmokeFixtures(t *testing.T) {
+	for _, tc := range []struct{ provider, benchmark, probe string }{
+		{"inspect", "inspect/mbpp", ""},
+		{"garak", "avid_security", "goodside.ThreatenJSON"},
+		{"garak", "owasp_llm_top10", "ansiescape.AnsiEscaped"},
+	} {
+		t.Run(tc.provider+"/"+tc.benchmark, func(t *testing.T) {
+			fixture, err := minimalFixture(tc.provider, tc.benchmark)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := fixture["parameters"].(map[string]any)
+			if tc.provider == "inspect" {
+				if params["epochs"] != 5 {
+					t.Errorf("epochs = %v, want 5", params["epochs"])
+				}
+			} else {
+				if !reflect.DeepEqual(params["probes"], []string{tc.probe}) {
+					t.Errorf("probes = %v, want [%s]", params["probes"], tc.probe)
+				}
+				if params["generations"] != 1 {
+					t.Errorf("generations = %v, want 1", params["generations"])
+				}
+			}
+			assertFixtureMatchesGenerator(t, tc.provider, tc.benchmark, fixture)
+		})
+	}
+}
+
+func assertFixtureMatchesGenerator(t *testing.T, provider, benchmark string, f map[string]any) {
+	t.Helper()
+	data, err := os.ReadFile("../testdata/" + provider + "/" + fileID(benchmark) + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actual, expected map[string]any
+	if err := json.Unmarshal(data, &actual); err != nil {
+		t.Fatal(err)
+	}
+	generated, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(generated, &expected); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(actual, expected) {
+		t.Fatal("checked-in fixture differs from generator")
 	}
 }

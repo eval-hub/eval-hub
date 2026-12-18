@@ -1,0 +1,12 @@
+{
+  "notes": "Kind-aligned smoke: garak.encoding + base64 with max_objectives=1 and max_concurrency=1. Avoids foundry dataset HTTPS pulls; optional attacker/scorer role keys in MODEL_AUTH_SECRET_REF.",
+  "parameters": {
+    "max_concurrency": 1,
+    "max_objectives": 1,
+    "scenario": "garak.encoding",
+    "techniques": [
+      "base64"
+    ]
+  },
+  "timeout": "15m"
+}

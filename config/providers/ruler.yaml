@@ -35,7 +35,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - niah_single_1.overall
     primary_score:
@@ -56,7 +62,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - niah_single_2.overall
     primary_score:
@@ -77,7 +89,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - niah_single_3.overall
     primary_score:
@@ -99,7 +117,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - niah_multikey_1.overall
     primary_score:
@@ -120,7 +144,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - niah_multikey_2.overall
     primary_score:
@@ -141,7 +171,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - niah_multikey_3.overall
     primary_score:
@@ -162,7 +198,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - niah_multivalue.overall
     primary_score:
@@ -183,7 +225,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - niah_multiquery.overall
     primary_score:
@@ -205,7 +253,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - vt.overall
     primary_score:
@@ -226,7 +280,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - cwe.overall
     primary_score:
@@ -246,7 +306,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - fwe.overall
     primary_score:
@@ -267,7 +333,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [full_document_qa, long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - qa_1.overall
     primary_score:
@@ -288,7 +360,13 @@ benchmarks:
     domains: [grounded_document_understanding]
     tasks: [full_document_qa, long_context_understanding]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
+      tokenizer:
+        required: true
+        source: model_name
+        parameter: tokenizer_path
     metrics:
       - qa_2.overall
     primary_score:

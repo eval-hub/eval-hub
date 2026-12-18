@@ -271,9 +271,6 @@ func TestDownloadObjectS3Error(t *testing.T) {
 	}
 }
 
-// TestRunMissingSecrets covers the tm := transfermanager.New(client) line in run() by
-// providing all required env vars and writing secrets to a temp dir, then failing at
-// ListObjects (no real S3) — enough to reach and execute the TM construction line.
 func TestRunMissingEnvVars(t *testing.T) {
 	// Not parallel — modifies process env vars
 	t.Setenv(envHFRepoID, "")

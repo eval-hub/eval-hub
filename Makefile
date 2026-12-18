@@ -1,5 +1,5 @@
-.PHONY: help autoupdate-precommit pre-commit clean build build-coverage build-service build-init build-sidecar build-mcp build-generation-worker build-all-platforms cross-compile-mcp build-all-platforms-mcp cross-compile-sidecar build-all-platforms-sidecar start-service stop-service start-sidecar stop-sidecar lint golangci-lint validate-configs test test-e2e test-fuzz test-fvt-server test-fvt-server-local test-fvt-server-local-mlflow test-all test-coverage test-fvt-coverage test-fvt-server-coverage test-all-coverage install-deps update-deps get-deps fmt vet generate-public-docs verify-api-docs generate-ignore-file documentation check-unused-components docker-image-local docker-mcp-version test-mcp-build-all test-mcp-binary-info test-mcp-binary-naming test-mcp-version test-mcp-no-runtime-deps test-mcp-container-build test-mcp-container-http test-mcp-checksums test-mcp-formula-syntax test-mcp-native-smoke test-mcp-brew-install test-mcp-brew-test test-mcp-brew-uninstall test-mcp-cross-platform test-mcp-fvt test-mcp-e2e test-mcp test-mcp-vscode test-help clean-mcp-wheels build-mcp-wheel build-all-mcp-wheels show-local-api-docs doc-build clean-container-storage clean-container-storage-help
-.PHONY: help autoupdate-precommit pre-commit clean build build-coverage build-service build-init build-sidecar build-mcp build-all-platforms cross-compile-mcp build-all-platforms-mcp cross-compile-sidecar build-all-platforms-sidecar start-service stop-service start-sidecar stop-sidecar lint golangci-lint govulncheck validate-configs test test-fuzz test-fvt-server test-fvt-server-local test-fvt-server-local-mlflow test-all test-coverage test-fvt-coverage test-fvt-server-coverage test-all-coverage install-deps update-deps get-deps fmt vet generate-public-docs verify-api-docs generate-ignore-file documentation check-unused-components docker-image-local docker-mcp-version test-mcp-build-all test-mcp-binary-info test-mcp-binary-naming test-mcp-version test-mcp-no-runtime-deps test-mcp-container-build test-mcp-container-http test-mcp-checksums test-mcp-formula-syntax test-mcp-native-smoke test-mcp-brew-install test-mcp-brew-test test-mcp-brew-uninstall test-mcp-cross-platform test-mcp-fvt test-mcp-e2e test-mcp test-mcp-vscode test-help clean-mcp-wheels build-mcp-wheel build-all-mcp-wheels show-local-api-docs doc-build clean-container-storage clean-container-storage-help
+.PHONY: help autoupdate-precommit pre-commit clean build build-coverage build-service build-init build-sidecar build-mcp build-generation-worker build-all-platforms cross-compile-mcp build-all-platforms-mcp cross-compile-sidecar build-all-platforms-sidecar start-service stop-service start-sidecar stop-sidecar lint golangci-lint validate-configs test test-e2e test-fuzz test-fvt-server test-fvt-server-local test-fvt-server-local-mlflow test-all test-coverage test-fvt-coverage test-fvt-server-coverage test-all-coverage test-race test-fvt-race test-all-race install-deps update-deps get-deps fmt vet generate-public-docs verify-api-docs generate-ignore-file documentation check-unused-components docker-image-local docker-mcp-version test-mcp-build-all test-mcp-binary-info test-mcp-binary-naming test-mcp-version test-mcp-no-runtime-deps test-mcp-container-build test-mcp-container-http test-mcp-checksums test-mcp-formula-syntax test-mcp-native-smoke test-mcp-brew-install test-mcp-brew-test test-mcp-brew-uninstall test-mcp-cross-platform test-mcp-fvt test-mcp-e2e test-mcp test-mcp-vscode test-help clean-mcp-wheels build-mcp-wheel build-all-mcp-wheels show-local-api-docs doc-build clean-container-storage clean-container-storage-help
+.PHONY: help autoupdate-precommit pre-commit clean build build-coverage build-service build-init build-sidecar build-mcp build-all-platforms cross-compile-mcp build-all-platforms-mcp cross-compile-sidecar build-all-platforms-sidecar start-service stop-service start-sidecar stop-sidecar lint golangci-lint govulncheck validate-configs test test-fuzz test-fvt-server test-fvt-server-local test-fvt-server-local-mlflow test-all test-coverage test-fvt-coverage test-fvt-server-coverage test-all-coverage test-race test-fvt-race test-all-race install-deps update-deps get-deps fmt vet generate-public-docs verify-api-docs generate-ignore-file documentation check-unused-components docker-image-local docker-mcp-version test-mcp-build-all test-mcp-binary-info test-mcp-binary-naming test-mcp-version test-mcp-no-runtime-deps test-mcp-container-build test-mcp-container-http test-mcp-checksums test-mcp-formula-syntax test-mcp-native-smoke test-mcp-brew-install test-mcp-brew-test test-mcp-brew-uninstall test-mcp-cross-platform test-mcp-fvt test-mcp-e2e test-mcp test-mcp-vscode test-help clean-mcp-wheels build-mcp-wheel build-all-mcp-wheels show-local-api-docs doc-build clean-container-storage clean-container-storage-help
 
 GOPATH := $(shell go env GOPATH)
 # Honour a configured GOBIN, falling back to GOPATH/bin when it is unset, so
@@ -319,14 +319,14 @@ build-generation-worker: $(BIN_DIR) ## Build the collection-generation worker bi
 build: build-service build-init build-sidecar build-mcp build-generation-worker ## Build the binaries
 
 build-coverage: $(BIN_DIR) ## Build the binaries with coverage
-	@echo "Building $(BINARY_NAME)-cov with -cover -covermode=atomic -ldflags ${LDFLAGS} "
-	@go build -race -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(BINARY_NAME)-cov $(CMD_PATH)
+	@echo "Building $(BINARY_NAME)-cov with $(RACE_FLAGS) -cover -covermode=atomic -ldflags ${LDFLAGS} "
+	@go build $(RACE_FLAGS) -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(BINARY_NAME)-cov $(CMD_PATH)
 	@echo "Build complete: $(BIN_DIR)/$(BINARY_NAME)-cov"
 	@echo "Building $(INIT_BINARY_NAME)-cov with -cover -covermode=atomic -ldflags ${LDFLAGS} "
-	@go build -race -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(INIT_BINARY_NAME)-cov $(INIT_CMD_PATH)
+	@go build -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(INIT_BINARY_NAME)-cov $(INIT_CMD_PATH)
 	@echo "Build complete: $(BIN_DIR)/$(INIT_BINARY_NAME)-cov"
 	@echo "Building $(SIDECAR_BINARY_NAME)-cov with -cover -covermode=atomic -ldflags ${LDFLAGS} "
-	@go build -race -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(SIDECAR_BINARY_NAME)-cov $(SIDECAR_CMD_PATH)
+	@go build -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(SIDECAR_BINARY_NAME)-cov $(SIDECAR_CMD_PATH)
 	@echo "Build complete: $(BIN_DIR)/$(SIDECAR_BINARY_NAME)-cov"
 
 SERVER_PID_FILE ?= $(BIN_DIR)/pid
@@ -399,12 +399,12 @@ start-inspector-mcp:
 
 lint: vet golangci-lint ## Lint the code (go vet + golangci-lint)
 
-# Pinned for the Go toolchain declared in go.mod, currently go 1.27.3: v2.15.0
+# Pinned for the Go toolchain declared in go.mod, currently go 1.27.5: v2.15.0
 # bundles golang.org/x/tools v0.52.0, which understands Go 1.27 export data
 # (version 5). v2.12.2 and v2.13.x predate that support and fail under
-# GOTOOLCHAIN=go1.27.3 with "cannot decode ... export data version 5 is greater
+# GOTOOLCHAIN=go1.27.5 with "cannot decode ... export data version 5 is greater
 # than maximum supported version 4"; v2.14.0 is the oldest release that works, so
-# this pin must not be downgraded below v2.14.0 while go.mod targets go 1.27.3.
+# this pin must not be downgraded below v2.14.0 while go.mod targets go 1.27.5.
 # Keep in sync with .github/workflows/golangci-lint.yml (see AGENTS.md -> Code
 # Quality): bump both when go.mod or this version changes.
 GOLANGCI_LINT_VERSION ?= v2.15.0
@@ -433,10 +433,10 @@ $(GOLANGCI_LINT):
 	@echo "Installing golangci-lint $(GOLANGCI_LINT_VERSION) with $(GO_TOOLCHAIN) into $(dir $(GOLANGCI_LINT))..."
 	GOBIN='$(dir $(GOLANGCI_LINT))' GOTOOLCHAIN=$(GO_TOOLCHAIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
-# Pinned for the Go toolchain declared in go.mod, currently go 1.27.3: v1.9.0
+# Pinned for the Go toolchain declared in go.mod, currently go 1.27.5: v1.9.0
 # bundles golang.org/x/tools v0.52.0. v1.1.4 (x/tools v0.29.0) panics in the SSA
 # builder with `panic: unexpected expr: *ast.KeyValueExpr` while analysing the
-# linux-tagged standard-library sources under go1.27.3, so it fails on the Linux
+# linux-tagged standard-library sources under go1.27.5, so it fails on the Linux
 # CI runner even though it can pass on macOS with the same binary. Like
 # golangci-lint this tool parses the standard library, so the pin must move with
 # go.mod (see AGENTS.md -> Code Quality).
@@ -501,9 +501,13 @@ FUZZTIME ?= 10000x
 # GitHub release, with and without workspaces), which cold-cache can take longer
 # than a few minutes, so the unit-test budget is deliberately generous.
 GO_TEST_TIMEOUT ?= 30m
+# Race detector flag for tests and coverage builds. CI can override to disable
+# race+coverage multiplicative overhead (e.g. RACE_FLAGS= for coverage-only jobs).
+RACE_FLAGS ?= -race
 # The full disconnected curated-collection suite stages four adapter bundles
-# and submits benchmark jobs serially; allow enough time for all 24 smoke cases.
+# and submits benchmark jobs serially; allow enough time for all 23 smoke cases.
 E2E_TEST_TIMEOUT ?= 480m
+E2E_GENERATION_TIMEOUT ?= 30m
 # Packages that define Fuzz* tests. Keep in sync when adding new fuzz targets.
 FUZZ_PACKAGES ?= ./internal/eval_hub/runtimes/k8s ./pkg/ociclient ./pkg/mlflowclient ./pkg/api ./internal/eval_hub/handlers ./internal/eval_hub/storage/sql/shared ./internal/eval_hub/config ./internal/eval_runtime_sidecar/handlers ./internal/eval_runtime_sidecar/proxy ./internal/evalhub_mcp/server ./internal/safefile ./cmd/eval_runtime_init
 
@@ -517,6 +521,14 @@ test: ## Run unit tests (including fuzz seed corpora and a short fuzzing pass)
 
 test-e2e: ## Auto-discover and run applicable end-to-end tests against the current Kubernetes context
 	@go test -v -count=1 -timeout=$(E2E_TEST_TIMEOUT) ./tests/e2e/...
+
+.PHONY: test-e2e-generation
+test-e2e-generation: ## Run collection-generation tests against the deployed Kind profile
+	@EVALHUB_GENERATION_E2E=true KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" \
+		EVALHUB_KUBECONFIG_FILE="$(EVALHUB_KUBECONFIG_FILE)" \
+		go test -v -count=1 -timeout=$(E2E_GENERATION_TIMEOUT) ./tests/e2e -run '^TestCollectionGenerationKind$$'
+	@go test -v -count=1 ./internal/eval_hub/server ./internal/eval_hub/generation/worker ./internal/guardrails \
+		-run '^Test(CollectionGenerationAdmissionAndRoutes|CollectionGenerationFailuresAndCleanupRetry|WorkerRunsGenerationThroughSidecar|NeMoDecisions)$$'
 
 test-fuzz: ## Run mutational fuzzing briefly for each Fuzz* test
 	@echo "Running fuzz tests (fuzztime=$(FUZZTIME))..."
@@ -536,13 +548,28 @@ test-fuzz: ## Run mutational fuzzing briefly for each Fuzz* test
 	done; \
 	if [ $$failed -ne 0 ]; then exit 1; fi
 	@echo "Fuzz tests complete"
+# Count code exercised across packages, such as handlers called by server tests.
 test-coverage: $(BIN_DIR) ## Run unit tests with coverage
 	@echo "Running unit tests with coverage..."
-	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage.out -covermode=atomic ./internal/... ./cmd/... ./pkg/...
-	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage-init.out -covermode=atomic ./cmd/eval_runtime_init
+	@go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) -coverprofile=$(BIN_DIR)/coverage.out -covermode=atomic \
+		-coverpkg=./internal/...,./cmd/...,./pkg/... ./internal/... ./cmd/... ./pkg/...
+	@go test -timeout=$(GO_TEST_TIMEOUT) -v -coverprofile=$(BIN_DIR)/coverage-init.out -covermode=atomic ./cmd/eval_runtime_init
 	@go tool cover -html=$(BIN_DIR)/coverage.out -o $(BIN_DIR)/coverage.html
 	@go tool cover -html=$(BIN_DIR)/coverage-init.out -o $(BIN_DIR)/coverage-init.html
 	@echo "Coverage report generated: $(BIN_DIR)/coverage.html and $(BIN_DIR)/coverage-init.html"
+
+# Fast race detection without coverage instrumentation (avoids race+cover multiplicative overhead).
+test-race: ## Run unit tests with race detector but without coverage
+	@echo "Running unit tests with race detector..."
+	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) ./internal/... ./cmd/... ./pkg/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
+	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/features/... -run "^Test" | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
+	@echo "Race tests complete"
+
+test-fvt-race: start-service ## Run FVT (API + MCP) with race detector but without coverage
+	@echo "Running FVT with race detector (no coverage)..."
+	@SERVER_URL="${SERVER_URL}" make test-fvt test-mcp-fvt; status=$$?; make stop-service; exit $$status
+
+test-all-race: test-race test-fvt-race ## Run all race detector tests (unit + FVT, no coverage)
 
 test-all: test test-scripts test-fvt test-fvt-server test-mcp-fvt ## Run all tests (unit + script regressions + FVT)
 
@@ -554,11 +581,19 @@ test-help: ## Display Go test flags documentation
 ## ------------------------------------------------------------------------------------------------
 
 .PHONY: test-scripts
-test-scripts: ## Run the Python regression tests for the development scripts (scripts/*.py)
+test-scripts: ## Run the Python regression tests for the development and MLflow scripts
 	@echo "Running development script regression tests..."
 	$(call require-python,test-scripts)
 	@$(PYTHON) -m unittest discover -s scripts -v
+	@$(PYTHON) -m unittest discover -s tests/mlflow/scripts -v
 	@echo "Development script regression tests complete"
+
+.PHONY: check-fixtures
+check-fixtures: ## Run benchmark fixture and disconnected e2e checks in one compilation (faster than two separate go test invocations)
+	@echo "Checking benchmark provider fixture counts and disconnected e2e unit tests..."
+	@go test ./tests/features -run '^TestBenchmarkProviderFixtureCounts$$'
+	@go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/e2e -run '^(TestCuratedBenchmarkMatrixComplete|TestCuratedBenchmarkMatrixMatchesRepositoryConfigs|TestCasesWithCatalogEntriesSeparatesMissingRows|TestRefreshDeploymentTestAPIClientRenewsToken|TestDiscoverDeploymentManifest|TestDeploymentManifestAdapterSelection|TestDeploymentManifestVerifiesProviderImage|TestSelectedAdapterProviderMappingsCoverSupportedAdapters|TestLightEvalStagerCanWriteItsRegistryAsset|TestIsTerminalEvaluationPod|TestFilterCuratedCasesForHFToken|TestHFStagerEnvUsesOptionalSecretReference|TestEvaluationJobStatusDetailsHandlesMissingStatus|TestDiscoverManagedDeploymentNamespaces|TestAdapterImageDetails|TestAdapterIDsForCasesCoversEverySelectedProvider|TestCuratedEvaluationBenchmarkDoesNotMutateCatalog)$$'
+	@echo "Fixture checks complete"
 
 SERVER_URL ?= http://localhost:8080
 
@@ -568,7 +603,7 @@ SERVER_URL ?= http://localhost:8080
 
 FVT_TESTS ?= ./tests/features/...
 FVT_OUTPUT ?= --godog.format=junit:${PWD}/$(BIN_DIR)/junit-fvt-report.xml,pretty
-FVT_TAGS ?= --godog.tags=~@ignore && ~@mlflow && ~@cluster && ~@local_runtime && ~@benchmark_providers
+FVT_TAGS ?= --godog.tags=~@ignore && ~@mlflow && ~@cluster && ~@local_runtime && ~@benchmark_providers && ~@collection_quality
 FVT_CONCURRENCY ?= 1
 
 .PHONY: test-benchmarks test-benchmarks-kind test-benchmarks-kind-latest test-benchmarks-kind-deploy test-benchmarks-kind-token-check generate-benchmark-configs
@@ -774,7 +809,7 @@ test-setup: venv ## Set up Python test environment (venv + eval-hub-sdk adapter)
 
 test-fvt: $(BIN_DIR) test-setup ## Run FVT (Functional Verification Tests) using godog
 	@echo "Running FVT tests..."
-	@if [ -f $(VENV_DIR)/bin/activate ]; then . $(VENV_DIR)/bin/activate; else . $(VENV_DIR)/Scripts/activate; fi && bash -c 'set -o pipefail; go test ${FVT_TESTS} ${FVT_OUTPUT} "${FVT_TAGS}" -timeout=$(GO_TEST_TIMEOUT) -v -race | ${PWD}/scripts/grcat ${PWD}/.conf.go-integration-test'
+	@if [ -f $(VENV_DIR)/bin/activate ]; then . $(VENV_DIR)/bin/activate; else . $(VENV_DIR)/Scripts/activate; fi && bash -c 'set -o pipefail; go test ${FVT_TESTS} ${FVT_OUTPUT} "${FVT_TAGS}" -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) | ${PWD}/scripts/grcat ${PWD}/.conf.go-integration-test'
 
 test-fvt-server: start-service ## Run FVT tests using godog against a running server
 	@SERVER_URL="${SERVER_URL}" make test-fvt; status=$$?; make stop-service; exit $$status
@@ -787,7 +822,7 @@ test-fvt-server-local-mlflow: ## Run FVT (incl. @mlflow) against a local server;
 
 test-fvt-coverage: $(BIN_DIR)## Run integration (FVT) tests with coverage
 	@echo "Running integration (FVT) tests with coverage..."
-	@go test ${FVT_TESTS} ${FVT_OUTPUT} "${FVT_TAGS}" -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage-fvt.out -covermode=atomic
+	@go test ${FVT_TESTS} ${FVT_OUTPUT} "${FVT_TAGS}" -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) -coverprofile=$(BIN_DIR)/coverage-fvt.out -covermode=atomic
 	@go tool cover -html=$(BIN_DIR)/coverage-fvt.out -o $(BIN_DIR)/coverage-fvt.html
 	@echo "Coverage report generated: $(BIN_DIR)/coverage-fvt.html"
 
@@ -799,6 +834,18 @@ test-fvt-server-coverage: start-service-coverage ## Run FVT tests using godog ag
 	@echo "Coverage report generated: $(BIN_DIR)/coverage-fvt.html"
 
 test-all-coverage: test-coverage test-fvt-server-coverage ## Run all tests (unit + FVT) with coverage
+
+.PHONY: test-mlflow test-mlflow-matrix
+MLFLOW_PKG ?= ./internal/eval_hub/mlflow
+# The default unit run exercises a representative MLflow subset (oldest release,
+# first workspaces-capable release, newest release) because every case starts a
+# real tracking server (~6s each). The full release matrix runs in its own CI job
+# and can be run on demand with `make test-mlflow-matrix`.
+test-mlflow: ## Run the representative MLflow integration subset
+	@MLFLOW_VERSION_MATRIX=subset go test -timeout=$(GO_TEST_TIMEOUT) -v $(MLFLOW_PKG) -run TestMLFlowIntegration -count=1
+
+test-mlflow-matrix: ## Run the full MLflow release matrix (every supported version)
+	@MLFLOW_VERSION_MATRIX=full go test -timeout=$(GO_TEST_TIMEOUT) -v $(MLFLOW_PKG) -run TestMLFlowIntegration -count=1
 
 ${GOBIN}/go-cover-treemap:
 	go install github.com/nikolaydubina/go-cover-treemap@latest
@@ -1305,7 +1352,7 @@ MCP_FVT_TESTS ?= ./tests/mcp/features/...
 
 test-mcp-fvt: $(BIN_DIR) ## Run MCP godog feature tests (tests/mcp/features)
 	@echo "Running MCP godog tests..."
-	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race ${MCP_FVT_TESTS}
+	@go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) ${MCP_FVT_TESTS}
 
 test-mcp-e2e: start-service ## Run end-to-end MCP tests
 	@echo "Running end-to-end MCP tests..."

@@ -19,9 +19,13 @@ benchmarks:
     domains: [knowledge_and_reasoning]
     tasks: [data_analysis]
     modalities: [text]
-    evaluation_targets: [model]
+    metadata:
+      schema_version: 1
+      evaluation_targets: [model]
     metrics: [accuracy]
     primary_score: {metric: accuracy, lower_is_better: false}
+    pass_criteria:
+      threshold: 0.5
     tags: [databench, table-qa, lite]
 parameters:
   - {name: num_examples, type: integer, description: Positive question limit; omitted means the entire selected split.}

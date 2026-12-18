@@ -15,10 +15,14 @@ import (
 
 	"github.com/eval-hub/eval-hub/internal/agent/loop"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/validation"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	yamlv3 "go.yaml.in/yaml/v3"
+	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
 )
 
@@ -29,8 +33,11 @@ const (
 	legacyConfigParameter = "collection_generation_config"
 	RunnerEntrypoint      = "/app/eval-generation-worker"
 	maxConfigBytes        = 64 * 1024
-	maxResultBytes        = 512 * 1024
-	LaunchFailureMessage  = "The collection-generation worker could not be started."
+	// MaxResultBytes bounds the serialized proposal carried by a terminal event.
+	MaxResultBytes = 512 * 1024
+	// MaxRationaleBytes bounds the stored proposal rationale, including runtime guidance.
+	MaxRationaleBytes    = 10_000
+	LaunchFailureMessage = "The collection-generation worker could not be started."
 )
 
 func init() {
@@ -47,11 +54,19 @@ func init() {
 // JobConfig is the admission-time immutable runner snapshot persisted with the job.
 // It contains only the normalized request and trusted controls, never Secret contents.
 type JobConfig struct {
+	Guardrails      *GuardrailSnapshot              `json:"guardrails,omitempty"`
 	Request         api.CollectionGenerationRequest `json:"request"`
 	Limits          loop.Limits                     `json:"limits"`
 	ReasoningEffort string                          `json:"reasoning_effort,omitempty"`
 	RunnerImage     string                          `json:"runner_image"`
 	Retention       time.Duration                   `json:"retention"`
+}
+
+// GuardrailSnapshot binds a worker to the trusted policy and mode resolved at
+// admission. Upstream routing and credentials are only configured in the sidecar.
+type GuardrailSnapshot struct {
+	Mode          string `json:"mode"`
+	PolicyVersion string `json:"policy_version,omitempty"`
 }
 
 // NormalizeRequest applies API defaults and removes model fields that are not part of
@@ -111,8 +126,8 @@ func NormalizeRequest(request api.CollectionGenerationRequest) (api.CollectionGe
 	// the generation control surface and must not become model-controlled runner settings.
 	if auth := modelAuth; auth != nil {
 		secretRef := strings.TrimSpace(auth.SecretRef)
-		if secretRef == "" {
-			return api.CollectionGenerationRequest{}, errors.New("model.auth.secret_ref must not be blank")
+		if len(k8svalidation.IsDNS1123Subdomain(secretRef)) != 0 {
+			return api.CollectionGenerationRequest{}, errors.New("model.auth.secret_ref must be a valid Kubernetes Secret name")
 		}
 		request.Model.Auth = &api.ModelAuth{SecretRef: secretRef}
 	}
@@ -180,7 +195,7 @@ func ValidateResult(request api.CollectionGenerationRequest, result api.Collecti
 	if result.Collection.CurationOrder != 0 {
 		return errors.New("proposal cannot set the server-managed curation order")
 	}
-	if len(result.YAML) > 256*1024 || len(result.Rationale) > 10_000 || len(result.Collection.Benchmarks) == 0 || len(result.Collection.Benchmarks) > request.MaxBenchmarks {
+	if len(result.YAML) > 256*1024 || len(result.Rationale) > MaxRationaleBytes || len(result.Collection.Benchmarks) == 0 || len(result.Collection.Benchmarks) > request.MaxBenchmarks {
 		return errors.New("proposal exceeds size or benchmark limits")
 	}
 	if len(result.Explanation.SelectedBenchmarks) != len(result.Collection.Benchmarks) || len(result.Explanation.RejectedBenchmarks) > 5 || len(result.Actions) > 50 {
@@ -213,13 +228,13 @@ func ValidateResult(request api.CollectionGenerationRequest, result api.Collecti
 	for i, reason := range result.Explanation.SelectedBenchmarks {
 		benchmark := result.Collection.Benchmarks[i]
 		key := reason.ProviderID + "\x00" + reason.ID
-		if key != benchmark.ProviderID+"\x00"+benchmark.ID || strings.TrimSpace(reason.Reason) == "" || len(reason.Reason) > 300 {
+		if key != benchmark.ProviderID+"\x00"+benchmark.ID || strings.TrimSpace(reason.Reason) == "" || utf8.RuneCountInString(reason.Reason) > api.MaxCollectionGenerationReasonLength {
 			return errors.New("selected benchmark explanation does not match the proposal")
 		}
 	}
 	rejected := make(map[string]struct{}, len(result.Explanation.RejectedBenchmarks))
 	for _, reason := range result.Explanation.RejectedBenchmarks {
-		if strings.TrimSpace(reason.ProviderID) == "" || strings.TrimSpace(reason.ID) == "" || strings.TrimSpace(reason.Reason) == "" || len(reason.Reason) > 300 {
+		if strings.TrimSpace(reason.ProviderID) == "" || strings.TrimSpace(reason.ID) == "" || strings.TrimSpace(reason.Reason) == "" || utf8.RuneCountInString(reason.Reason) > api.MaxCollectionGenerationReasonLength {
 			return errors.New("proposal contains an invalid rejected benchmark explanation")
 		}
 		if !providerAllowed(request.ProviderFilter, reason.ProviderID) {
@@ -235,11 +250,14 @@ func ValidateResult(request api.CollectionGenerationRequest, result api.Collecti
 		rejected[key] = struct{}{}
 	}
 	for _, action := range result.Actions {
-		if !isAllowedAction(action.Name) || (action.Outcome != "success" && action.Outcome != "error") || strings.TrimSpace(action.Summary) == "" || len(action.Summary) > 300 {
-			return errors.New("proposal contains an invalid action summary")
+		if !isAllowedAction(action.Name) || (action.Outcome != "success" && action.Outcome != "error") || action.DurationMS < 0 {
+			return errors.New("proposal contains an invalid action record")
+		}
+		if _, err := api.DateTimeFromString(action.StartedAt); err != nil {
+			return errors.New("proposal contains an invalid action start time")
 		}
 	}
-	return nil
+	return validateRuntimeRequirements(result.Collection.Benchmarks, result.Explanation.UnresolvedRequirements)
 }
 
 func providerAllowed(filter, providerID string) bool {
@@ -315,8 +333,11 @@ func SafeFailure(code, category string) (api.CollectionGenerationError, error) {
 	if code != "guardrails_rejected" && category != "" {
 		return api.CollectionGenerationError{}, errors.New("only guardrail rejections can include a failure category")
 	}
-	if category != "" && category != "prompt_injection" && category != "exfiltration" && category != "topic_relevance" && category != "unsupported_capability" {
+	if category != "" && category != "unsupported_capability" && !guardrails.ValidRejection(guardrails.InputRole, category) && !guardrails.ValidRejection(guardrails.OutputRole, category) {
 		return api.CollectionGenerationError{}, errors.New("unsupported collection-generation failure category")
+	}
+	if category == guardrails.UnsafeOutput {
+		message = "The generated proposal was rejected by generation safety checks."
 	}
 	return api.CollectionGenerationError{Code: code, Message: message, Category: category}, nil
 }
@@ -329,7 +350,7 @@ func ResultFromAdditionalInfo(request api.CollectionGenerationRequest, info map[
 		return api.CollectionGenerationResult{}, errors.New("completed generation event has no proposal result")
 	}
 	raw, err := json.Marshal(rawValue)
-	if err != nil || len(raw) > maxResultBytes {
+	if err != nil || len(raw) > MaxResultBytes {
 		return api.CollectionGenerationResult{}, errors.New("generation proposal is malformed or exceeds the size limit")
 	}
 	var result api.CollectionGenerationResult
@@ -347,39 +368,11 @@ func ResultFromAdditionalInfo(request api.CollectionGenerationRequest, info map[
 	if err := ValidateResult(request, result); err != nil {
 		return api.CollectionGenerationResult{}, err
 	}
-	for i := range result.Actions {
-		result.Actions[i].Summary = safeActionSummary(result.Actions[i].Name, result.Actions[i].Outcome)
-	}
 	normalized, err := json.Marshal(result)
-	if err != nil || len(normalized) > maxResultBytes {
+	if err != nil || len(normalized) > MaxResultBytes {
 		return api.CollectionGenerationResult{}, errors.New("generation proposal is malformed or exceeds the size limit")
 	}
 	return result, nil
-}
-
-func safeActionSummary(name, outcome string) string {
-	verb := "completed"
-	if outcome == "error" {
-		verb = "could not be completed"
-	}
-	switch name {
-	case "guardrails_check":
-		return "Generation safety checks " + verb + "."
-	case "search_benchmarks":
-		return "Visible benchmark catalog search " + verb + "."
-	case "get_provider_details":
-		return "Visible provider details lookup " + verb + "."
-	case "list_collections":
-		return "Visible collection catalog lookup " + verb + "."
-	case "validate_proposal":
-		return "Collection proposal validation " + verb + "."
-	case "calibrate_proposal":
-		return "Collection proposal calibration " + verb + "."
-	case "finalize_proposal":
-		return "Collection proposal finalization " + verb + "."
-	default:
-		return "Generation action " + verb + "."
-	}
 }
 
 // FailureFromAdditionalInfo accepts only a failure code/category and replaces
@@ -405,7 +398,7 @@ func FailureFromAdditionalInfo(info map[string]any) (api.CollectionGenerationErr
 
 func isAllowedAction(name string) bool {
 	switch name {
-	case "guardrails_check", "search_benchmarks", "get_provider_details", "list_collections", "validate_proposal", "calibrate_proposal", "finalize_proposal":
+	case "model_call", "guardrails_check", "guardrails_output_check", "search_benchmarks", "get_provider_details", "list_collections", "validate_proposal", "resolve_runtime_requirements", "calibrate_proposal", "finalize_proposal":
 		return true
 	default:
 		return false
@@ -451,7 +444,7 @@ func ProgressFromEvent(event api.CollectionGenerationProgressEvent, previous *ap
 }
 
 // NewJob creates the one-row backing evaluation job for an admitted generation.
-func NewJob(id string, tenant api.Tenant, owner api.User, request api.CollectionGenerationRequest, runnerImage string, budget loop.Budget, reasoningEffort string, retention time.Duration, now time.Time) (*api.EvaluationJobResource, error) {
+func NewJob(id string, tenant api.Tenant, owner api.User, request api.CollectionGenerationRequest, runnerImage string, budget loop.Budget, reasoningEffort string, retention time.Duration, now time.Time, safety *GuardrailSnapshot) (*api.EvaluationJobResource, error) {
 	if id == "" || tenant.IsEmpty() || owner == "" {
 		return nil, errors.New("job ID, tenant, and owner are required")
 	}
@@ -468,13 +461,13 @@ func NewJob(id string, tenant api.Tenant, owner api.User, request api.Collection
 	if retention < 0 {
 		return nil, errors.New("collection-generation retention must not be negative")
 	}
-	jobConfig := JobConfig{Request: request, Limits: budget.Limits, ReasoningEffort: reasoningEffort, RunnerImage: runnerImage, Retention: retention}
+	jobConfig := JobConfig{Guardrails: safety, Request: request, Limits: budget.Limits, ReasoningEffort: reasoningEffort, RunnerImage: runnerImage, Retention: retention}
 	encoded, err := json.Marshal(jobConfig)
 	if err != nil {
 		return nil, fmt.Errorf("encode generation job snapshot: %w", err)
 	}
 	if len(encoded) > maxConfigBytes {
-		return nil, errors.New("collection-generation job snapshot exceeds size limit")
+		return nil, serviceerrors.NewServiceError(messages.RequestValidationFailed, "Error", "generation request exceeds the workload configuration size limit")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()

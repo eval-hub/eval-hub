@@ -7,6 +7,18 @@ import (
 
 func TestDefaultPresetsValidateAndResolve(t *testing.T) {
 	presets := DefaultPresets()
+	for _, tc := range []struct {
+		effort   Effort
+		duration time.Duration
+	}{
+		{effort: EffortLow, duration: 2 * time.Minute},
+		{effort: EffortStandard, duration: 5 * time.Minute},
+		{effort: EffortHigh, duration: 10 * time.Minute},
+	} {
+		if got := presets[tc.effort].MaxDuration; got != tc.duration {
+			t.Errorf("%q MaxDuration = %s, want %s", tc.effort, got, tc.duration)
+		}
+	}
 	caps := DefaultHardLimits()
 	if err := presets.Validate(caps); err != nil {
 		t.Fatalf("Validate() error = %v", err)

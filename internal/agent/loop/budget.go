@@ -76,7 +76,7 @@ func DefaultPresets() Presets {
 		EffortStandard: {
 			Limits: Limits{
 				MaxIterations: 20, MaxModelCalls: 20, MaxToolCalls: 60,
-				MaxTotalTokens: 131_072, MaxOutputTokens: 4_096, MaxDuration: 2 * time.Minute,
+				MaxTotalTokens: 131_072, MaxOutputTokens: 4_096, MaxDuration: 5 * time.Minute,
 			},
 		},
 		EffortHigh: {

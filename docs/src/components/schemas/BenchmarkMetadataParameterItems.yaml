@@ -1,0 +1,12 @@
+type: object
+description: >
+  Element type of an `array` parameter. Required when `type` is `array` and
+  rejected otherwise.
+additionalProperties: false
+required:
+  - type
+properties:
+  type:
+    type: string
+    enum: [string, integer, number, boolean, object]
+    description: Element type. Nested array parameters are not supported.

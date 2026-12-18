@@ -4,30 +4,39 @@ import (
 	"context"
 	"time"
 
+	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/metrics"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
 
-func recordEvaluationJobTerminalStateAfterUpdate(
-	ctx context.Context,
-	getJob func() (*api.EvaluationJobResource, error),
-	previousState api.OverallState,
-) {
-	job, err := getJob()
-	if err != nil || job == nil || job.Status == nil {
-		return
-	}
-	tenant := job.Resource.Tenant.String()
-	newState := job.Status.State
-	metrics.RecordEvaluationJobTerminalState(ctx, previousState, newState, tenant)
+// recordEvaluationJobUpdateMetrics uses the committed outcome alone so a failed
+// follow-up read does not lose the completion or gauge updates.
+func recordEvaluationJobUpdateMetrics(ctx context.Context, outcome abstractions.EvaluationJobUpdateOutcome) {
+	tenant := outcome.Tenant.String()
+	metrics.RecordEvaluationJobTerminalState(ctx, outcome.PreviousState, outcome.NewState, tenant)
 
-	if previousState == newState {
-		return
+	becameTerminal := outcome.BecameTerminal()
+	if becameTerminal {
+		metrics.DecActiveJobs(ctx, tenant)
 	}
+	if outcome.PreviousState == api.OverallStatePending && (outcome.NewState == api.OverallStateRunning || becameTerminal) {
+		metrics.DecQueueDepth(ctx, tenant)
+	}
+}
+
+// recordEvaluationJobDetailsAfterUpdate records metrics that require the job
+// resource after a committed state change. Both job and job.Status must be non-nil.
+func recordEvaluationJobDetailsAfterUpdate(
+	ctx context.Context,
+	job *api.EvaluationJobResource,
+	outcome abstractions.EvaluationJobUpdateOutcome,
+) {
+	tenant := job.Resource.Tenant.String()
+	newState := outcome.NewState
 
 	collectionID := jobCollectionID(&job.EvaluationJobConfig)
 	providerIDs := jobProviderIDs(nil, &job.EvaluationJobConfig)
-	if len(providerIDs) == 0 && job.Status != nil {
+	if len(providerIDs) == 0 {
 		seen := make(map[string]struct{})
 		for _, bs := range job.Status.Benchmarks {
 			if _, ok := seen[bs.ProviderID]; !ok {
@@ -41,16 +50,7 @@ func recordEvaluationJobTerminalStateAfterUpdate(
 		metrics.RecordEvaluationJobStateTransition(ctx, pid, collectionID, string(newState), tenant)
 	}
 
-	if previousState == api.OverallStatePending && newState == api.OverallStateRunning {
-		metrics.DecQueueDepth(ctx, tenant)
-	}
-
-	if newState.IsTerminalState() && !previousState.IsTerminalState() {
-		metrics.DecActiveJobs(ctx, tenant)
-		if previousState == api.OverallStatePending {
-			metrics.DecQueueDepth(ctx, tenant)
-		}
-
+	if outcome.BecameTerminal() {
 		durationSeconds := time.Since(job.Resource.CreatedAt).Seconds()
 		for _, pid := range providerIDs {
 			metrics.ObserveEvaluationJobDuration(ctx, pid, collectionID, durationSeconds, tenant)
@@ -68,9 +68,7 @@ func recordEvaluationJobTerminalStateAfterUpdate(
 
 // recordEvaluationJobTerminalTransition records the per-provider state transition and job
 // duration histogram for a job moving directly into a terminal state (used by the
-// runtime-start-failure and cancellation paths, where the terminal state is known up front
-// rather than discovered by re-fetching the job — see recordEvaluationJobTerminalStateAfterUpdate
-// for the update-triggered case), then decrements the active-jobs (and, if the job was still
+// runtime-start-failure and cancellation paths), then decrements the active-jobs (and, if the job was still
 // queued, queue-depth) gauges.
 func recordEvaluationJobTerminalTransition(
 	ctx context.Context,

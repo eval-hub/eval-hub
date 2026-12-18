@@ -2,6 +2,7 @@ package sql_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -110,7 +111,7 @@ func TestGenerationRejectsInvalidEventsWithoutChangingState(t *testing.T) {
 	}
 }
 
-func proposalEvent(t *testing.T, selectedProvider, selectedID string, rejected []api.CollectionGenerationBenchmarkReason) *api.StatusEvent {
+func proposalEvent(t *testing.T, selectedProvider, selectedID string, rejected []api.CollectionGenerationBenchmarkReason, requirements ...api.CollectionGenerationRuntimeRequirement) *api.StatusEvent {
 	t.Helper()
 	collection := api.CollectionConfig{
 		Name:    "Generated collection",
@@ -129,7 +130,7 @@ func proposalEvent(t *testing.T, selectedProvider, selectedID string, rejected [
 		Rationale:  "The selected benchmark provides evidence relevant to the goal.",
 		Explanation: api.CollectionGenerationExplanation{SelectedBenchmarks: []api.CollectionGenerationBenchmarkReason{{
 			ProviderID: selectedProvider, ID: selectedID, Reason: "It measures the requested behavior.",
-		}}, RejectedBenchmarks: rejected},
+		}}, RejectedBenchmarks: rejected, UnresolvedRequirements: requirements},
 	}
 	return &api.StatusEvent{BenchmarkStatusEvent: &api.BenchmarkStatusEvent{
 		ProviderID: generation.ProviderID, ID: generation.BenchmarkID, BenchmarkIndex: 0,
@@ -144,7 +145,11 @@ func createCatalogProvider(t *testing.T, store abstractions.Storage, tenant api.
 		Resource: api.Resource{ID: id, Tenant: tenant, Owner: owner},
 		ProviderConfig: api.ProviderConfig{
 			Name: "Provider A", Title: "Provider A",
-			Benchmarks: []api.BenchmarkResource{{ID: "bench-a", Name: "Benchmark A"}},
+			Benchmarks: []api.BenchmarkResource{
+				{ID: "bench-a", Name: "Benchmark A"},
+				{ID: "bench-b", Name: "Benchmark B"},
+				{ID: "bench-c", Name: "Benchmark C"},
+			},
 		},
 	}
 	if err := store.CreateProvider(provider); err != nil {
@@ -164,7 +169,7 @@ func createRunningGenerationJob(t *testing.T, store abstractions.Storage, tenant
 	job, err := generation.NewJob(id, tenant, owner, api.CollectionGenerationRequest{
 		EvaluationGoal: "Assess safe tool use",
 		Model:          api.ModelRef{URL: "https://model.example/v1", Name: "generator"},
-	}, "evalhub:worker", loop.DefaultPresets()[loop.EffortStandard], "", 24*time.Hour, time.Now().UTC())
+	}, "evalhub:worker", loop.DefaultPresets()[loop.EffortStandard], "", 24*time.Hour, time.Now().UTC(), nil)
 	if err != nil {
 		t.Fatalf("create generation job: %v", err)
 	}
@@ -205,15 +210,22 @@ func testGenerationInfrastructureFailuresBecomeTerminal(t *testing.T, driver, da
 	tenant, owner := api.Tenant(common.GUID()), api.User("event-owner")
 	scoped := store.WithTenant(tenant).WithOwner(owner).WithWorkloadType(workloads.CollectionGeneration)
 	for _, tc := range []struct {
+		name           string
 		code           string
 		running        bool
+		conditional    bool
 		additionalInfo map[string]any
 	}{
+		{name: "conditional terminal job failure", code: "RUNTIME_FAILURE", running: true, conditional: true},
 		{code: "RUNTIME_FAILURE", running: true},
 		{code: "queue_error", additionalInfo: map[string]any{}},
 		{code: "gpu_unavailable", additionalInfo: map[string]any{"reason": "private queue details"}},
 	} {
-		t.Run(tc.code, func(t *testing.T) {
+		name := tc.name
+		if name == "" {
+			name = tc.code
+		}
+		t.Run(name, func(t *testing.T) {
 			var id string
 			if tc.running {
 				id = createRunningGenerationJob(t, scoped, tenant, owner)
@@ -229,8 +241,17 @@ func testGenerationInfrastructureFailuresBecomeTerminal(t *testing.T, driver, da
 				ErrorMessage:   &api.MessageInfo{MessageCode: tc.code, Message: "private infrastructure details"},
 				AdditionalInfo: tc.additionalInfo,
 			}}
+			if tc.conditional {
+				event.BenchmarkStatusEvent.Precondition = api.BenchmarkStatusPreconditionNonterminal
+				event.BenchmarkStatusEvent.CompletedAt = "2026-11-24T12:00:00Z"
+			}
 			if err := scoped.UpdateEvaluationJob(id, event); err != nil {
 				t.Fatalf("persist infrastructure failure: %v", err)
+			}
+			if tc.conditional {
+				if err := scoped.UpdateEvaluationJob(id, event); !errors.Is(err, abstractions.ErrBenchmarkAlreadyTerminal) {
+					t.Fatalf("duplicate infrastructure failure = %v, want already-terminal outcome", err)
+				}
 			}
 			job, err := scoped.GetEvaluationJob(id)
 			if err != nil {
@@ -276,9 +297,18 @@ func testCollectionGenerationCompletionRequiresCallerVisibleCatalog(t *testing.T
 	owner := api.User("catalog-owner")
 	scoped := store.WithTenant(tenant).WithOwner(owner).WithWorkloadType(workloads.CollectionGeneration)
 	providerID := createCatalogProvider(t, scoped, tenant, owner)
+	requirement := api.CollectionGenerationRuntimeRequirement{
+		ProviderID: providerID, ID: "bench-a", Kind: "gpu", Action: "verify",
+		Message: "verify that the cluster can schedule the adapter's required GPU resources.",
+	}
 
+	// The worker supplies the relevance order, which can differ from catalog order.
+	rejected := []api.CollectionGenerationBenchmarkReason{
+		{ProviderID: providerID, ID: "bench-c", Reason: "Relevant but outside the benchmark cap."},
+		{ProviderID: providerID, ID: "bench-b", Reason: "Less relevant to the evaluation goal."},
+	}
 	validID := createRunningGenerationJob(t, scoped, tenant, owner)
-	if err := scoped.UpdateEvaluationJob(validID, proposalEvent(t, providerID, "bench-a", nil)); err != nil {
+	if err := scoped.UpdateEvaluationJob(validID, proposalEvent(t, providerID, "bench-a", rejected, requirement)); err != nil {
 		t.Fatalf("complete proposal using visible catalog benchmark: %v", err)
 	}
 	completed, err := scoped.WithWorkloadType(workloads.CollectionGeneration).GetEvaluationJob(validID)
@@ -286,22 +316,37 @@ func testCollectionGenerationCompletionRequiresCallerVisibleCatalog(t *testing.T
 		completed.Status.CollectionGenerationProgress == nil || completed.Status.CollectionGenerationProgress.Phase != "catalog_discovery" {
 		t.Fatalf("completed proposal = (%+v, %v)", completed, err)
 	}
+	resource, err := generation.ResourceFromJob(completed)
+	if err != nil || resource.Result == nil {
+		t.Fatalf("read completed typed proposal: result=%+v err=%v", resource, err)
+	}
+	if got := resource.Result.Explanation.RejectedBenchmarks; !slices.Equal(got, rejected) {
+		t.Fatalf("rejected benchmarks = %+v, want callback order %+v", got, rejected)
+	}
+	if got := resource.Result.Explanation.UnresolvedRequirements; len(got) != 1 || got[0] != requirement {
+		t.Fatalf("persisted runtime requirements = %+v, want %+v", got, requirement)
+	}
 
+	unselectedRequirement := requirement
+	unselectedRequirement.ID = "not-in-provider"
 	for _, tc := range []struct {
-		name     string
-		provider string
-		id       string
-		rejected []api.CollectionGenerationBenchmarkReason
+		name         string
+		provider     string
+		id           string
+		rejected     []api.CollectionGenerationBenchmarkReason
+		requirements []api.CollectionGenerationRuntimeRequirement
 	}{
 		{name: "provider outside tenant catalog", provider: "not-visible", id: "bench-a"},
 		{name: "benchmark outside provider catalog", provider: providerID, id: "not-in-provider"},
 		{name: "rejected benchmark outside provider catalog", provider: providerID, id: "bench-a", rejected: []api.CollectionGenerationBenchmarkReason{{
 			ProviderID: providerID, ID: "not-in-provider", Reason: "It does not match the evaluation goal.",
 		}}},
+		{name: "runtime requirement for unselected benchmark", provider: providerID, id: "bench-a",
+			requirements: []api.CollectionGenerationRuntimeRequirement{unselectedRequirement}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := createRunningGenerationJob(t, scoped, tenant, owner)
-			if err := scoped.UpdateEvaluationJob(id, proposalEvent(t, tc.provider, tc.id, tc.rejected)); err != nil {
+			if err := scoped.UpdateEvaluationJob(id, proposalEvent(t, tc.provider, tc.id, tc.rejected, tc.requirements...)); err != nil {
 				t.Fatalf("invalid completed proposal was not durably converted to a failure: %v", err)
 			}
 			failed, err := scoped.WithWorkloadType(workloads.CollectionGeneration).GetEvaluationJob(id)

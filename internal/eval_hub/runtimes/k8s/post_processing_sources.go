@@ -56,7 +56,7 @@ func postProcessorInitContainer(cfg *jobConfig, resources corev1.ResourceRequire
 		return nil, nil, fmt.Errorf("init image is required for post-processing source staging")
 	}
 	// Init writes the shared data volume; the adapter receives a read-only mount.
-	volumes := []corev1.Volume{{Name: postProcessorDataVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: testDataEmptyDirVolumeSource()}}}
+	volumes := []corev1.Volume{{Name: postProcessorDataVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: testDataEmptyDirVolumeSource(cfg)}}}
 	mounts := []corev1.VolumeMount{
 		{Name: postProcessorDataVolumeName, MountPath: shared.PostProcessorStagingRoot},
 		{Name: jobSpecVolumeName, MountPath: "/meta/" + jobSpecFileName, SubPath: jobSpecFileName, ReadOnly: true},

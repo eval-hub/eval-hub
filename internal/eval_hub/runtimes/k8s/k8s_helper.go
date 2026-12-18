@@ -248,6 +248,14 @@ func (h *KubernetesHelper) GetJob(ctx context.Context, namespace, name string) (
 	return h.clientset.BatchV1().Jobs(namespace).Get(ctx, name, metav1.GetOptions{})
 }
 
+// GetService returns the Service with the given name in namespace.
+func (h *KubernetesHelper) GetService(ctx context.Context, namespace, name string) (*corev1.Service, error) {
+	if namespace == "" || name == "" {
+		return nil, fmt.Errorf("namespace and name are required")
+	}
+	return h.clientset.CoreV1().Services(namespace).Get(ctx, name, metav1.GetOptions{})
+}
+
 // DeleteJob deletes a Job in the given namespace.
 func (h *KubernetesHelper) DeleteJob(ctx context.Context, namespace, name string, opts metav1.DeleteOptions) error {
 	if namespace == "" || name == "" {

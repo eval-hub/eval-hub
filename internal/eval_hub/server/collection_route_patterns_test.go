@@ -34,18 +34,18 @@ func TestCollectionSubresourceRoute(t *testing.T) {
 			want:   collectionGenerationResourceRoutePattern,
 		},
 		{
-			name:   "generation collections clone path remains a clone route for post",
+			name:   "generation segment is reserved even on the clone path",
 			method: http.MethodPost,
 			path:   "/api/v1/evaluations/collections/generation/clones",
-			want:   collectionClonesRoutePattern,
+			want:   collectionGenerationResourceRoutePattern,
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			got, ok := collectionSubresourceRoute(test.method, test.path)
+			got, ok := collectionSubresourceRoute(test.path)
 			if !ok || got != test.want {
-				t.Fatalf("collectionSubresourceRoute(%q, %q) = %q, %t; want %q, true", test.method, test.path, got, ok, test.want)
+				t.Fatalf("collectionSubresourceRoute(%q) = %q, %t; want %q, true", test.path, got, ok, test.want)
 			}
 
 			request := httptest.NewRequest(test.method, test.path, nil)
@@ -68,7 +68,7 @@ func TestCollectionSubresourceRouteRejectsUnmatchedPath(t *testing.T) {
 		"/api/v1/other/collections/custom/benchmarks",
 		"/api/v1/evaluations/collections/custom/benchmarks",
 	} {
-		if got, ok := collectionSubresourceRoute(http.MethodGet, path); ok || got != "" {
+		if got, ok := collectionSubresourceRoute(path); ok || got != "" {
 			t.Errorf("collectionSubresourceRoute(%q) = %q, %t; want empty route, false", path, got, ok)
 		}
 	}

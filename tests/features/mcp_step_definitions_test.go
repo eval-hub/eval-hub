@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,7 @@ func InitializeMCPSteps(ctx *godog.ScenarioContext, tc *scenarioConfig) {
 	ctx.Step(`^the MCP resource read should fail$`, tc.theMCPResourceReadShouldFail)
 	ctx.Step(`^the MCP resource should contain "([^"]*)"$`, tc.theMCPResourceShouldContain)
 	ctx.Step(`^the MCP resource should contain the value "([^"]*)" at path "([^"]*)"$`, tc.theMCPResourceShouldContainValueAtPath)
+	ctx.Step(`^the MCP resource should contain one of "([^"]*)" at path "([^"]*)"$`, tc.theMCPResourceShouldContainOneOfAtPath)
 	ctx.Step(`^the MCP resource error should contain "([^"]*)"$`, tc.theMCPResourceErrorShouldContain)
 
 	// MCP Prompt steps
@@ -638,6 +640,18 @@ func (tc *scenarioConfig) theMCPResourceShouldContain(expected string) error {
 func (tc *scenarioConfig) theMCPResourceShouldContainValueAtPath(expected, path string) error {
 	// Substitute any {{value:key}} patterns in expected value
 	expected, _ = tc.substituteValues(expected)
+	return tc.checkMCPResourceValuesAtPath(path, []string{expected})
+}
+
+func (tc *scenarioConfig) theMCPResourceShouldContainOneOfAtPath(values, path string) error {
+	expected := strings.Split(values, ",")
+	for i, value := range expected {
+		expected[i] = strings.TrimSpace(value)
+	}
+	return tc.checkMCPResourceValuesAtPath(path, expected)
+}
+
+func (tc *scenarioConfig) checkMCPResourceValuesAtPath(path string, expected []string) error {
 
 	if tc.mcpResourceText == "" {
 		return tc.logError(fmt.Errorf("no MCP resource text to check"))
@@ -675,8 +689,8 @@ func (tc *scenarioConfig) theMCPResourceShouldContainValueAtPath(expected, path 
 		actualValue = string(jsonBytes)
 	}
 
-	if actualValue != expected {
-		return tc.logError(fmt.Errorf("expected MCP resource at path %s to be %q but got %q", path, expected, actualValue))
+	if !slices.Contains(expected, actualValue) {
+		return tc.logError(fmt.Errorf("expected MCP resource at path %s to match one of %q but got %q", path, expected, actualValue))
 	}
 
 	return nil

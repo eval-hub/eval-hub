@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
 	"github.com/eval-hub/eval-hub/internal/otel"
 	"github.com/eval-hub/eval-hub/pkg/api"
 )
@@ -13,25 +15,37 @@ func (h *Handlers) onEvaluationJobUpdated(
 	ctx context.Context,
 	storage abstractions.Storage,
 	getJob func(context.Context) (*api.EvaluationJobResource, error),
-	previousState api.OverallState,
+	outcome abstractions.EvaluationJobUpdateOutcome,
 	logger *slog.Logger,
 ) {
+	if outcome.PreviousState == outcome.NewState {
+		return
+	}
+	recordEvaluationJobUpdateMetrics(ctx, outcome)
+
 	// The update is committed. Cancellation of the event request must not cancel
 	// the handoff read; retain identity and tracing values with a separate bound.
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exportStorageTimeout)
 	job, err := getJob(readCtx)
 	cancel()
-	recordEvaluationJobTerminalStateAfterUpdate(ctx, func() (*api.EvaluationJobResource, error) { return job, err }, previousState)
-	if err != nil {
-		if logger != nil {
-			logger.Error("Failed to read evaluation job after update", "error", err)
+	if err != nil || job == nil || job.Status == nil {
+		if err != nil && logger != nil {
+			logger.ErrorContext(ctx, "Failed to read evaluation job after update", "error", err)
 		}
-		return
+		var serviceErr abstractions.ServiceError
+		if errors.As(err, &serviceErr) && serviceErr.MessageCode() == messages.ResourceNotFound {
+			// Respect a racing hard delete; do not start terminal work from the snapshot.
+			return
+		}
+		// Only the callback that committed the terminal transition can use the snapshot.
+		// It predates later writes, such as resolved SHA persistence.
+		job = outcome.TerminalJob
+		if job == nil || job.Status == nil {
+			return
+		}
 	}
-	if job == nil || job.Status == nil {
-		return
-	}
-	if !job.Status.State.IsTerminalState() || previousState == job.Status.State {
+	recordEvaluationJobDetailsAfterUpdate(ctx, job, outcome)
+	if !outcome.BecameTerminal() {
 		return
 	}
 

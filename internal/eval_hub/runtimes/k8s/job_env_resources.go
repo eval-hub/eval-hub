@@ -49,6 +49,10 @@ func boolPtr(value bool) *bool {
 	return &value
 }
 
+func strPtr(value string) *string {
+	return &value
+}
+
 // buildEnvVars builds environment variables for the adapter container.
 func buildEnvVars(jc *jobConfig, serviceConfig *config.Config) []corev1.EnvVar {
 	var env []corev1.EnvVar

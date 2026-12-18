@@ -232,7 +232,9 @@ func EnrichCollectionFromProviders(storage abstractions.Storage, collections ...
 				for _, m := range pb.Modalities {
 					modalitiesSet[m] = struct{}{}
 				}
-				for _, e := range pb.EvaluationTargets {
+				// metadata.evaluation_targets wins over the deprecated top-level
+				// evaluation_targets alias when both are declared.
+				for _, e := range pb.EffectiveEvaluationTargets() {
 					evalTargetsSet[e] = struct{}{}
 				}
 				break

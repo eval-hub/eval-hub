@@ -80,6 +80,9 @@ type apiFeature struct {
 	httpServer     *http.Server
 	metricsServer  *server.MetricsServer
 	client         *http.Client
+
+	generationGuardrailFixture collectionGenerationGuardrailFixture
+
 	// MCP-specific fields
 	mcpServer        *mcp.Server
 	mcpClientSession *mcp.ClientSession
@@ -139,6 +142,7 @@ type scenarioConfig struct {
 	// MLflow artifact fetching
 	mlflowArtifactBody  []byte
 	mlflowArtifactError error
+	mlflowArtifactFiles map[string]int64
 
 	// OCI manifest fetching
 	ociManifestBody       []byte
@@ -162,11 +166,14 @@ func getLogger() *log.Logger {
 			path := filepath.Join("bin", "tests.log")
 			path, err := filepath.Abs(path)
 			if err != nil {
-				panic(logError(fmt.Errorf("Failed to get absolute path: %v", err)))
+				panic(fmt.Errorf("failed to get absolute path for test log: %w", err))
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				panic(fmt.Errorf("failed to create test log directory: %w", err))
 			}
 			logOutput, err := os.Create(path)
 			if err != nil {
-				panic(logError(fmt.Errorf("Failed to create log file: %v", err)))
+				panic(fmt.Errorf("failed to create test log file: %w", err))
 			}
 			logger = log.New(logOutput, "", log.LstdFlags)
 		}
@@ -568,7 +575,14 @@ func (tc *scenarioConfig) extractId(body []byte) (string, error) {
 // Uses [^/?]+ to stop at query strings
 var pathDetails = regexp.MustCompile(`^.*/api/v1/([^/?]+)(?:/([^/?]+))?(?:/([^/?]+))?.*$`)
 
+const collectionGenerationAsset = "collection-generation"
+
+var collectionGenerationPathDetails = regexp.MustCompile(`^.*/api/v1/evaluations/collections/generation(?:/([^/?]+))?(?:\?.*)?$`)
+
 func (tc *scenarioConfig) getAssetDetails(path string) (string, string, string, error) {
+	if matches := collectionGenerationPathDetails.FindStringSubmatch(path); len(matches) == 2 {
+		return "evaluations", collectionGenerationAsset, matches[1], nil
+	}
 	if matches := pathDetails.FindStringSubmatch(path); len(matches) >= 4 {
 		return matches[1], matches[2], matches[3], nil
 	}

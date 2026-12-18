@@ -141,7 +141,16 @@ func CompletionHandlerOption(ds EvalHubDiscovery, logger *slog.Logger, listPageL
 	}}
 }
 
+// Run starts the configured transport and blocks until ctx is canceled or the
+// server fails.
 func Run(ctx context.Context, cfg *config.Config, info *ServerInfo, logger *slog.Logger) error {
+	return run(ctx, cfg, info, logger, nil)
+}
+
+// run implements Run. A non-nil listener replaces binding cfg.Host:cfg.Port for
+// the HTTP transports, so a caller can serve on a socket it already holds and
+// cannot lose the port to another process between picking it and binding it.
+func run(ctx context.Context, cfg *config.Config, info *ServerInfo, logger *slog.Logger, listener net.Listener) error {
 	client := NewEvalHubClient(cfg, logger)
 	srv := New(info, logger, CompletionHandlerOption(client, logger, cfg.ListPageLimit))
 	if err := RegisterHandlers(srv, client, info, logger, cfg.ListPageLimit); err != nil {
@@ -162,12 +171,12 @@ func Run(ctx context.Context, cfg *config.Config, info *ServerInfo, logger *slog
 	case config.TransportStdio:
 		return runStdio(ctx, srv)
 	case config.TransportHTTP:
-		return runHTTP(ctx, srv, cfg, logger)
+		return runHTTP(ctx, srv, cfg, logger, listener)
 	case config.TransportHTTPSSE:
 		logger.Warn("transport http-sse is deprecated; use http (Streamable HTTP) unless connecting to legacy MCP clients",
 			"transport", cfg.Transport,
 		)
-		return runLegacyHTTPSSE(ctx, srv, cfg, logger)
+		return runLegacyHTTPSSE(ctx, srv, cfg, logger, listener)
 	default:
 		return fmt.Errorf("unsupported transport: %s", cfg.Transport)
 	}
@@ -202,8 +211,8 @@ func wrapRequest(cfg *config.Config, logger *slog.Logger, next http.Handler) htt
 	return withRequestContext(logger, h)
 }
 
-func runHTTP(ctx context.Context, srv *mcp.Server, cfg *config.Config, logger *slog.Logger) error {
-	return serveHTTP(ctx, NewHTTPHandler(srv, cfg, logger), cfg, logger)
+func runHTTP(ctx context.Context, srv *mcp.Server, cfg *config.Config, logger *slog.Logger, listener net.Listener) error {
+	return serveHTTP(ctx, NewHTTPHandler(srv, cfg, logger), cfg, logger, listener)
 }
 
 // NewHTTPHandler serves stateless Streamable HTTP requests with the configured
@@ -221,7 +230,7 @@ func NewHTTPHandler(srv *mcp.Server, cfg *config.Config, logger *slog.Logger) ht
 }
 
 // runLegacyHTTPSSE serves the deprecated HTTP+SSE transport (MCP 2024-11-05) for older clients.
-func runLegacyHTTPSSE(ctx context.Context, srv *mcp.Server, cfg *config.Config, logger *slog.Logger) error {
+func runLegacyHTTPSSE(ctx context.Context, srv *mcp.Server, cfg *config.Config, logger *slog.Logger, listener net.Listener) error {
 	mcpHandler := mcp.NewSSEHandler(
 		func(r *http.Request) *mcp.Server { return srv },
 		// Same rationale as runHTTP: behind kube-rbac-proxy.
@@ -229,10 +238,13 @@ func runLegacyHTTPSSE(ctx context.Context, srv *mcp.Server, cfg *config.Config, 
 	)
 	logger.Warn("transport 'http-sse' is deprecated; use 'http' (Streamable HTTP) unless connecting to legacy MCP clients", "transport", cfg.Transport)
 	handler := wrapRequest(cfg, logger, mcpHandler)
-	return serveHTTP(ctx, handler, cfg, logger)
+	return serveHTTP(ctx, handler, cfg, logger, listener)
 }
 
-func serveHTTP(ctx context.Context, mcpHandler http.Handler, cfg *config.Config, logger *slog.Logger) error {
+// serveHTTP serves mcpHandler on listener, or on cfg.Host:cfg.Port when no
+// listener is supplied, until ctx is canceled. It closes the listener before
+// returning, including one supplied by the caller.
+func serveHTTP(ctx context.Context, mcpHandler http.Handler, cfg *config.Config, logger *slog.Logger, listener net.Listener) error {
 	serverTLS, err := servingtls.FromEnv(cfg.TLSCertFile, cfg.TLSKeyFile)
 	if err != nil {
 		return err
@@ -245,7 +257,17 @@ func serveHTTP(ctx context.Context, mcpHandler http.Handler, cfg *config.Config,
 	})
 	mux.Handle("/", mcpHandler)
 
-	addr := net.JoinHostPort(cfg.Host, fmt.Sprintf("%d", cfg.Port))
+	if listener == nil {
+		// Bind before serving so a port that is already taken fails here
+		// instead of racing the serve goroutine.
+		listener, err = net.Listen("tcp", net.JoinHostPort(cfg.Host, fmt.Sprintf("%d", cfg.Port)))
+		if err != nil {
+			return fmt.Errorf("MCP HTTP Server error: %w", err)
+		}
+	}
+	defer func() { _ = listener.Close() }()
+
+	addr := listener.Addr().String()
 	httpServer := &http.Server{
 		TLSConfig:         serverTLS,
 		Addr:              addr,
@@ -260,9 +282,9 @@ func serveHTTP(ctx context.Context, mcpHandler http.Handler, cfg *config.Config,
 	go func() {
 		logger.Info("MCP HTTP Server listening", "addr", addr, "tls", serverTLS != nil)
 		if serverTLS != nil {
-			errCh <- httpServer.ListenAndServeTLS("", "")
+			errCh <- httpServer.ServeTLS(listener, "", "")
 		} else {
-			errCh <- httpServer.ListenAndServe()
+			errCh <- httpServer.Serve(listener)
 		}
 	}()
 

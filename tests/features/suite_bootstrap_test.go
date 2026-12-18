@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -594,15 +595,24 @@ func InitializeTestSuite(ctx *godog.TestSuiteContext) {
 	ctx.BeforeSuite(checkModelEndpoint)
 	ctx.BeforeSuite(checkOCIConfiguration)
 
-	// Initialize GPU test suite hooks
-	InitializeGPUTestSuite(ctx)
+	// Generation-only runs use a preconfigured cluster fixture.
+	if len(opts.Paths) != 1 || filepath.Base(opts.Paths[0]) != "collection_generation.feature" {
+		InitializeGPUTestSuite(ctx)
+	}
 
 	ctx.AfterSuite(tidyUpTests)
 }
 
 func InitializeScenario(ctx *godog.ScenarioContext) {
-	tc := createScenarioConfig(apiFeat)
+	initializeScenario(ctx, apiFeat)
+}
 
+func initializeScenario(ctx *godog.ScenarioContext, feature *apiFeature) {
+	tc := createScenarioConfig(feature)
+
+	ctx.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
+		return ctx, ctx.Err()
+	})
 	ctx.Before(tc.saveScenarioName)
 	ctx.Before(tc.requireMetricsURLForRemoteServer)
 	ctx.After(tc.assetCleanup)
@@ -644,6 +654,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the response should match the value "([^"]*)" at path "([^"]*)"$`, tc.theResponseShouldMatchAtJSONPath)
 	ctx.Step(`^the response should contain at least the value "([^"]*)" at path "([^"]*)"$`, tc.theResponseShouldContainAtJSONPathAtLeast)
 	ctx.Step(`^the response should not contain the value "([^"]*)" at path "([^"]*)"$`, tc.theResponseShouldNotContainAtJSONPath)
+	ctx.Step(`^the response should not contain a field at path "([^"]*)"$`, tc.theResponseShouldNotContainFieldAtJSONPath)
 	ctx.Step(`^the response should not equal the value "([^"]*)" at path "([^"]*)"$`, tc.theResponseShouldNotEqualAtJSONPath)
 	ctx.Step(`^the array at path "([^"]*)" in the response should have length (\d+)$`, tc.theArrayAtPathInResponseShouldHaveLength)
 	ctx.Step(`^the string at path "([^"]*)" in the response should have length (\d+)$`, tc.theStringAtPathInResponseShouldHaveLength)
@@ -668,6 +679,8 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	// MCP-specific steps
 	InitializeMCPSteps(ctx, tc)
 
+	InitializeCollectionGenerationSteps(ctx, tc)
+
 	// OTEL adapter-log export steps
 	InitializeOTELSteps(ctx, tc)
 
@@ -679,6 +692,13 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the current user cannot update the created MLflow experiment$`, tc.currentUserCannotUpdateCreatedMLflowExperiment)
 	ctx.Step(`^the current user cannot delete the created MLflow experiment$`, tc.currentUserCannotDeleteCreatedMLflowExperiment)
 	ctx.Step(`^I fetch the MLflow artifact "([^"]*)" for run "([^"]*)"$`, tc.iFetchMLflowArtifact)
+	ctx.Step(`^I list MLflow artifacts for run "([^"]*)"$`, tc.iListMLflowArtifactsForRun)
+	ctx.Step(`^the MLflow run should contain artifact "([^"]*)"$`, tc.theMLflowRunShouldContainArtifact)
+	ctx.Step(`^on connected clusters the MLflow run "([^"]*)" should contain a downloadable artifact "([^"]*)"$`, tc.theConnectedMLflowRunShouldContainDownloadableArtifact)
+	ctx.Step(`^the MLflow run should not contain artifact "([^"]*)"$`, tc.theMLflowRunShouldNotContainArtifact)
+	ctx.Step(`^the MLflow run should contain a JSON artifact whose path contains "([^"]*)"$`, tc.theMLflowRunShouldContainJSONArtifactWithPathFragment)
+	ctx.Step(`^I fetch the MLflow JSON artifact whose path contains "([^"]*)" for run "([^"]*)"$`, tc.iFetchMLflowJSONArtifactWithPathFragment)
+	ctx.Step(`^the MLflow artifact "([^"]*)" should be larger than (\d+) bytes$`, tc.theMLflowRunArtifactShouldBeLargerThan)
 	ctx.Step(`^I fetch the MLflow artifact "([^"]*)" for experiment "([^"]*)" and job "([^"]*)"$`, tc.iFetchMLflowArtifactByExperimentAndJob)
 	ctx.Step(`^I wait for the MLflow artifact "([^"]*)" for experiment "([^"]*)" and job "([^"]*)"$`, tc.iWaitForMLflowArtifactByExperimentAndJob)
 	ctx.Step(`^the MLflow artifact should exist$`, tc.theMLflowArtifactShouldExist)

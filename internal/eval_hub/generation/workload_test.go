@@ -91,7 +91,7 @@ func TestNewJobPersistsOnlyNormalizedRequestAndImmutableSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	retention := 12 * time.Hour
-	job, err := NewJob("job-1", api.Tenant("tenant-a"), api.User("user-a"), validRequest(), "registry.example/evalhub:v1", budget, "high", retention, now)
+	job, err := NewJob("job-1", api.Tenant("tenant-a"), api.User("user-a"), validRequest(), "registry.example/evalhub:v1", budget, "high", retention, now, nil)
 	if err != nil {
 		t.Fatalf("NewJob(): %v", err)
 	}
@@ -142,7 +142,7 @@ func TestNewJobRejectsMissingIdentityImageAndInvalidRequest(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := NewJob(tc.id, tc.tenant, tc.owner, tc.request, tc.image, budget, "", tc.retention, time.Time{}); err == nil {
+			if _, err := NewJob(tc.id, tc.tenant, tc.owner, tc.request, tc.image, budget, "", tc.retention, time.Time{}, nil); err == nil {
 				t.Fatal("NewJob() succeeded")
 			}
 		})
@@ -151,7 +151,7 @@ func TestNewJobRejectsMissingIdentityImageAndInvalidRequest(t *testing.T) {
 
 func TestNewJobDefaultsRetentionAndCreationTime(t *testing.T) {
 	budget, _ := loop.DefaultPresets().Resolve(loop.EffortStandard, loop.DefaultHardLimits())
-	job, err := NewJob("job-defaults", "tenant", "user", validRequest(), "image", budget, "", 0, time.Time{})
+	job, err := NewJob("job-defaults", "tenant", "user", validRequest(), "image", budget, "", 0, time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("NewJob(): %v", err)
 	}
@@ -169,7 +169,7 @@ func TestNewJobDefaultsRetentionAndCreationTime(t *testing.T) {
 
 func TestRetentionForJobUsesSnapshotOrBoundedDefault(t *testing.T) {
 	budget, _ := loop.DefaultPresets().Resolve(loop.EffortStandard, loop.DefaultHardLimits())
-	job, err := NewJob("job-retention", "tenant", "user", validRequest(), "image", budget, "", 3*time.Hour, time.Now())
+	job, err := NewJob("job-retention", "tenant", "user", validRequest(), "image", budget, "", 3*time.Hour, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestRetentionForJobUsesSnapshotOrBoundedDefault(t *testing.T) {
 
 func TestConfigFromJobValidatesWorkloadAndSnapshot(t *testing.T) {
 	budget, _ := loop.DefaultPresets().Resolve(loop.EffortStandard, loop.DefaultHardLimits())
-	job, err := NewJob("job-1", "tenant", "user", validRequest(), "image", budget, "", 24*time.Hour, time.Now())
+	job, err := NewJob("job-1", "tenant", "user", validRequest(), "image", budget, "", 24*time.Hour, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestConfigFromJobValidatesWorkloadAndSnapshot(t *testing.T) {
 
 func TestConfigFromJobRejectsMalformedSnapshotAndProviderBuild(t *testing.T) {
 	budget, _ := loop.DefaultPresets().Resolve(loop.EffortStandard, loop.DefaultHardLimits())
-	job, err := NewJob("job-1", "tenant", "user", validRequest(), "image", budget, "", 24*time.Hour, time.Now())
+	job, err := NewJob("job-1", "tenant", "user", validRequest(), "image", budget, "", 24*time.Hour, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

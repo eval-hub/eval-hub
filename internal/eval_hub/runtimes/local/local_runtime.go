@@ -204,8 +204,6 @@ func (r *LocalRuntime) RunEvaluationJob(
 	// on the shared evaluation pointer.
 	jobID := evaluation.Resource.ID
 
-	r.tracker.registerJob(jobID)
-
 	callbackURL := r.callbackURL
 	if r.sidecarEnabled() {
 		if evaluation.Model != nil && evaluation.Model.Auth != nil && evaluation.Model.Auth.SecretRef != "" {
@@ -225,6 +223,7 @@ func (r *LocalRuntime) RunEvaluationJob(
 		callbackURL = &r.sidecarBaseURL
 	}
 
+	r.tracker.registerJob(jobID)
 	for i, bench := range benchmarks {
 		go func() {
 			_, span := startBenchmarkSpan(r.ctx, bench, i)
@@ -502,12 +501,20 @@ func (r *LocalRuntime) writeSidecarJobInfo(evaluation *api.EvaluationJobResource
 				modelConfig.HTTPTimeout = r.sidecarModelDefaults.HTTPTimeout
 			}
 			modelConfig.InsecureSkipVerify = r.sidecarModelDefaults.InsecureSkipVerify
+			// Retry settings are service configuration, not per-job:
+			// preserve them so an explicit retry_max_attempts: 0 (disable)
+			// or a custom backoff survives the per-job model config rebuild.
+			modelConfig.RetryMaxAttempts = r.sidecarModelDefaults.RetryMaxAttempts
+			modelConfig.RetryBackoffSeconds = r.sidecarModelDefaults.RetryBackoffSeconds
 		}
 		if evaluation.Model.Auth != nil && evaluation.Model.Auth.SecretRef != "" {
 			modelConfig.AuthSecretMountPath = evaluation.Model.Auth.SecretRef
 		}
 	}
 
+	if _, _, err := modelConfig.ModelRetrySettings(); err != nil {
+		return fmt.Errorf("invalid sidecar model retry config: %w", err)
+	}
 	info := &shared.SidecarJobInfo{Model: modelConfig}
 	infoPath, err := shared.WriteSidecarJobInfo(localJobsBaseDir, evaluation.Resource.ID, info)
 	if err != nil {

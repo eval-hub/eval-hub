@@ -20,7 +20,7 @@ func TestMCPHTTPRejectsInvalidTLSBeforeListening(t *testing.T) {
 				t.Setenv(tt.key, tt.value)
 				cfg := config.DefaultConfig()
 				cfg.Transport = transport
-				if err := serveHTTP(context.Background(), http.NotFoundHandler(), cfg, slog.Default()); err == nil || !strings.Contains(err.Error(), tt.want) {
+				if err := serveHTTP(context.Background(), http.NotFoundHandler(), cfg, slog.Default(), nil); err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Fatalf("MCP did not reject TLS contract before listening: %v", err)
 				}
 			})

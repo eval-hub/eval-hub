@@ -33,7 +33,8 @@ func validResult(t *testing.T) api.CollectionGenerationResult {
 			ProviderID: "provider-a", ID: "bench-a", Reason: "It directly measures the requested behavior.",
 		}}},
 		Actions: []api.CollectionGenerationAction{{
-			Name: "search_benchmarks", Outcome: "success", Summary: "Search completed.",
+			Name: "search_benchmarks", Outcome: "success",
+			StartedAt: api.DateTime(time.Now().UTC().Format(time.RFC3339Nano)), DurationMS: 12,
 		}},
 	}
 }
@@ -45,41 +46,82 @@ func TestValidateResultAcceptsCompleteDryRunProposal(t *testing.T) {
 	}
 }
 
-func TestResultFromAdditionalInfoBoundsNormalizedSize(t *testing.T) {
-	const key = "collection_generation_result"
+func TestUnresolvedRuntimeRequirementsValidateAndRoundTrip(t *testing.T) {
 	request := api.CollectionGenerationRequest{MaxBenchmarks: 1}
-	proposal := validResult(t)
-	if _, err := ResultFromAdditionalInfo(request, map[string]any{key: proposal}); err != nil {
-		t.Fatalf("small proposal rejected: %v", err)
+	result := validResult(t)
+	requirement := api.CollectionGenerationRuntimeRequirement{
+		ProviderID: "provider-a", ID: "bench-a", Kind: "gpu", Action: "verify",
+		Message: "verify that the cluster can schedule the adapter's required GPU resources.",
 	}
-	proposal.Rationale = strings.Repeat("x", 10_000)
-	proposal.Actions[0].Summary = "x"
-	withPadding := func(size int) []byte {
+	encodeResult := func(t *testing.T, proposal api.CollectionGenerationResult) []byte {
 		t.Helper()
-		proposal.Collection.Benchmarks[0].Parameters = map[string]any{"fixture": strings.Repeat("x", size)}
-		serialized, err := yaml.Marshal(proposal.Collection)
-		if err != nil {
-			t.Fatal(err)
-		}
-		proposal.YAML = string(serialized)
 		raw, err := json.Marshal(proposal)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return raw
 	}
-	raw := withPadding(1)
-	// Every byte of padding appears once in the structured config and once
-	// in the matching YAML. Leave at most two bytes for summary normalization.
-	raw = withPadding(1 + (maxResultBytes-len(raw)-1)/2)
-	if remaining := maxResultBytes - len(raw); remaining < 1 || remaining > 2 {
-		t.Fatalf("fixture has %d bytes left under the proposal size limit", remaining)
+	for _, tc := range []struct {
+		name         string
+		requirements []api.CollectionGenerationRuntimeRequirement
+	}{
+		{name: "legacy or unknown requirements"},
+		{name: "known requirement", requirements: []api.CollectionGenerationRuntimeRequirement{requirement}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proposal := result
+			proposal.Explanation.UnresolvedRequirements = tc.requirements
+			raw := encodeResult(t, proposal)
+			if present := strings.Contains(string(raw), `"unresolved_requirements"`); present != (len(tc.requirements) != 0) {
+				t.Fatalf("unexpected field presence: %s", raw)
+			}
+			got, err := ResultFromAdditionalInfo(request, map[string]any{"collection_generation_result": json.RawMessage(raw)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.YAML != result.YAML || len(got.Explanation.UnresolvedRequirements) != len(tc.requirements) ||
+				(len(tc.requirements) != 0 && got.Explanation.UnresolvedRequirements[0] != requirement) {
+				t.Fatalf("unexpected decoded proposal: %+v", got)
+			}
+		})
 	}
-	if err := ValidateResult(request, proposal); err != nil {
-		t.Fatalf("proposal should pass validation before normalization: %v", err)
-	}
-	if _, err := ResultFromAdditionalInfo(request, map[string]any{key: proposal}); err == nil || err.Error() != "generation proposal is malformed or exceeds the size limit" {
-		t.Fatalf("ResultFromAdditionalInfo() = %v, want size error after normalization", err)
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*api.CollectionGenerationResult)
+	}{
+		{"wrong provider", func(p *api.CollectionGenerationResult) { p.Explanation.UnresolvedRequirements[0].ProviderID = "other" }},
+		{"unselected pair", func(p *api.CollectionGenerationResult) { p.Explanation.UnresolvedRequirements[0].ID = "unselected" }},
+		{"duplicate", func(p *api.CollectionGenerationResult) {
+			p.Explanation.UnresolvedRequirements = append(p.Explanation.UnresolvedRequirements, requirement)
+		}},
+		{"unsupported kind", func(p *api.CollectionGenerationResult) { p.Explanation.UnresolvedRequirements[0].Kind = "other" }},
+		{"unsupported action", func(p *api.CollectionGenerationResult) { p.Explanation.UnresolvedRequirements[0].Action = "other" }},
+		{"invalid parameter", func(p *api.CollectionGenerationResult) {
+			p.Explanation.UnresolvedRequirements[0].Parameter = "judge_model"
+		}},
+		{"unsafe message", func(p *api.CollectionGenerationResult) {
+			p.Explanation.UnresolvedRequirements[0].Message = "use private-token"
+		}},
+		{"over cap", func(p *api.CollectionGenerationResult) {
+			p.Explanation.UnresolvedRequirements = make([]api.CollectionGenerationRuntimeRequirement, api.MaxCollectionGenerationUnresolvedRequirements+1)
+		}},
+		{"configure without placeholder", func(p *api.CollectionGenerationResult) {
+			p.Explanation.UnresolvedRequirements[0] = api.CollectionGenerationRuntimeRequirement{
+				ProviderID: "provider-a", ID: "bench-a", Kind: "model_dependency", Action: "configure", Parameter: "judge_model",
+				Message: "supply a judge model name and configure its connection before running.",
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proposal := result
+			proposal.Explanation.UnresolvedRequirements = []api.CollectionGenerationRuntimeRequirement{requirement}
+			tc.mutate(&proposal)
+			_, err := ResultFromAdditionalInfo(request, map[string]any{"collection_generation_result": json.RawMessage(encodeResult(t, proposal))})
+			if err == nil || strings.Contains(err.Error(), "private-token") {
+				t.Fatalf("invalid requirement accepted or unsafe message exposed: %v", err)
+			}
+		})
 	}
 }
 
@@ -189,11 +231,14 @@ func TestValidateResultRejectsInvalidProposalFields(t *testing.T) {
 		{name: "invalid action outcome", mutate: func(_ *api.CollectionGenerationRequest, p *api.CollectionGenerationResult) {
 			p.Actions[0].Outcome = "pending"
 		}},
-		{name: "empty action summary", mutate: func(_ *api.CollectionGenerationRequest, p *api.CollectionGenerationResult) {
-			p.Actions[0].Summary = " "
+		{name: "invalid action start time", mutate: func(_ *api.CollectionGenerationRequest, p *api.CollectionGenerationResult) {
+			p.Actions[0].StartedAt = "not-a-timestamp"
 		}},
-		{name: "long action summary", mutate: func(_ *api.CollectionGenerationRequest, p *api.CollectionGenerationResult) {
-			p.Actions[0].Summary = strings.Repeat("x", 301)
+		{name: "missing action start time", mutate: func(_ *api.CollectionGenerationRequest, p *api.CollectionGenerationResult) {
+			p.Actions[0].StartedAt = ""
+		}},
+		{name: "negative action duration", mutate: func(_ *api.CollectionGenerationRequest, p *api.CollectionGenerationResult) {
+			p.Actions[0].DurationMS = -1
 		}},
 	}
 	for _, tc := range tests {
@@ -226,16 +271,27 @@ func TestValidateYAMLMatchesCollectionRejectsDuplicateKeys(t *testing.T) {
 	}
 }
 
-func TestResultFromAdditionalInfoValidatesAndRedactsActionText(t *testing.T) {
+func TestResultFromAdditionalInfoPreservesTimingAndOmitsSummary(t *testing.T) {
 	proposal := validResult(t)
-	proposal.Actions[0].Summary = "model-generated text containing a fake credential"
-	info := map[string]any{"collection_generation_result": proposal}
+	want := proposal.Actions[0]
+	raw, err := json.Marshal(proposal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := map[string]any{"collection_generation_result": json.RawMessage(raw)}
 	got, err := ResultFromAdditionalInfo(api.CollectionGenerationRequest{MaxBenchmarks: 2}, info)
 	if err != nil {
 		t.Fatalf("ResultFromAdditionalInfo(): %v", err)
 	}
-	if got.Actions[0].Summary != "Visible benchmark catalog search completed." {
-		t.Fatalf("untrusted action summary was retained: %q", got.Actions[0].Summary)
+	if len(got.Actions) != 1 || got.Actions[0] != want {
+		t.Fatalf("action timing changed: got %+v, want %+v", got.Actions, want)
+	}
+	encoded, err := json.Marshal(got.Actions[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "summary") {
+		t.Fatalf("removed summary field was serialized: %s", encoded)
 	}
 	if _, err := ResultFromAdditionalInfo(api.CollectionGenerationRequest{}, map[string]any{}); err == nil {
 		t.Fatal("missing result was accepted")
@@ -243,11 +299,30 @@ func TestResultFromAdditionalInfoValidatesAndRedactsActionText(t *testing.T) {
 	if _, err := ResultFromAdditionalInfo(api.CollectionGenerationRequest{}, map[string]any{"collection_generation_result": make(chan int)}); err == nil {
 		t.Fatal("unmarshalable result was accepted")
 	}
-	if _, err := ResultFromAdditionalInfo(api.CollectionGenerationRequest{}, map[string]any{"collection_generation_result": strings.Repeat("x", maxResultBytes+1)}); err == nil {
+	if _, err := ResultFromAdditionalInfo(api.CollectionGenerationRequest{}, map[string]any{"collection_generation_result": strings.Repeat("x", MaxResultBytes+1)}); err == nil {
 		t.Fatal("oversized result was accepted")
 	}
 	if _, err := ResultFromAdditionalInfo(api.CollectionGenerationRequest{}, map[string]any{"collection_generation_result": json.RawMessage("{")}); err == nil {
 		t.Fatal("malformed result was accepted")
+	}
+}
+
+func TestCollectionGenerationActionRequiresDurationWhenDecoding(t *testing.T) {
+	valid := `{"name":"model_call","outcome":"success","started_at":"2026-12-03T12:00:00Z","duration_ms":0}`
+	var action api.CollectionGenerationAction
+	if err := json.Unmarshal([]byte(valid), &action); err != nil {
+		t.Fatalf("zero-duration action should be accepted: %v", err)
+	}
+	if action.DurationMS != 0 {
+		t.Fatalf("DurationMS = %d, want 0", action.DurationMS)
+	}
+	for _, input := range []string{
+		`{"name":"model_call","outcome":"success","started_at":"2026-12-03T12:00:00Z"}`,
+		`{"name":"model_call","outcome":"success","started_at":"2026-12-03T12:00:00Z","duration_ms":null}`,
+	} {
+		if err := json.Unmarshal([]byte(input), &action); err == nil {
+			t.Errorf("action without a numeric duration was accepted: %s", input)
+		}
 	}
 }
 
@@ -290,7 +365,7 @@ func TestResourceFromJobMapsOnlyPublicGenerationFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := NewJob("generation-id", "tenant-a", "owner-a", request, "runner:v1", limits, "", 24*time.Hour, time.Now().UTC())
+	job, err := NewJob("generation-id", "tenant-a", "owner-a", request, "runner:v1", limits, "", 24*time.Hour, time.Now().UTC(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,13 +507,13 @@ func TestProgressValidationAndServerTimestamps(t *testing.T) {
 	}
 }
 
-func TestSafeActionSummaryAndAllowlist(t *testing.T) {
-	for _, action := range []string{"guardrails_check", "search_benchmarks", "get_provider_details", "list_collections", "validate_proposal", "calibrate_proposal", "finalize_proposal"} {
-		if !isAllowedAction(action) || safeActionSummary(action, "success") == "" || safeActionSummary(action, "error") == "" {
-			t.Errorf("action %q not handled by allowlist/summary", action)
+func TestAllowedActionSet(t *testing.T) {
+	for _, action := range []string{"model_call", "guardrails_check", "guardrails_output_check", "search_benchmarks", "get_provider_details", "list_collections", "validate_proposal", "resolve_runtime_requirements", "calibrate_proposal", "finalize_proposal"} {
+		if !isAllowedAction(action) {
+			t.Errorf("action %q is not in the allowlist", action)
 		}
 	}
-	if isAllowedAction("browse_web") || safeActionSummary("future_action", "success") == "" {
-		t.Fatal("unknown action handling is incorrect")
+	if isAllowedAction("browse_web") || isAllowedAction("future_action") {
+		t.Fatal("unknown action was allowed")
 	}
 }

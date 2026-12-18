@@ -44,8 +44,15 @@ benchmarks:
       - constraint_following
     modalities:
       - text
-    evaluation_targets:
-      - model
+    metadata:
+      schema_version: 1
+      evaluation_targets:
+        - model
+      model_roles:
+        - role: target
+          required: true
+        - role: judge
+          capabilities: [chat_completions]
     metrics:
       - hsr
       - ssr
@@ -66,6 +73,13 @@ benchmarks:
       - curated
 
 parameters:
+  - name: save_sample_results
+    type: boolean
+    default: true
+    description: >
+      Persist per-sample results when OCI exports or an MLflow experiment are configured.
+      Set false to disable sample export while preserving MLflow metrics.
+
   - name: judge_model
     type: string
     description: Judge model identifier. Required for the bundled collection.

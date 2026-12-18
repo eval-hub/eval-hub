@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/eval-hub/eval-hub/internal/eval_hub/benchmarkmetadata"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	"github.com/go-playground/validator/v10"
 	"github.com/spf13/viper"
@@ -126,6 +128,20 @@ func applyGPUNodeSelector(cfg *api.ProviderConfig, nodeSelector map[string]strin
 	cfg.Runtime.K8s.GPU.NodeSelector = nodeSelector
 }
 
+// readProviderDocument reads a provider document through os.OpenInRoot so the
+// opened path cannot escape the directory the loader selected.
+func readProviderDocument(path string) ([]byte, error) {
+	dir, name := filepath.Split(path)
+	file, err := os.OpenInRoot(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = file.Close()
+	}()
+	return io.ReadAll(file)
+}
+
 func loadProvider(logger *slog.Logger, validate *validator.Validate, file string, dirs ...string) (*api.ProviderResource, string, error) {
 	type providerConfigInternal struct {
 		ID                 string `mapstructure:"id" yaml:"id" json:"id"`
@@ -137,9 +153,22 @@ func loadProvider(logger *slog.Logger, validate *validator.Validate, file string
 		return nil, "", err
 	}
 
+	// Benchmark metadata is validated against the raw document: Viper decodes
+	// non-strictly, so an unknown key inside a metadata block would otherwise be
+	// dropped and the block would silently stop being enforced.
+	configPath := configValues.ConfigFileUsed()
+	if configPath != "" {
+		raw, err := readProviderDocument(configPath)
+		if err != nil {
+			return nil, configPath, err
+		}
+		if err := benchmarkmetadata.ValidateDocument(raw, benchmarkmetadata.FormatYAML); err != nil {
+			return nil, configPath, fmt.Errorf("provider %q metadata: %w", file, err)
+		}
+	}
+
 	// node_selector is stripped before Unmarshal because struct decode uses "." paths and
 	// cannot fill map[string]string; parseGPUNodeSelector re-decodes the Get() value with "::".
-	configPath := configValues.ConfigFileUsed()
 	var rawNodeSelector any
 	if configValues.IsSet("runtime.k8s.gpu.node_selector") {
 		rawNodeSelector = configValues.Get("runtime.k8s.gpu.node_selector")

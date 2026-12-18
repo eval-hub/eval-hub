@@ -3,7 +3,10 @@ package config
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
+
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // DefaultMaxRequestBodyBytes is applied when service.max_request_body_bytes is omitted or zero.
@@ -56,6 +59,11 @@ type ServiceInitConfig struct {
 	// TestDataTimeout is forwarded to test-data init containers.
 	// Zero or unset keeps the init binary default (10 minutes).
 	TestDataTimeout time.Duration `mapstructure:"test_data_timeout,omitempty"`
+	// TestDataSizeLimit caps the test-data emptyDir volume created for benchmark
+	// pods (Kubernetes quantity, e.g. "20Gi"). Empty or unset keeps the runtime
+	// default (5Gi). An explicit value also sets the staging init container
+	// ephemeral-storage request.
+	TestDataSizeLimit string `mapstructure:"test_data_size_limit,omitempty"`
 }
 
 // TLSEnabled returns true when both TLS cert and key paths are configured.
@@ -190,5 +198,22 @@ func (c *ServiceConfig) ValidateHTTPConfig() error {
 	if c.Init.TestDataTimeout < 0 {
 		return fmt.Errorf("service.init.test_data_timeout must not be negative")
 	}
-	return nil
+	_, err := c.Init.ParseTestDataSizeLimit()
+	return err
+}
+
+// ParseTestDataSizeLimit returns nil when the size limit is unset.
+func (c ServiceInitConfig) ParseTestDataSizeLimit() (*resource.Quantity, error) {
+	value := strings.TrimSpace(c.TestDataSizeLimit)
+	if value == "" {
+		return nil, nil
+	}
+	quantity, err := resource.ParseQuantity(value)
+	if err != nil {
+		return nil, fmt.Errorf("service.init.test_data_size_limit %q is not a valid Kubernetes quantity (e.g. 20Gi): %w", value, err)
+	}
+	if quantity.Sign() <= 0 {
+		return nil, fmt.Errorf("service.init.test_data_size_limit %q must be greater than zero", value)
+	}
+	return &quantity, nil
 }

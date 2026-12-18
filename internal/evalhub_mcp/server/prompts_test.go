@@ -115,7 +115,11 @@ func TestPromptsHaveArgumentMetadata(t *testing.T) {
 	}
 
 	wantArgs := map[string]map[string]bool{
-		"edd_workflow":      {"application_type": true},
+		// application_type is advertised as optional on purpose: the MCP Go SDK
+		// (v1.9.0+) rejects a missing required argument before the handler runs
+		// and its message omits the valid values, while eddWorkflowHandler
+		// validates the argument and lists every valid type.
+		"edd_workflow":      {"application_type": false},
 		"evaluate_model":    {"model_url": false, "benchmark_preferences": false},
 		"compare_runs":      {"job_ids": false},
 		"design_collection": {"evaluation_goal": true, "provider_filter": false, "max_benchmarks": false, "strictness": false},

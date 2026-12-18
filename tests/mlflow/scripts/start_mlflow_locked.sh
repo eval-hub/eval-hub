@@ -21,7 +21,14 @@ MLFLOW_LOG_FILE="${MLFLOW_LOG_FILE:-bin/mlflow_${MLFLOW_PORT}.log}"
 MLFLOW_TRACKING_URI="${MLFLOW_TRACKING_URI:-http://${MLFLOW_HOST}:${MLFLOW_PORT}}"
 
 echo "📥 Installing MLflow server (version ${MLFLOW_VERSION})..."
-MLFLOW_VERSION="${MLFLOW_VERSION}" VENV_DIR="${VENV_DIR}" ./scripts/download_mlflow.sh
+if [[ "${MLFLOW_SKIP_INSTALL:-false}" == "true" ]]; then
+    # The Go test harness installs each release once (testutil.EnsureVersion) and
+    # then starts servers concurrently: touching the shared venv here would make
+    # concurrent starts race and serialize on global state.
+    echo "⏭️  Skipping install (MLFLOW_SKIP_INSTALL=true); using the version already in ${VENV_DIR}"
+else
+    MLFLOW_VERSION="${MLFLOW_VERSION}" VENV_DIR="${VENV_DIR}" ./scripts/download_mlflow.sh
+fi
 
 echo "🛑 Stopping MLflow server on port ${MLFLOW_PORT}..."
 MLFLOW_PORT="${MLFLOW_PORT}" ./scripts/stop_mlflow.sh || true

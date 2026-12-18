@@ -74,9 +74,13 @@ type mlflowIntegrationCase struct {
 // testutil.WorkspacesMinVersion (3.10.0), the first release whose
 // `mlflow server` accepts --enable-workspaces.
 //
+// By default only testutil.RepresentativeVersions are exercised (oldest, first
+// workspaces-capable, newest) because every case starts a real tracking server;
+// set MLFLOW_VERSION_MATRIX=full (make test-mlflow-matrix) for the whole matrix.
+//
 // When the GitHub API cannot be reached (offline, CI, rate limited) the pinned
 // fallback list is used instead of failing.
-func mlflowIntegrationCases(t *testing.T, logger *slog.Logger) []mlflowIntegrationCase {
+func mlflowIntegrationCases(t *testing.T, logger *slog.Logger) ([]string, []mlflowIntegrationCase) {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -94,8 +98,15 @@ func mlflowIntegrationCases(t *testing.T, logger *slog.Logger) []mlflowIntegrati
 		versions = testutil.FallbackVersions()
 	}
 
+	matrix := versions
+	if !testutil.FullMatrix() {
+		matrix = testutil.RepresentativeVersions(versions)
+		t.Logf("Running the representative MLflow subset %v of %d supported releases; set %s=full for all of them",
+			matrix, len(versions), testutil.FullMatrixEnv)
+	}
+
 	var cases []mlflowIntegrationCase
-	for _, version := range versions {
+	for _, version := range matrix {
 		cases = append(cases, mlflowIntegrationCase{
 			name:    "v" + version + "-default",
 			version: version,
@@ -111,96 +122,120 @@ func mlflowIntegrationCases(t *testing.T, logger *slog.Logger) []mlflowIntegrati
 		}
 	}
 
-	logger.Info("Resolved MLflow integration versions", "versions", versions, "cases", len(cases))
-	t.Logf("Running %d MLflow integration cases for versions %v", len(cases), versions)
-	return cases
+	logger.Info("Resolved MLflow integration versions", "versions", matrix, "supported", versions, "cases", len(cases))
+	t.Logf("Running %d MLflow integration cases for versions %v", len(cases), matrix)
+	return matrix, cases
 }
 
 func TestMLFlowIntegration(t *testing.T) {
-	for _, tc := range mlflowIntegrationCases(t, testLogger()) {
-		logger := testLogger()
-		logger.Info("Starting mlflow test", "name", tc.name, "version", tc.version, "enableWorkspaces", tc.enableWorkspaces, "port", tc.port)
+	logger := testLogger()
+	versions, cases := mlflowIntegrationCases(t, logger)
+
+	// Install each release into its own version-scoped venv, up front: a venv holds
+	// a single MLflow distribution, so releases cannot share one. Servers started
+	// afterwards only read their own venv, so they can run concurrently.
+	for _, version := range versions {
+		testutil.EnsureVersion(t, version, logger)
+	}
+
+	// Every case owns its port, SQLite store and artifact directories, so the
+	// cases are independent. Servers are still heavy Python processes, so
+	// MLFLOW_TEST_PARALLEL bounds how many run at once.
+	slots := make(chan struct{}, testutil.MaxParallelServers())
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := testutil.StartMLFlowServer(t, testutil.ServerOptions{
-				Version:          tc.version,
-				EnableWorkspaces: tc.enableWorkspaces,
-				Port:             tc.port,
-				Logger:           logger,
-			})
+			t.Parallel()
+			slots <- struct{}{}
+			defer func() { <-slots }()
 
-			t.Run("NewMLFlowClient probes once then EnsureWorkspace uses result", func(t *testing.T) {
-				cfg := mlflowServiceConfig(t, srv.TrackingURI, func(m *config.MLFlowConfig) {
-					if tc.enableWorkspaces {
-						m.Workspace = "integration-workspace"
-					}
-				})
-				client, workspaceSupport, err := NewMLFlowClient(cfg, logger)
-				if err != nil {
-					t.Fatalf("NewMLFlowClient() err = %v", err)
-				}
-				if client == nil {
-					t.Fatal("expected non-nil client")
-				}
-				if !workspaceSupport.Resolved() {
-					t.Fatal("expected workspace support resolved by startup probe")
-				}
-				if client.WorkspacesEnabled() != tc.enableWorkspaces {
-					t.Fatalf("WorkspacesEnabled() = %t, want %t", client.WorkspacesEnabled(), tc.enableWorkspaces)
-				}
-				if err := client.EnsureWorkspace(); err != nil {
-					t.Fatalf("EnsureWorkspace() = %v", err)
-				}
-				t.Logf("workspaces_enabled=%t", client.WorkspacesEnabled())
-			})
+			runMLFlowIntegrationCase(t, tc, logger)
+		})
+	}
+}
 
-			t.Run("GetOrCreateExperimentID without workspace", func(t *testing.T) {
-				client := mlflowclient.NewClient(srv.TrackingURI).
-					WithContext(t.Context()).
-					WithLogger(logger)
-				workspacesEnabled, err := client.ProbeWorkspacesEnabled()
-				if err != nil {
-					t.Logf("workspace probe failed: %v", err)
-					workspacesEnabled = false
-				}
-				client = client.WithWorkspacesSupport(workspacesEnabled)
+func runMLFlowIntegrationCase(t *testing.T, tc mlflowIntegrationCase, logger *slog.Logger) {
+	t.Helper()
 
-				expName := fmt.Sprintf("test-exp-no-ws-%s-%s", tc.name, uuid.New().String())
-				id, url, err := GetOrCreateExperimentID(client, nil, &api.EvaluationJobConfig{
-					Name:       "eval-job",
-					Experiment: &api.ExperimentConfig{Name: expName},
-				}, "job-1")
-				if err != nil || id == "" || url == "" {
-					t.Fatalf("got id=%q url=%q err=%v", id, url, err)
-				}
-				t.Logf("created experiment: id=%q url=%q", id, url)
-			})
+	logger.Info("Starting mlflow test", "name", tc.name, "version", tc.version, "enableWorkspaces", tc.enableWorkspaces, "port", tc.port)
+	srv := testutil.StartMLFlowServer(t, testutil.ServerOptions{
+		Version:          tc.version,
+		EnableWorkspaces: tc.enableWorkspaces,
+		Port:             tc.port,
+		Workers:          1,
+		Logger:           logger,
+	})
 
+	t.Run("NewMLFlowClient probes once then EnsureWorkspace uses result", func(t *testing.T) {
+		cfg := mlflowServiceConfig(t, srv.TrackingURI, func(m *config.MLFlowConfig) {
 			if tc.enableWorkspaces {
-				t.Run("GetOrCreateExperimentID with workspace", func(t *testing.T) {
-					client := mlflowclient.NewClient(srv.TrackingURI).
-						WithContext(t.Context()).
-						WithLogger(logger)
-					workspacesEnabled, err := client.ProbeWorkspacesEnabled()
-					if err != nil {
-						t.Fatalf("workspace probe failed: %v", err)
-					}
-					if !workspacesEnabled {
-						t.Fatal("expected workspaces to be enabled on server")
-					}
-					client = client.WithWorkspacesSupport(true).WithWorkspace("integration-workspace")
-
-					expName := fmt.Sprintf("test-exp-ws-%s-%s", tc.name, uuid.New().String())
-					id, url, err := GetOrCreateExperimentID(client, nil, &api.EvaluationJobConfig{
-						Name:       "eval-job-ws",
-						Experiment: &api.ExperimentConfig{Name: expName},
-					}, "job-2")
-					if err != nil || id == "" || url == "" {
-						t.Fatalf("got id=%q url=%q err=%v", id, url, err)
-					}
-					t.Logf("created workspace experiment: id=%q url=%q", id, url)
-				})
+				m.Workspace = "integration-workspace"
 			}
 		})
-		logger.Info("Finished mlflow test", "name", tc.name, "version", tc.version, "enableWorkspaces", tc.enableWorkspaces, "port", tc.port)
+		client, workspaceSupport, err := NewMLFlowClient(cfg, logger)
+		if err != nil {
+			t.Fatalf("NewMLFlowClient() err = %v", err)
+		}
+		if client == nil {
+			t.Fatal("expected non-nil client")
+		}
+		if !workspaceSupport.Resolved() {
+			t.Fatal("expected workspace support resolved by startup probe")
+		}
+		if client.WorkspacesEnabled() != tc.enableWorkspaces {
+			t.Fatalf("WorkspacesEnabled() = %t, want %t", client.WorkspacesEnabled(), tc.enableWorkspaces)
+		}
+		if err := client.EnsureWorkspace(); err != nil {
+			t.Fatalf("EnsureWorkspace() = %v", err)
+		}
+		t.Logf("workspaces_enabled=%t", client.WorkspacesEnabled())
+	})
+
+	t.Run("GetOrCreateExperimentID without workspace", func(t *testing.T) {
+		client := mlflowclient.NewClient(srv.TrackingURI).
+			WithContext(t.Context()).
+			WithLogger(logger)
+		workspacesEnabled, err := client.ProbeWorkspacesEnabled()
+		if err != nil {
+			t.Logf("workspace probe failed: %v", err)
+			workspacesEnabled = false
+		}
+		client = client.WithWorkspacesSupport(workspacesEnabled)
+
+		expName := fmt.Sprintf("test-exp-no-ws-%s-%s", tc.name, uuid.New().String())
+		id, url, err := GetOrCreateExperimentID(client, nil, &api.EvaluationJobConfig{
+			Name:       "eval-job",
+			Experiment: &api.ExperimentConfig{Name: expName},
+		}, "job-1")
+		if err != nil || id == "" || url == "" {
+			t.Fatalf("got id=%q url=%q err=%v", id, url, err)
+		}
+		t.Logf("created experiment: id=%q url=%q", id, url)
+	})
+
+	if tc.enableWorkspaces {
+		t.Run("GetOrCreateExperimentID with workspace", func(t *testing.T) {
+			client := mlflowclient.NewClient(srv.TrackingURI).
+				WithContext(t.Context()).
+				WithLogger(logger)
+			workspacesEnabled, err := client.ProbeWorkspacesEnabled()
+			if err != nil {
+				t.Fatalf("workspace probe failed: %v", err)
+			}
+			if !workspacesEnabled {
+				t.Fatal("expected workspaces to be enabled on server")
+			}
+			client = client.WithWorkspacesSupport(true).WithWorkspace("integration-workspace")
+
+			expName := fmt.Sprintf("test-exp-ws-%s-%s", tc.name, uuid.New().String())
+			id, url, err := GetOrCreateExperimentID(client, nil, &api.EvaluationJobConfig{
+				Name:       "eval-job-ws",
+				Experiment: &api.ExperimentConfig{Name: expName},
+			}, "job-2")
+			if err != nil || id == "" || url == "" {
+				t.Fatalf("got id=%q url=%q err=%v", id, url, err)
+			}
+			t.Logf("created workspace experiment: id=%q url=%q", id, url)
+		})
 	}
+	logger.Info("Finished mlflow test", "name", tc.name, "version", tc.version, "enableWorkspaces", tc.enableWorkspaces, "port", tc.port)
 }

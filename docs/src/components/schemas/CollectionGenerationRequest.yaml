@@ -49,7 +49,8 @@ properties:
   provider_filter:
     type: string
     minLength: 1
-    description: Optional comma-separated provider IDs. Omit to search all providers visible to the tenant.
+    pattern: '\S'
+    description: Optional comma-separated provider IDs with no empty entries. Omit to search all providers visible to the tenant.
   max_benchmarks:
     type: integer
     minimum: 1

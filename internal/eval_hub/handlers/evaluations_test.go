@@ -83,9 +83,18 @@ func (f *fakeStorage) CreateEvaluationJob(_ *api.EvaluationJobResource) error {
 }
 
 func (f *fakeStorage) UpdateEvaluationJobStatus(id string, state api.OverallState, message *api.MessageInfo) error {
+	_, err := f.UpdateEvaluationJobStatusWithOutcome(id, state, message)
+	return err
+}
+
+func (f *fakeStorage) UpdateEvaluationJobStatusWithOutcome(id string, state api.OverallState, _ *api.MessageInfo) (abstractions.EvaluationJobUpdateOutcome, error) {
 	f.lastStatusID = id
 	f.lastStatus = state
-	return nil
+	var previousState api.OverallState
+	if f.job != nil && f.job.Status != nil {
+		previousState = f.job.Status.State
+	}
+	return abstractions.EvaluationJobUpdateOutcome{PreviousState: previousState, NewState: state}, nil
 }
 
 func (f *fakeStorage) GetEvaluationJob(id string) (*api.EvaluationJobResource, error) {
@@ -104,6 +113,14 @@ func (f *fakeStorage) GetEvaluationJobs(_ *abstractions.QueryFilter) (*abstracti
 
 func (f *fakeStorage) UpdateEvaluationJob(_ string, _ *api.StatusEvent) error {
 	return nil
+}
+
+func (f *fakeStorage) UpdateEvaluationJobWithOutcome(_ string, _ *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
+	state := api.OverallStatePending
+	if f.job != nil && f.job.Status != nil {
+		state = f.job.Status.State
+	}
+	return abstractions.EvaluationJobUpdateOutcome{PreviousState: state, NewState: state}, nil
 }
 
 func (f *fakeStorage) UpdateEvaluationJobResolvedSHA(id string, benchmarkIndex int, sha string) error {
@@ -214,6 +231,7 @@ func (s *listEvaluationsStorage) GetEvaluationJobs(filter *abstractions.QueryFil
 type updateEvaluationStorage struct {
 	*fakeStorage
 	updateErr       error
+	outcome         *abstractions.EvaluationJobUpdateOutcome
 	lastStatusEvent *api.StatusEvent
 }
 
@@ -224,9 +242,15 @@ func (s *updateEvaluationStorage) WithContext(_ context.Context) abstractions.St
 func (s *updateEvaluationStorage) WithTenant(_ api.Tenant) abstractions.Storage { return s }
 func (s *updateEvaluationStorage) WithOwner(_ api.User) abstractions.Storage    { return s }
 
-func (s *updateEvaluationStorage) UpdateEvaluationJob(_ string, status *api.StatusEvent) error {
+func (s *updateEvaluationStorage) UpdateEvaluationJobWithOutcome(id string, status *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
 	s.lastStatusEvent = status
-	return s.updateErr
+	if s.updateErr != nil {
+		return abstractions.EvaluationJobUpdateOutcome{}, s.updateErr
+	}
+	if s.outcome != nil {
+		return *s.outcome, nil
+	}
+	return s.fakeStorage.UpdateEvaluationJobWithOutcome(id, status)
 }
 
 func (s *updateEvaluationStorage) UpdateEvaluationJobResolvedSHA(id string, benchmarkIndex int, sha string) error {
@@ -1046,6 +1070,60 @@ func TestHandleUpdateEvaluationStartTime(t *testing.T) {
 	}
 }
 
+func TestHandleUpdateEvaluationConditionalFailureOutcome(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		updateErr error
+		outcome   api.BenchmarkStatusEventOutcome
+	}{
+		{"applied", nil, api.BenchmarkStatusEventApplied},
+		{"already terminal", abstractions.ErrBenchmarkAlreadyTerminal, api.BenchmarkStatusEventAlreadyTerminal},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			job := &api.EvaluationJobResource{
+				Resource: api.EvaluationResource{Resource: api.Resource{ID: "job-1"}},
+			}
+			storage := &updateEvaluationStorage{
+				fakeStorage: &fakeStorage{job: job},
+				updateErr:   tt.updateErr,
+			}
+			runtime := &fakeRuntime{}
+			h := handlers.New(storage, testhelpers.NewValidator(t), runtime, nil, nil, nil, nil, nil)
+			req := &updateEvaluationRequest{
+				bodyRequest: &bodyRequest{
+					MockRequest: createMockRequest("POST", "/api/v1/evaluations/jobs/job-1/events"),
+					body:        []byte(`{"benchmark_status_event":{"provider_id":"p1","id":"b1","status":"failed","precondition":"nonterminal"}}`),
+				},
+				pathValues: map[string]string{"job_id": "job-1"},
+			}
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			ctx := executioncontext.NewExecutionContext(context.Background(), "req-conditional", logger, "test-user", "test-tenant")
+			recorder := httptest.NewRecorder()
+
+			h.HandleUpdateEvaluation(ctx, req, MockResponseWrapper{recorder: recorder})
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body)
+			}
+			var response api.BenchmarkStatusEventResponse
+			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+				t.Fatalf("decode conditional outcome: %v", err)
+			}
+			if response.Outcome != tt.outcome {
+				t.Errorf("outcome = %q, want %q", response.Outcome, tt.outcome)
+			}
+			event := storage.lastStatusEvent
+			if event == nil || event.BenchmarkStatusEvent == nil ||
+				event.BenchmarkStatusEvent.Precondition != api.BenchmarkStatusPreconditionNonterminal {
+				t.Errorf("storage did not receive the conditional event: %+v", event)
+			}
+			if notified := runtime.notifiedJob != nil; notified != (tt.updateErr == nil) {
+				t.Errorf("phase notification sent = %t for %q", notified, tt.outcome)
+			}
+		})
+	}
+}
+
 func TestHandleUpdateEvaluationDoesNotStampStartAfterLookupFailure(t *testing.T) {
 	t.Parallel()
 	storage := &updateEvaluationStorage{fakeStorage: &fakeStorage{getJobErr: errors.New("temporary lookup failure")}}
@@ -1267,7 +1345,13 @@ func TestHandleUpdateEvaluationDispatchesPhaseTransitionNotification(t *testing.
 			Resource: api.Resource{ID: "job-notify"},
 		},
 	}
-	storage := &updateEvaluationStorage{fakeStorage: &fakeStorage{job: job}}
+	storage := &updateEvaluationStorage{
+		fakeStorage: &fakeStorage{job: job},
+		outcome: &abstractions.EvaluationJobUpdateOutcome{
+			PreviousState: api.OverallStatePending,
+			NewState:      api.OverallStateRunning,
+		},
+	}
 	runtime := &fakeRuntime{}
 	validate := testhelpers.NewValidator(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))

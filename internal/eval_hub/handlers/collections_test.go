@@ -1419,6 +1419,66 @@ func TestEnrichCollectionFromProviders_AutoPopulatesDomains(t *testing.T) {
 	}
 }
 
+func TestEnrichCollectionFromProviders_PrefersMetadataEvaluationTargets(t *testing.T) {
+	t.Parallel()
+	storage := &fakeStorage{
+		providerConfigs: map[string]api.ProviderResource{
+			"p1": {
+				Resource: api.Resource{ID: "p1"},
+				ProviderConfig: api.ProviderConfig{
+					Benchmarks: []api.BenchmarkResource{
+						{
+							ID: "b1",
+							// The deprecated alias must lose when metadata is set.
+							EvaluationTargets: []string{"model"},
+							Metadata: &api.BenchmarkMetadata{
+								SchemaVersion:     1,
+								EvaluationTargets: []string{"agent", "rag_system"},
+							},
+						},
+						{
+							ID: "b2",
+							// A benchmark without metadata still contributes the
+							// deprecated top-level value.
+							EvaluationTargets: []string{"model"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	coll := &api.CollectionResource{
+		CollectionConfig: api.CollectionConfig{
+			Benchmarks: []api.CollectionBenchmarkConfig{{Ref: api.Ref{ID: "b1"}, ProviderID: "p1"}},
+		},
+	}
+	asSet := func(targets []string) map[string]struct{} {
+		set := make(map[string]struct{}, len(targets))
+		for _, target := range targets {
+			set[target] = struct{}{}
+		}
+		return set
+	}
+
+	// b1 alone: metadata.evaluation_targets must win outright, so the deprecated
+	// alias's "model" may not appear anywhere in the result.
+	handlers.EnrichCollectionFromProviders(storage, coll)
+	want := map[string]struct{}{"agent": {}, "rag_system": {}}
+	if got := asSet(coll.EvaluationTargets); !reflect.DeepEqual(got, want) {
+		t.Fatalf("evaluation_targets = %v, want exactly %v; the deprecated alias must lose when metadata is set", coll.EvaluationTargets, want)
+	}
+
+	// b2 has no metadata, so its deprecated top-level value still contributes.
+	coll.Benchmarks = append(coll.Benchmarks, api.CollectionBenchmarkConfig{Ref: api.Ref{ID: "b2"}, ProviderID: "p1"})
+	coll.EvaluationTargets = nil
+	handlers.EnrichCollectionFromProviders(storage, coll)
+	want["model"] = struct{}{}
+	if got := asSet(coll.EvaluationTargets); !reflect.DeepEqual(got, want) {
+		t.Fatalf("evaluation_targets = %v, want the union %v", coll.EvaluationTargets, want)
+	}
+}
+
 func TestEnrichCollectionFromProviders_ExplicitValuesNotOverridden(t *testing.T) {
 	t.Parallel()
 	storage := &fakeStorage{

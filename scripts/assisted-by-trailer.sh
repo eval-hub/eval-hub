@@ -51,7 +51,7 @@ Usage: scripts/assisted-by-trailer.sh [options]
 Print the Assisted-by trailer for the current commit, in the harness that runs
 the command, for example:
 
-  Assisted-by: DeepSeek-V4.1-Flash-1017 (Cline)
+  Assisted-by: Muse-Spark-Open-816B-A42B-NVFP4 (Cline)
   Assisted-by: gpt-6.1-sol (Codex CLI)
 
 Options:

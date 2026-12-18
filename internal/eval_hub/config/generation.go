@@ -10,6 +10,8 @@ import (
 // GenerationConfig contains trusted deployment controls for collection-generation jobs.
 // Generation remains disabled until a resolved runner image is supplied by deployment config.
 type GenerationConfig struct {
+	// Guardrails configures the deployment-owned policy and authenticated service.
+	Guardrails *GenerationGuardrailsConfig `mapstructure:"guardrails,omitempty"`
 	// RunnerImage is the exact EvalHub image reference used for generation worker Jobs.
 	RunnerImage string `mapstructure:"runner_image,omitempty"`
 	// Retention is the terminal generation-record lifetime; zero selects the 24-hour default.

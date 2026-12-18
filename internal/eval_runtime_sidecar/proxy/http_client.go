@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
 	"github.com/eval-hub/eval-hub/internal/platform"
 	"github.com/eval-hub/eval-hub/internal/safefile"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -230,4 +231,35 @@ func NewOCIHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger *
 	}
 	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "OCI")
 	return client, nil
+}
+
+// NewGuardrailsHTTPClient uses only the configured policy service CA and never
+// redirects requests or sends guardrail input through an environment proxy.
+func NewGuardrailsHTTPClient(cfg *config.SidecarGuardrailsConfig) (*http.Client, error) {
+	switch {
+	case !config.ValidGuardrailsEndpoint(cfg.Endpoint):
+		return nil, fmt.Errorf("%w: endpoint must be an internal Kubernetes HTTPS Service origin", guardrails.ErrUnavailable)
+	case !cfg.Policy.Valid():
+		return nil, fmt.Errorf("%w: policy requires a version and distinct flow names", guardrails.ErrUnavailable)
+	case cfg.CACertPath == "" || cfg.TokenPath == "":
+		return nil, fmt.Errorf("%w: CA and credential file paths are required", guardrails.ErrUnavailable)
+	case cfg.Timeout < time.Millisecond || cfg.Timeout > guardrails.MaxTimeout:
+		return nil, fmt.Errorf("%w: timeout must be between 1ms and %s", guardrails.ErrUnavailable, guardrails.MaxTimeout)
+	}
+	pem, err := safefile.ReadFile(filepath.Dir(cfg.CACertPath), filepath.Base(cfg.CACertPath))
+	if err != nil {
+		return nil, fmt.Errorf("%w: could not read the guardrails CA bundle", guardrails.ErrUnavailable)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("%w: guardrails CA bundle contains no valid PEM certificates", guardrails.ErrUnavailable)
+	}
+	return &http.Client{
+		Timeout: cfg.Timeout,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    roots,
+		}},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, nil
 }

@@ -273,3 +273,126 @@ func TestDownloadArtifact(t *testing.T) {
 		t.Fatalf("body = %q, want %q", string(got), string(body))
 	}
 }
+
+func TestListArtifactsNilClient(t *testing.T) {
+	t.Parallel()
+
+	var nilClient *Client
+	if _, err := nilClient.ListArtifacts("run-1", "", ""); err == nil {
+		t.Fatal("expected error for nil client")
+	}
+}
+
+func TestListArtifactsForwardsOptions(t *testing.T) {
+	t.Parallel()
+
+	const (
+		artifactPath = "models/weights"
+		pageToken    = "next/+token"
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("method = %s, want GET", r.Method)
+		}
+		if r.URL.Path != "/api/2.0/mlflow/artifacts/list" {
+			t.Errorf("path = %q, want /api/2.0/mlflow/artifacts/list", r.URL.Path)
+		}
+		query := r.URL.Query()
+		if got := query.Get("run_id"); got != "run-1" {
+			t.Errorf("run_id = %q, want run-1", got)
+		}
+		if got := query.Get("path"); got != artifactPath {
+			t.Errorf("path query = %q, want %q", got, artifactPath)
+		}
+		if got := query.Get("page_token"); got != pageToken {
+			t.Errorf("page_token = %q, want %q", got, pageToken)
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"root_uri":"mlflow-artifacts:/experiments/1/runs/run-1/artifacts",
+			"files":[{"path":"models/weights/model.bin","is_dir":false,"file_size":42}],
+			"next_page_token":"next-page"
+		}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	client := NewClient(srv.URL).WithContext(t.Context())
+	result, err := client.ListArtifacts("run-1", artifactPath, pageToken)
+	if err != nil {
+		t.Fatalf("ListArtifacts() err = %v", err)
+	}
+	if len(result.Files) != 1 {
+		t.Fatalf("len(Files) = %d, want 1", len(result.Files))
+	}
+	if got := result.Files[0].Path; got != "models/weights/model.bin" {
+		t.Errorf("Files[0].Path = %q, want models/weights/model.bin", got)
+	}
+	if got := result.Files[0].FileSize; got != 42 {
+		t.Errorf("Files[0].FileSize = %d, want 42", got)
+	}
+	if got := result.NextPageToken; got != "next-page" {
+		t.Errorf("NextPageToken = %q, want next-page", got)
+	}
+}
+
+func TestListArtifactsRejectsEmptyRunID(t *testing.T) {
+	t.Parallel()
+
+	requestReceived := make(chan struct{}, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case requestReceived <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	client := NewClient(srv.URL).WithContext(t.Context())
+	for _, runID := range []string{"", " \t "} {
+		if _, err := client.ListArtifacts(runID, "", ""); err == nil {
+			t.Errorf("ListArtifacts(%q) expected an error for empty run ID", runID)
+		} else if !strings.Contains(err.Error(), "run ID is required") {
+			t.Errorf("ListArtifacts(%q) err = %q, want run ID validation error", runID, err)
+		}
+	}
+	select {
+	case <-requestReceived:
+		t.Fatal("ListArtifacts() sent a request for an empty run ID")
+	default:
+	}
+}
+
+func TestListArtifactsMapsMLflowError(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error_code":"INVALID_PARAMETER_VALUE","message":"bad artifact path"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	client := NewClient(srv.URL).WithContext(t.Context())
+	_, err := client.ListArtifacts("run-1", "bad/path", "")
+	if err == nil {
+		t.Fatal("ListArtifacts() expected an error")
+	}
+	apiErr, ok := err.(*APIError)
+	if !ok {
+		t.Fatalf("error type = %T, want *APIError", err)
+	}
+	if apiErr.StatusCode != http.StatusBadRequest {
+		t.Errorf("StatusCode = %d, want %d", apiErr.StatusCode, http.StatusBadRequest)
+	}
+	if apiErr.MLFlowError == nil {
+		t.Fatal("MLFlowError is nil")
+	}
+	if apiErr.MLFlowError.ErrorCode != "INVALID_PARAMETER_VALUE" {
+		t.Errorf("ErrorCode = %q, want INVALID_PARAMETER_VALUE", apiErr.MLFlowError.ErrorCode)
+	}
+	if apiErr.MLFlowError.Message != "bad artifact path" {
+		t.Errorf("Message = %q, want bad artifact path", apiErr.MLFlowError.Message)
+	}
+}

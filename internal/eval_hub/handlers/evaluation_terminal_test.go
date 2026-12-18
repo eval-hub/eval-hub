@@ -81,13 +81,29 @@ func TestOnEvaluationJobUpdatedSkipsExportWhenNotTerminal(t *testing.T) {
 		context.Background(),
 		storage,
 		func(context.Context) (*api.EvaluationJobResource, error) { return storage.job, nil },
-		api.OverallStatePending,
+		abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStatePending, NewState: api.OverallStateRunning},
 		nil,
 	)
 
 	if exporter.called {
 		t.Fatal("expected export to be skipped for non-terminal job")
 	}
+}
+
+func TestOnEvaluationJobUpdatedSkipsReadWhenRunningStateUnchanged(t *testing.T) {
+	t.Parallel()
+	h := &Handlers{}
+
+	h.onEvaluationJobUpdated(
+		context.Background(),
+		&terminalTestStorage{},
+		func(context.Context) (*api.EvaluationJobResource, error) {
+			t.Fatal("unexpected job read when overall state stayed running")
+			return nil, nil
+		},
+		abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStateRunning, NewState: api.OverallStateRunning},
+		nil,
+	)
 }
 
 func TestOnEvaluationJobUpdatedSkipsExportWhenTerminalStateUnchanged(t *testing.T) {
@@ -107,7 +123,7 @@ func TestOnEvaluationJobUpdatedSkipsExportWhenTerminalStateUnchanged(t *testing.
 		context.Background(),
 		storage,
 		func(context.Context) (*api.EvaluationJobResource, error) { return storage.job, nil },
-		api.OverallStateCompleted,
+		abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStateCompleted, NewState: api.OverallStateCompleted},
 		nil,
 	)
 
@@ -133,7 +149,7 @@ func TestOnEvaluationJobUpdatedSkipsExportOnFailedTransition(t *testing.T) {
 		context.Background(),
 		storage,
 		func(context.Context) (*api.EvaluationJobResource, error) { return storage.job, nil },
-		api.OverallStateRunning,
+		abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStateRunning, NewState: api.OverallStateFailed},
 		nil,
 	)
 
@@ -151,7 +167,7 @@ func TestOnEvaluationJobUpdatedSkipsWhenGetJobFails(t *testing.T) {
 		context.Background(),
 		&terminalTestStorage{},
 		func(context.Context) (*api.EvaluationJobResource, error) { return nil, errors.New("load failed") },
-		api.OverallStateRunning,
+		abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStateRunning, NewState: api.OverallStateCompleted},
 		nil,
 	)
 
@@ -169,7 +185,7 @@ func TestOnEvaluationJobUpdatedSkipsWhenJobNil(t *testing.T) {
 		context.Background(),
 		&terminalTestStorage{},
 		func(context.Context) (*api.EvaluationJobResource, error) { return nil, nil },
-		api.OverallStateRunning,
+		abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStateRunning, NewState: api.OverallStateCompleted},
 		nil,
 	)
 
@@ -343,7 +359,7 @@ func TestOnEvaluationJobUpdatedFiresThresholdViolations(t *testing.T) {
 		context.Background(),
 		&terminalTestStorage{job: job},
 		func(context.Context) (*api.EvaluationJobResource, error) { return job, nil },
-		api.OverallStateRunning,
+		abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStateRunning, NewState: api.OverallStateCompleted},
 		logger,
 	)
 	if len(rec.calls) != 1 {
@@ -365,7 +381,7 @@ func TestOnEvaluationJobUpdatedSkipsThresholdWhenNilResults(t *testing.T) {
 		context.Background(),
 		&terminalTestStorage{job: job},
 		func(context.Context) (*api.EvaluationJobResource, error) { return job, nil },
-		api.OverallStateRunning,
+		abstractions.EvaluationJobUpdateOutcome{PreviousState: api.OverallStateRunning, NewState: api.OverallStateCompleted},
 		nil,
 	)
 	if len(rec.calls) != 0 {

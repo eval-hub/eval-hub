@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -237,6 +238,76 @@ func TestServerOptionsWithAvailablePort(t *testing.T) {
 			if !strings.Contains(path, fmt.Sprintf("_%d", wantPort)) {
 				t.Fatalf("derived path %q does not use the fallback port %d", path, wantPort)
 			}
+		}
+	})
+}
+
+func TestVenvDirForVersion(t *testing.T) {
+	t.Run("derives a venv per version", func(t *testing.T) {
+		got := VenvDirForVersion("3.8.1")
+		if want := DefaultVenvDir + "-3.8.1"; got != want {
+			t.Fatalf("VenvDirForVersion(%q) = %q, want %q", "3.8.1", got, want)
+		}
+		if VenvDirForVersion("3.8.1") == VenvDirForVersion("3.18.0") {
+			t.Fatal("two releases resolved to the same venv, so the later install would replace the earlier one")
+		}
+	})
+
+	t.Run("trims the version", func(t *testing.T) {
+		if got, want := VenvDirForVersion(" 3.8.1 "), DefaultVenvDir+"-3.8.1"; got != want {
+			t.Fatalf("VenvDirForVersion(%q) = %q, want %q", " 3.8.1 ", got, want)
+		}
+	})
+
+	t.Run("falls back to the default venv without a version", func(t *testing.T) {
+		for _, version := range []string{"", "   "} {
+			if got := VenvDirForVersion(version); got != DefaultVenvDir {
+				t.Fatalf("VenvDirForVersion(%q) = %q, want %q", version, got, DefaultVenvDir)
+			}
+		}
+	})
+}
+
+func TestServerOptionsVenv(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	t.Run("derives the venv from the version", func(t *testing.T) {
+		opts := ServerOptions{Version: "3.8.1", Logger: logger}.withDefaults()
+		if want := DefaultVenvDir + "-3.8.1"; opts.VenvDir != want {
+			t.Fatalf("VenvDir = %q, want %q", opts.VenvDir, want)
+		}
+	})
+
+	t.Run("derives the venv for the fallback version", func(t *testing.T) {
+		opts := ServerOptions{Logger: logger}.withDefaults()
+		if want := DefaultVenvDir + "-" + FallbackLatestVersion; opts.VenvDir != want {
+			t.Fatalf("VenvDir = %q, want %q", opts.VenvDir, want)
+		}
+	})
+
+	t.Run("keeps an explicitly pinned venv", func(t *testing.T) {
+		opts := ServerOptions{Version: "3.8.1", VenvDir: ".venv-custom", Logger: logger}.withDefaults()
+		if opts.VenvDir != ".venv-custom" {
+			t.Fatalf("VenvDir = %q, want the pinned .venv-custom", opts.VenvDir)
+		}
+	})
+
+	t.Run("passes the venv to the make targets without installing", func(t *testing.T) {
+		env := ServerOptions{Version: "3.8.1", Logger: logger}.env()
+
+		if want := "VENV_DIR=" + DefaultVenvDir + "-3.8.1"; !slices.Contains(env, want) {
+			t.Fatalf("env() = %v, want it to contain %q", env, want)
+		}
+		// A start must never install: that would replace another release's venv.
+		if !slices.Contains(env, "MLFLOW_SKIP_INSTALL=true") {
+			t.Fatalf("env() = %v, want MLFLOW_SKIP_INSTALL=true", env)
+		}
+	})
+
+	t.Run("uses the pinned venv in the make environment", func(t *testing.T) {
+		env := ServerOptions{Version: "3.8.1", VenvDir: ".venv-custom", Logger: logger}.env()
+		if !slices.Contains(env, "VENV_DIR=.venv-custom") {
+			t.Fatalf("env() = %v, want it to contain VENV_DIR=.venv-custom", env)
 		}
 	})
 }

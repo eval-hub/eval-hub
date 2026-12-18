@@ -362,6 +362,32 @@ func (tc *scenarioConfig) theResponseShouldNotContainAtJSONPath(expectedValue st
 	return nil
 }
 
+func (tc *scenarioConfig) theResponseShouldNotContainFieldAtJSONPath(jsonPath string) error {
+	jsonPath = tc.unquoteJsonPath(jsonPath)
+	if !strings.HasPrefix(jsonPath, "$") {
+		jsonPath = "$." + jsonPath
+	}
+	if _, err := jsonpath.New(jsonPath); err != nil {
+		return tc.logError(fmt.Errorf("failed to validate JSON path %s: %w", jsonPath, err))
+	}
+
+	var response map[string]interface{}
+	if err := json.Unmarshal(tc.body, &response); err != nil {
+		return tc.logError(fmt.Errorf("failed to parse response JSON: %w", err))
+	}
+	result, err := jsonpath.Get(jsonPath, response)
+	if err != nil {
+		// Path does not exist or selection matched nothing
+		return nil
+	}
+	// Wildcard selections that match zero elements return an empty slice with nil error.
+	// Treat that as absent. A literal field whose value is null or [] is still present.
+	if slice, ok := result.([]interface{}); ok && len(slice) == 0 {
+		return nil
+	}
+	return tc.logError(fmt.Errorf("response contains a field at JSON path %s", jsonPath))
+}
+
 func (tc *scenarioConfig) theResponseShouldNotEqualAtJSONPath(expectedValue string, jsonPath string) error {
 	_, found, _ := tc.theResponseShouldContainAtJSONPathImpl(expectedValue, jsonPath, "==")
 	expanded, err := tc.substituteValues(expectedValue)
@@ -737,15 +763,22 @@ func (tc *scenarioConfig) theAllBenchmarksHaveMetricsMatchingProviderConfig() er
 			continue
 		}
 		if len(declaredMetrics) == 0 {
+			// The custom Inspect task determines its metric names at runtime.
+			if providerID == "inspect" && id == "inspect/custom" {
+				continue
+			}
 			failures = append(failures, fmt.Sprintf("%s: provider config declares no metrics for this benchmark", id))
 			continue
 		}
-		declared := make(map[string]struct{}, len(declaredMetrics))
-		for _, m := range declaredMetrics {
-			declared[m] = struct{}{}
-		}
 		for _, declaredMetric := range declaredMetrics {
-			if _, present := actualMetrics[declaredMetric]; !present {
+			present := false
+			for actualMetric := range actualMetrics {
+				if metricMatchesDeclaredMetric(providerID, bm, actualMetric, declaredMetric) {
+					present = true
+					break
+				}
+			}
+			if !present {
 				failures = append(failures, fmt.Sprintf("%s: declared metric %q not returned by API", id, declaredMetric))
 			}
 		}
@@ -755,6 +788,26 @@ func (tc *scenarioConfig) theAllBenchmarksHaveMetricsMatchingProviderConfig() er
 			strings.Join(failures, "\n"), asPrettyJson(string(tc.body))))
 	}
 	return nil
+}
+
+func metricMatchesDeclaredMetric(providerID string, benchmark map[string]any, actualMetric, declaredMetric string) bool {
+	if actualMetric == declaredMetric {
+		return true
+	}
+	if providerID != "mteb" || !strings.HasSuffix(actualMetric, "."+declaredMetric) {
+		return false
+	}
+
+	// MTEB prefixes metric names with task and split (for example, STS12.test.main_score).
+	// Accept only prefixes for tasks that this benchmark actually evaluated.
+	additionalInfo, _ := benchmark["additional_info"].(map[string]any)
+	taskCounts, _ := additionalInfo["num_examples_by_task"].(map[string]any)
+	for task := range taskCounts {
+		if strings.HasPrefix(actualMetric, task+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // theAllBenchmarksHaveTestBlock asserts that every benchmark result contains a valid test block

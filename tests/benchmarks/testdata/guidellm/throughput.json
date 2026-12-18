@@ -1,5 +1,8 @@
 {
   "parameters": {
+    "backend_kwargs": {
+      "validate_backend": false
+    },
     "cooldown": 0,
     "data": "prompt_tokens=16,output_tokens=8",
     "max_requests": 10,
