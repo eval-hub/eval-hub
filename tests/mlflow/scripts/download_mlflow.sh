@@ -74,11 +74,28 @@ OTEL_API_PIN="opentelemetry-api<1.46"
 OTEL_SDK_PIN="opentelemetry-sdk<1.46"
 PINS=("${ANYIO_PIN}" "${SQLALCHEMY_PIN}" "${OTEL_API_PIN}" "${OTEL_SDK_PIN}")
 
+# MLflow 3.18.1+ is tested with the unpinned dependency set (anyio 4.16, sqlalchemy 2.1,
+# opentelemetry 1.46) and the pinned set breaks its resolver on some runners.
+# Keep the pins only for the older lines that need them.
+if [[ "${REQUESTED_VERSION:-}" != "" ]]; then
+    IFS='.' read -r _maj _min _patch <<< "${REQUESTED_VERSION}"
+    _patch=${_patch%%[^0-9]*}
+    if [[ "${_maj:-0}" -gt 3 ]] || { [[ "${_maj:-0}" -eq 3 ]] && [[ "${_min:-0}" -gt 18 ]]; } || { [[ "${_maj:-0}" -eq 3 ]] && [[ "${_min:-0}" -eq 18 ]] && [[ "${_patch:-0}" -ge 1 ]]; }; then
+        PINS=()
+    fi
+fi
+
 # The pin set is recorded in the venv. A venv built before a pin was added still
 # holds the incompatible dependency (for example opentelemetry-api 1.46), so it
 # must be reinstalled rather than reused: otherwise the install reports success
 # and the server keeps returning 500 from /health.
-PIN_STAMP="$(printf '%s\n' "${PINS[@]}" | LC_ALL=C sort | tr '\n' ' ')"
+# macOS /bin/bash is 3.2, where expanding "${PINS[@]}" on an empty array under
+# set -u is a fatal unbound-variable error, so expand the pins only when there are some.
+if ((${#PINS[@]})); then
+    PIN_STAMP="$(printf '%s\n' "${PINS[@]}" | LC_ALL=C sort | tr '\n' ' ')"
+else
+    PIN_STAMP=""
+fi
 PIN_STAMP_FILE="${VENV_DIR}/.mlflow-pins"
 
 # Report the installed distribution version without importing mlflow, which costs
@@ -111,9 +128,14 @@ if [[ -n "${REQUESTED_VERSION}" && "${MLFLOW_FORCE_INSTALL:-false}" != "true" ]]
 fi
 
 if [[ -n "${REQUESTED_VERSION}" ]]; then
-    uv pip install --python "${PYTHON}" "mlflow==${REQUESTED_VERSION}" "${PINS[@]}"
+    REQUESTED_PACKAGE="mlflow==${REQUESTED_VERSION}"
 else
-    uv pip install --python "${PYTHON}" mlflow "${PINS[@]}"
+    REQUESTED_PACKAGE="mlflow"
+fi
+if ((${#PINS[@]})); then
+    uv pip install --python "${PYTHON}" "${REQUESTED_PACKAGE}" "${PINS[@]}"
+else
+    uv pip install --python "${PYTHON}" "${REQUESTED_PACKAGE}"
 fi
 
 if [ -x "${VENV_DIR}/bin/mlflow" ]; then

@@ -186,7 +186,7 @@ func (c *JobInfoCache) loadEntry(jobID string) (*jobCacheEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errInvalidModelRetryConfig, err)
 	}
-	var transport http.RoundTripper = &roundTripperFromClient{client: httpClient}
+	var transport http.RoundTripper = &modelClientRoundTripper{client: httpClient}
 	if retryAttempts > 0 {
 		transport = &retryRoundTripper{
 			inner:       transport,

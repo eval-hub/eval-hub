@@ -32,7 +32,7 @@ func mergeVolumesByName(slices ...[]corev1.Volume) []corev1.Volume {
 func testDataEmptyDirVolumeSource(cfg *jobConfig) *corev1.EmptyDirVolumeSource {
 	limit := resource.MustParse(defaultTestDataEmptyDirSizeLimit)
 	if cfg != nil && cfg.testDataSizeLimit != nil {
-		limit = cfg.testDataSizeLimit.DeepCopy()
+		limit = *cfg.testDataSizeLimit
 	}
 	return &corev1.EmptyDirVolumeSource{
 		SizeLimit: &limit,
@@ -457,7 +457,7 @@ func initContainerVolumesAndMounts(cfg *jobConfig) ([]corev1.Container, []corev1
 		},
 	}
 	if cfg.testDataSizeLimit != nil {
-		initResources.Requests[corev1.ResourceEphemeralStorage] = cfg.testDataSizeLimit.DeepCopy()
+		initResources.Requests[corev1.ResourceEphemeralStorage] = *cfg.testDataSizeLimit
 	}
 	if cfg.postProcessorDownloads != nil {
 		// Use the shared init executable instead of the ordinary single-source setup.

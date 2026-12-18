@@ -283,6 +283,10 @@ func (tc *scenarioConfig) iSendARequestWithContext(ctx context.Context, method, 
 }
 
 func (tc *scenarioConfig) sendScenarioRequest(ctx context.Context, method, endpoint string, entity io.Reader, scrapeMetrics bool) error {
+	return tc.sendScenarioRequestWithClient(ctx, tc.apiFeature.client, method, endpoint, entity, scrapeMetrics)
+}
+
+func (tc *scenarioConfig) sendScenarioRequestWithClient(ctx context.Context, client *http.Client, method, endpoint string, entity io.Reader, scrapeMetrics bool) error {
 	tc.lastURL = endpoint
 	tc.lastMethod = method
 	// Ensure the per-request transaction ID is always cleared, even when
@@ -322,7 +326,7 @@ func (tc *scenarioConfig) sendScenarioRequest(ctx context.Context, method, endpo
 	// The helper handles backoff, transport-error and 5xx retry, and logs
 	// WARN/INFO for every attempt — no retry is silent.
 	resp, err := testhelpers.DoWithRetry(
-		tc.apiFeature.client,
+		client,
 		func() (*http.Request, error) {
 			var reqBody io.Reader
 			if hasBody {
@@ -497,7 +501,12 @@ func (tc *scenarioConfig) assetCleanup(ctx context.Context, sc *godog.Scenario, 
 		case "collections":
 			url = "evaluations/collections"
 		case collectionGenerationAsset:
-			url = "evaluations/collections/generation"
+			for _, id := range clonedIDs {
+				if err := tc.deleteGeneration(ctx, id); err != nil {
+					return ctx, tc.logError(err)
+				}
+			}
+			continue
 		case "providers":
 			url = "evaluations/providers"
 		}
@@ -511,12 +520,6 @@ func (tc *scenarioConfig) assetCleanup(ctx context.Context, sc *godog.Scenario, 
 			err := tc.iSendARequestImpl("DELETE", path, "", "asset cleanup")
 			if err != nil {
 				return ctx, tc.logError(fmt.Errorf("failed to delete asset %s with id '%s': %w", assetName, id, err))
-			}
-			if assetName == collectionGenerationAsset {
-				if code := tc.response.StatusCode; code != http.StatusNoContent && code != http.StatusNotFound {
-					return ctx, tc.logError(fmt.Errorf("failed to clean up generation %q: HTTP %d", id, code))
-				}
-				continue
 			}
 			err = tc.theResponseStatusShouldBe(204)
 			if err != nil {

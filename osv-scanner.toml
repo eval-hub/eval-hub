@@ -1,9 +1,11 @@
 # Consumed by `make govulncheck` through scripts/check_govulncheck_waivers.py as
 # well as by osv-scanner, so both scanners share one waiver record.
 #
-# No waivers are currently recorded: everything `make govulncheck` used to
-# report is fixed by the shipped toolchain and modules (GO-2026-6859 by go1.27.4,
-# GO-2026-5932 by golang.org/x/crypto v0.59.0). Add an [[IgnoredVulns]] entry,
-# with `id`, `ignoreUntil` and `reason`, only for a fix that already exists
-# upstream but cannot be consumed here yet (see AGENTS.md -> Vulnerability
-# waivers).
+# No active waivers. The six stdlib CVE waivers that were here (GO-2026-7037,
+# GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052) were
+# removed when go.mod moved to go 1.27.5 after
+# registry.access.redhat.com/ubi10/go-toolset:1.27 published go1.27.5.
+#
+# Add a dated [[IgnoredVulns]] entry only for a fix that already exists
+# upstream but is not yet in the toolchain or module we consume (see
+# AGENTS.md -> Vulnerability waivers).

@@ -42,7 +42,7 @@ const (
 
 	defaultTimeout = 10 * time.Minute
 
-	// S3 test-data download tuning (RHAI-139166). Transfer manager v0.6.2
+	// S3 test-data download tuning (RHAI-139166). Transfer manager v0.6.3
 	// can hold one part buffer per queued write (64), active write worker
 	// (32), and download worker. With 1 MiB parts and 2 download workers,
 	// the estimated transfer-buffer capacity is 98 MiB. The SDK defaults
