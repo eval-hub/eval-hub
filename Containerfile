@@ -58,6 +58,12 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -o eval-generation-worker \
     ./cmd/eval_generation_worker
 
+# Build the OpenShell reference agent and its lookup service.
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
+    -ldflags="${LD_FLAGS}" -trimpath -buildvcs=false \
+    -o reference-agent \
+    ./cmd/reference_agent
+
 # Runtime stage
 FROM registry.access.redhat.com/ubi10/ubi-minimal:latest
 
@@ -72,12 +78,13 @@ RUN microdnf install -y shadow-utils && \
     microdnf clean all && \
     rm -rf /var/cache/dnf /var/cache/yum /var/cache/libdnf5
 
-# Copy both binaries from builder
+# Copy binaries from builder
 COPY --from=builder --chown=evalhub:evalhub /build/eval-hub /app/eval-hub
 COPY --from=builder --chown=evalhub:evalhub /build/eval-runtime-sidecar /app/eval-runtime-sidecar
 COPY --from=builder --chown=evalhub:evalhub /build/eval-runtime-init /app/eval-runtime-init
 COPY --from=builder --chown=evalhub:evalhub /build/evalhub-mcp /app/evalhub-mcp
 COPY --from=builder --chown=evalhub:evalhub /build/eval-generation-worker /app/eval-generation-worker
+COPY --from=builder --chown=evalhub:evalhub /build/reference-agent /app/reference-agent
 
 # The swagger source files required for the openapi.yaml and docs
 COPY --chown=evalhub:evalhub docs/openapi.* /app/docs/

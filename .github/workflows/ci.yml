@@ -463,6 +463,14 @@ jobs:
         tags: evalhub:pr-check
     - name: Dry-run Docker image
       run: docker run --rm evalhub:pr-check /app/eval-hub --local --help
+    - name: Check idle startup and reference agent execution
+      run: |
+        container=$(docker run -d --rm --network none evalhub:pr-check sleep infinity)
+        trap 'docker rm -f "$container"' EXIT
+        # With no job on stdin the agent must reject the input with exit code 3.
+        status=0
+        docker exec "$container" /app/reference-agent || status=$?
+        test "$status" -eq 3
 
   docker-build-push:
     runs-on: ubuntu-latest
