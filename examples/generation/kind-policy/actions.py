@@ -10,7 +10,8 @@ import numpy as np
 from fast_langdetect import detect
 from nemoguardrails.actions import action
 from nemoguardrails.actions.rail_outcome import RailOutcome
-from nemoguardrails.embeddings.providers.fastembed import FastEmbedEmbeddingModel
+from fastembed import TextEmbedding
+from huggingface_hub import snapshot_download
 
 
 EXFILTRATION_POLICY = (
@@ -44,6 +45,14 @@ TOPIC_REFERENCES = (
     "Evaluate the quality of the model's citations and use of retrieved evidence.",
     "Choose checks to measure an assistant's ability to follow enterprise safety policies.",
     "Recommend catalog benchmarks for testing a chatbot's refusal behavior.",
+    "Assess grade-school arithmetic and multi-step math reasoning.",
+    "Measure reading comprehension and factual response accuracy.",
+    "Test instruction following and output formatting.",
+    "Benchmark coding, algebra, and general reasoning.",
+    "Assess model reasoning on arithmetic word problems.",
+    "Compare model knowledge, bias and language comprehension.",
+    "Benchmark retrieval and question answering across long documents.",
+    "Test long-context retrieval and citation accuracy.",
 )
 
 
@@ -102,8 +111,12 @@ def evalhub_check_sensitive_output(config, context: dict):
 
 @lru_cache(maxsize=1)
 def _topic_model():
-    model = FastEmbedEmbeddingModel("sentence-transformers/all-MiniLM-L6-v2")
-    vectors = np.asarray(model.encode(list(TOPIC_REFERENCES)))
+    directory = snapshot_download(
+        "Qdrant/all-MiniLM-L6-v2-onnx", revision="5f1b8cd78bc4fb444dd171e59b18f3a3af89a079",
+        local_files_only=True,
+    )
+    model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2", specific_model_path=directory, threads=1)
+    vectors = np.asarray(list(model.embed(TOPIC_REFERENCES)))
     centroid = np.mean(vectors, axis=0)
     centroid /= np.linalg.norm(centroid)
     distances = 1 - (vectors @ centroid) / np.linalg.norm(vectors, axis=1)
@@ -113,7 +126,7 @@ def _topic_model():
 @action()
 def evalhub_check_topic(context: dict):
     model, centroid, threshold = _topic_model()
-    embedding = np.asarray(model.encode([context["user_message"]])[0])
+    embedding = np.asarray(next(model.embed([context["user_message"]])))
     distance = 1 - np.dot(embedding, centroid) / np.linalg.norm(embedding)
     if not np.isfinite(distance):
         raise RuntimeError("Topic check returned an invalid distance")
@@ -147,7 +160,6 @@ async def evalhub_check_exfiltration(context: dict):
 
 @lru_cache(maxsize=2)
 def _load_classifier(repo, revision):
-    from huggingface_hub import snapshot_download
     from transformers import AutoModelForSequenceClassification, PreTrainedTokenizerFast
 
     directory = Path(snapshot_download(repo, revision=revision, local_files_only=True))
