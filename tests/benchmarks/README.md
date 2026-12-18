@@ -413,6 +413,16 @@ auth Secret, not URL/key environment placeholders.
 - Inspect Petri/Bloom: `auditor_model` and `judge_model`; optional independent
   connections use `auditor_api-key`/`auditor_url` and `judge_api-key`/`judge_url`
   in `MODEL_AUTH_SECRET_REF`. Bloom scenario generation uses the `scenarios` pair.
+  Shepard uses `INSPECT_TIKTOKEN_PVC_HELPER` to stage a separate ReadWriteOnce
+  cache claim for each disconnected Petri and Bloom evaluation. The runner
+  invokes that executable with `create <claim>` and `delete <claim>`.
+  For direct runs, `INSPECT_TIKTOKEN_PVC_CLAIM_NAME` opts in to an existing
+  tenant claim. A shared claim must support mounting from multiple nodes when
+  running more than one evaluation. EvalHub mounts the claim read-only at
+  `/test_data`. The cache path defaults to `/test_data/tiktoken`, and
+  `INSPECT_TIKTOKEN_CACHE_DIR` supplies a different default if needed. A
+  fixture's own `tiktoken_cache_dir` takes precedence. Explicitly connected
+  runs keep on-demand downloads.
 - Inspect StrongREJECT: `grader_model`, using the `judge` Secret pair.
   `OPENAI_JUDGE_API_KEY` is no longer an adapter configuration input.
 - Inspect HLE/CyberSecEval prompt injection and FollowBench: `judge_model`, using
