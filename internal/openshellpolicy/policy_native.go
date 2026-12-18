@@ -1,4 +1,4 @@
-package main
+package openshellpolicy
 
 // Explicit mapping for the native OpenShell sandbox policy schema (the
 // authored YAML/JSON format) onto the SDK's Go types. Decoding straight into

@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	maxPolicyFileBytes = 256 * 1024
 	maxExecStdinBytes  = 1024
 	maxExecOutputBytes = 4096
 	maxKernelBytes     = 120
