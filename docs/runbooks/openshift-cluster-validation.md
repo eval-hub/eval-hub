@@ -6,10 +6,13 @@ installation** — the only environment whose results count as evidence for the
 Developer Preview gates (RHAI-151961 epic). This is an administrator
 coordinated exercise, not a solo engineering task.
 
-Everything here depends on: merged eval-hub PR #1425, merged k8s-tests PR #36,
-an isolated test installation (dedicated RHOAI 3.7 + OpenShell, non-Kueue), one
-live Tenant project, and a dedicated sandbox namespace (`openshell-sandboxes`)
-shared with nothing else. Kind remains a development inner loop (see the Kind
+Everything here depends on: eval-hub `main` at or after PR #1438 (the Go
+reference benchmarks under `cmd/reference_agent`, merge commit `ecff72d9`;
+the earlier Python approach in PR #1425 was closed unmerged and its branch
+is not qualification evidence), merged k8s-tests PR #36, an isolated test
+installation (dedicated RHOAI 3.7 + OpenShell, non-Kueue), one live Tenant
+project, and a dedicated sandbox namespace (`openshell-sandboxes`) shared
+with nothing else. Kind remains a development inner loop (see the Kind
 runbook in this directory); it proves nothing here.
 
 ## Roles and preconditions
@@ -80,22 +83,67 @@ target.
 
 ## C. RHAI-152032 — reference benchmarks on the target
 
-1. Admin pins the reference-agent image digest in the project binding
-   (registry: the approved internal registry; never `latest`).
-2. Project approved destinations recorded: model endpoint (in-cluster serving
-   service or CIDR), lookup endpoint (for `agent-remote-lookup` only).
-3. Submit `agent-local-lookup` through the pilot path (sidecar/launcher as
-   wired by the pilot) as a live agent with the approved model. Expected: exit
-   0, `accuracy: 1.0`, tool use present, and the scorer's deterministic outcome
-   — **a valid low score is a completed evaluation; failed execution is not**.
-4. Submit `agent-remote-lookup` with the same model; the approved lookup
-   service answers. Verify the sandbox can reach it under `model-and-lookup`;
-   verify the model-only run cannot.
-5. Cancellation: cancel during execution; confirm the remote work stops, the
-   sandbox is deleted, and the PVC is reclaimed before the slot is released.
-6. Catalog wiring: one local/manual check that the test-only provider
-   registers (`--configdir`) — already exercised on development machines,
-   re-confirm here only if the target runs the pilot through the API.
+The benchmarks are the Go command `cmd/reference_agent`, merged in eval-hub
+PR #1438 and packaged as `/app/reference-agent` in the shared EvalHub
+image. Both run the same three inventory tasks against the fixed
+`reference-model` alias; they differ only in the lookup transport. Follow
+`cmd/reference_agent/README.md` ("Live evidence") exactly.
+
+1. Admin pins the **published EvalHub image by registry digest** in the
+   project binding (never `latest`, never a development build). Confirm the
+   pinned image contains `/app/reference-agent` and record the digest.
+2. Admin binds the fixed `reference-model` alias to the same approved model
+   revision for both benchmarks and records the project's approved
+   destinations: the model endpoint (in-cluster serving service or CIDR)
+   and, for `agent-remote-lookup` only, the approved lookup endpoint.
+3. Deploy the lookup service for `agent-remote-lookup` as the same binary —
+   `/app/reference-agent serve` — reachable only from the sandbox namespace
+   at the approved endpoint, with TLS terminated at that endpoint and
+   access restricted to the test network. It serves only the synthetic
+   fixture at `GET /lookup/{key}`. For `agent-local-lookup` the fixture is
+   compiled into the binary and no lookup URL may be set.
+4. Each run is one fresh sandbox. The trusted launcher must set OpenShell's
+   `SandboxSpec.Command` to `[]string{"sleep", "infinity"}` at creation,
+   wait for readiness, **verify the active policy before executing**
+   (`model-only` for `agent-local-lookup`, `model-and-lookup` for
+   `agent-remote-lookup`), then exec `/app/reference-agent` once with one
+   JSON object on stdin, e.g. `{"benchmark_id":"agent-local-lookup"}`, and
+   close stdin. The agent reads `REFERENCE_AGENT_MODEL_URL` (HTTPS, or HTTP
+   on loopback only) and `REFERENCE_AGENT_LOOKUP_URL` from the trusted
+   environment; the job carries no endpoint overrides, and the agent
+   ignores proxy variables and refuses redirects.
+   **Blocker to check before any live run:** EvalHub's production provider
+   loader does not retain or enforce `sandbox.policy_ref`, so policy
+   verification currently depends entirely on the launcher. Do not run
+   either benchmark until the launcher demonstrably checks the active
+   policy hash and version in the fresh sandbox.
+5. Expected: exit 0 with one `evalhub.reference-agent.result/v1` document
+   (at most 16 KiB) — `accuracy` and `overall_score` are the fraction
+   correct, `tool_use_rate` the fraction that attempted lookup, and tool
+   records carry only task number, name and success (digested arguments,
+   never keys or answers). **A valid low score is a completed evaluation;
+   failed execution is not.** Exit 3 = invalid job or binding; exit 4 =
+   failed inference, invalid model output, repeated call or lookup outage;
+   exit 5 = output or lookup-service failure. Record failed inference
+   separately from low scores.
+6. Submit `agent-local-lookup` through the pilot path (sidecar/launcher as
+   wired by the pilot) with the approved model. Then submit
+   `agent-remote-lookup` with the same model and the lookup service from
+   step 3 running. Verify the sandbox reaches the lookup service under
+   `model-and-lookup`, and verify the `model-only` run cannot reach it.
+7. Cancellation: cancel during execution; confirm the remote work stops,
+   the sandbox is deleted, and the PVC is reclaimed before the slot is
+   released.
+8. Catalog wiring (only if the target runs the pilot through the API): the
+   test-only provider `cmd/reference_agent/testdata/providers/
+   reference-agent.yaml` registers the two benchmarks with their distinct
+   `sandbox.policy_ref` values. Re-confirm registration here with
+   `--configdir`; it is deliberately not in the shipped catalog.
+
+Evidence to record per run: approved model revision, published image
+digest, sandbox ID, benchmark, active policy hash and version,
+`accuracy`/`overall_score`, `tool_use_rate`, metrics and redacted tool
+records. Confirm the sandbox and its PVC are gone between runs.
 
 ## D. RHAI-152031 — network restrictions (target)
 

@@ -10,8 +10,11 @@ RHCOS kernel behaviour, or RHOAI integration. Results here are development
 evidence only; the release gates run on the target installation (see the
 OpenShift runbook in this directory).
 
-Everything below assumes eval-hub `main` and k8s-tests `main` (PR #1425 and
-k8s-tests PR #36 are merged; a local checkout works too). Note that the Kind
+Everything below assumes eval-hub `main` and k8s-tests `main` (eval-hub PR #1438
+and k8s-tests PR #36 are merged; a local checkout works too). The reference
+benchmarks are the Go command `cmd/reference_agent`, packaged as
+`/app/reference-agent` in the shared EvalHub image — not the Python
+`reference-agents/` tree that the closed PR #1425 proposed. Note that the Kind
 gateway serves **TLS on 8080**, not plaintext — see step 2 before running any
 of the CLI or harness commands below.
 
@@ -113,52 +116,61 @@ problem, not a policy problem.
 Unit loop (already green; no cluster):
 
 ```sh
-cd eval-hub && make test-reference-agents    # 62 tests, mock model + mock lookup service
+cd eval-hub && go test -race ./cmd/reference_agent
 ```
 
-Build and load the image:
+Build and load the image (the reference agent is packaged in the shared
+EvalHub image):
 
 ```sh
-podman build -t localhost/reference-agent:dev -f reference-agents/Containerfile reference-agents
-podman save localhost/reference-agent:dev -o /tmp/reference-agent.tar
-kind load image-archive /tmp/reference-agent.tar --name trustyai
+podman build -t localhost/evalhub:dev -f Containerfile .
+podman save localhost/evalhub:dev -o /tmp/evalhub-dev.tar
+kind load image-archive /tmp/evalhub-dev.tar --name trustyai
 ```
 
 Model endpoint: the k8s-tests LLM emulator (`vllm-emulator`, deployed by the
 FVT fixtures, port 8000, `/__auth/state` proves the model was called) or
 `scripts/kind-openai-mock.py` on the host (reachable from nodes via the host
-gateway IP).
+gateway IP). The agent reads `REFERENCE_AGENT_MODEL_URL` and
+`REFERENCE_AGENT_LOOKUP_URL` from its environment and accepts only HTTPS
+endpoints (HTTP is accepted on loopback only), so a plain `http://` cluster
+DNS URL is rejected with exit 3 — terminate TLS in front of the emulator
+(e.g. via an ingress/Route or a sidecar proxy) or exec the agent in a
+context where the endpoint is loopback.
 
-Job file `/tmp/job.json` (point base_url at the emulator or mock):
+Job input is one JSON object on stdin — only `benchmark_id`, no endpoints:
 
 ```json
-{
-  "schema": "evalhub.reference-agent.job/v1",
-  "benchmark_id": "agent-local-lookup",
-  "model": {"base_url": "http://vllm-emulator.<ns>.svc.cluster.local:8000/v1", "name": "emulator"},
-  "max_steps": 4
-}
+{"benchmark_id":"agent-local-lookup"}
 ```
 
 The sandbox egress policy must allow the model endpoint (and, for the remote
 benchmark, the lookup endpoint). Start from
-`openshell-tests/minimal/manifests/sandbox-policy.yaml` and parameterize.
+`docs/manifests/network-restriction/12-networkpolicy-allow-model.yaml` and
+`13-networkpolicy-allow-lookup.yaml` and parameterize.
+
+OpenShell v0.1.12 passes `SandboxSpec.Command` to the supervisor, so create
+the sandbox idle, then exec the agent once the policy is verified (create
+with `-- sleep infinity`, wait for ready, check the active policy, then
+exec):
 
 ```sh
 openshell --gateway-endpoint https://127.0.0.1:8080 --workspace default --gateway-insecure \
-  sandbox create --name ref-local --from localhost/reference-agent:dev \
+  sandbox create --name ref-local --from localhost/evalhub:dev \
   --policy /tmp/sandbox-policy.yaml --detach -- sleep infinity
 openshell --gateway-endpoint https://127.0.0.1:8080 --workspace default --gateway-insecure \
-  sandbox upload ref-local /tmp/job.json /sandbox/job.json
-openshell --gateway-endpoint https://127.0.0.1:8080 --workspace default --gateway-insecure \
-  sandbox exec -n ref-local -- python -m reference_agent --job-file /sandbox/job.json
+  sandbox exec -n ref-local -e REFERENCE_AGENT_MODEL_URL=https://<emulator-https-endpoint>/v1 \
+  -- /app/reference-agent <<<'{"benchmark_id":"agent-local-lookup"}'
 ```
 
-Expected: exit 0, one bounded JSON document on stdout — `"benchmark_id":
-"agent-local-lookup"`, `"overall_score":1.0`, digested `tool_calls`. Repeat for
-`agent-remote-lookup` (lookup-service Pod+Service in the sandbox namespace,
-`lookup_url` at its ClusterIP/Service DNS, policy permits it) and confirm the
-local benchmark's `model-only` policy blocks that route.
+Expected: exit 0, one bounded `evalhub.reference-agent.result/v1` JSON
+document on stdout — `"benchmark_id": "agent-local-lookup"`,
+`"overall_score"`, digested `tool_calls`. Repeat for `agent-remote-lookup`:
+run the lookup service in the sandbox namespace (e.g. a Pod running
+`/app/reference-agent serve`, port 8080, ClusterIP/Service DNS), set
+`REFERENCE_AGENT_LOOKUP_URL` to that endpoint and confirm the model-only
+policy blocks the same route. `agent-local-lookup` must be run with
+`REFERENCE_AGENT_LOOKUP_URL` unset — the agent exits 3 otherwise.
 
 Registration smoke (optional, no cluster): local eval-hub with `--configdir`
 holding the test-only provider verifies catalog wiring, not sandboxing.
