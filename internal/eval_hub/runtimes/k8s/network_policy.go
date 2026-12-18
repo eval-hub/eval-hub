@@ -7,8 +7,8 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const (
@@ -70,7 +70,7 @@ func buildJobNetworkPolicy(cfg *jobConfig) (*networkingv1.NetworkPolicy, error) 
 	if cfg.resourceGUID == "" {
 		return nil, fmt.Errorf("job execution identity is required")
 	}
-	if problems := validation.IsValidLabelValue(cfg.resourceGUID); len(problems) > 0 {
+	if problems := content.IsLabelValue(cfg.resourceGUID); len(problems) > 0 {
 		return nil, fmt.Errorf("job execution identity is invalid: %s", strings.Join(problems, "; "))
 	}
 
