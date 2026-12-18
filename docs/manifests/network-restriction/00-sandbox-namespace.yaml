@@ -1,0 +1,19 @@
+# Sandbox namespace for the OpenShell Phase 1 pilot, with the label the
+# backstop policies select on.
+#
+# "evalhub.io/sandbox-namespace: 'true'" marks the namespace as the dedicated
+# sandbox namespace. The AdminNetworkPolicy backstop selects the
+# pods in this namespace by that label. The label must be present for the pilot,
+# and no other namespace may carry it outside the backstop-only verification
+# test: the runbook's isolated test namespace carries it only for the duration
+# of that test and is deleted afterwards (or immediately on failure).
+#
+# The namespace itself must be shared with nothing else (no launcher, no
+# tenant workloads, no system components). See docs/runbooks/network-restriction-verification.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshell-sandboxes
+  labels:
+    evalhub.io/sandbox-namespace: "true"
+    app.kubernetes.io/part-of: evalhub-pilot

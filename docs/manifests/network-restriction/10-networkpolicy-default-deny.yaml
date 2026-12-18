@@ -1,0 +1,17 @@
+# Default deny for the sandbox namespace. Only supervisors receive the
+# upstream rules in 11–14. The driver admits the paired control connection.
+# NetworkPolicies are additive. An allow-all supervisor rule from the
+# driver requires an independent higher-priority control.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: openshell-sandboxes
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  # No ingress or egress rules: everything is denied.
+  ingress: []
+  egress: []

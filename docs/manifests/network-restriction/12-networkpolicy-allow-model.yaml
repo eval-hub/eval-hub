@@ -1,0 +1,33 @@
+# Model endpoint for supervisors only. Replace namespace, pod label and port.
+# Keep both selectors in the same peer. For external services use the CIDR variant instead.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-model
+  namespace: openshell-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      openshell.ai/boundary-role: supervisor
+  policyTypes:
+    - Egress
+  egress:
+    # In-cluster model service, select by namespace + pod labels.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              # kubernetes.io/metadata.name: <model-serving-namespace>
+              kubernetes.io/metadata.name: redhat-ods-applications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: approved-model
+      ports:
+        - protocol: TCP
+          port: 8443 # MODEL_PORT — adjust to the model serving port
+    # External model endpoint: comment out the block above, use this instead.
+    # - to:
+    #     - ipBlock:
+    #         cidr: 203.0.113.0/28 # MODEL_ENDPOINT_CIDR — the serving VIP/range
+    #   ports:
+    #     - protocol: TCP
+    #       port: 443

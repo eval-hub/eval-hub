@@ -1,0 +1,30 @@
+# DNS for supervisors only. Verify the DNS pod selector and both ports.
+# The Service exposes 53 and the DNS pods listen on 5353.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: openshell-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      openshell.ai/boundary-role: supervisor
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-dns
+          podSelector:
+            matchLabels:
+              dns.operator.openshift.io/daemonset-dns: default
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+        - protocol: UDP
+          port: 5353
+        - protocol: TCP
+          port: 5353
