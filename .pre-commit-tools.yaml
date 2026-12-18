@@ -1,0 +1,15 @@
+# Fullsend cannot infer that the local go-test hook needs uv through make.
+# Keep the binary pin in sync with Fullsend's uv-run entry.
+tools:
+  - hook_id: go-test
+    repo: local
+    install:
+      type: binary
+      name: uv
+      version: "0.11.14"
+      url_template: "https://github.com/astral-sh/uv/releases/download/{version}/uv-{triple}.tar.gz"
+      checksums:
+        x86_64: "f3b623eb0e6141a7053d571d59a0bdc341e0f238ea8f5f0b4815ddbec9a2a296"
+        aarch64: "c4958f729e216f1610632574ed927b8cf0af1bd02cb88cb30d948571727aee43"
+      strip_prefix: "uv-{triple}"
+      binary_name: uv
