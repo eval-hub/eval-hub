@@ -1,4 +1,4 @@
-package main
+package openshellpolicy
 
 import (
 	"os"
@@ -42,9 +42,9 @@ func writePolicyFile(t *testing.T, contents string) string {
 
 func TestLoadPolicyFileMapsNativeSchema(t *testing.T) {
 	path := writePolicyFile(t, validPolicyJSON)
-	policy, _, _, err := loadPolicyFile(path)
+	policy, _, _, err := LoadPolicyFile(path)
 	if err != nil {
-		t.Fatalf("loadPolicyFile: %v", err)
+		t.Fatalf("LoadPolicyFile: %v", err)
 	}
 	if policy.Version != 1 {
 		t.Fatalf("version = %d, want 1", policy.Version)
@@ -111,9 +111,9 @@ func TestLoadPolicyFileMapsNativeSchema(t *testing.T) {
 func TestLoadPolicyFileYAMLMapsNativeSchema(t *testing.T) {
 	yamlPolicy := "version: 1\nprocess:\n  run_as_user: \"1001\"\n  run_as_group: \"1001\"\nfilesystem_policy:\n  read_only: [/usr]\nnetwork_policies:\n  api:\n    endpoints:\n      - host: api.example.com\n        port: 443\n"
 	path := writePolicyFile(t, yamlPolicy)
-	policy, _, _, err := loadPolicyFile(path)
+	policy, _, _, err := LoadPolicyFile(path)
 	if err != nil {
-		t.Fatalf("loadPolicyFile(yaml): %v", err)
+		t.Fatalf("LoadPolicyFile(yaml): %v", err)
 	}
 	if policy.Process == nil || policy.Process.RunAsUser != "1001" {
 		t.Fatalf("process policy not mapped from YAML: %+v", policy.Process)
@@ -134,7 +134,7 @@ func TestLoadPolicyFileRejectsTrailingDocuments(t *testing.T) {
 		"malformed": "version: 1\n---\n[",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, _, err := loadPolicyFile(writePolicyFile(t, contents)); err == nil {
+			if _, _, _, err := LoadPolicyFile(writePolicyFile(t, contents)); err == nil {
 				t.Fatal("expected trailing document to be rejected")
 			}
 		})
@@ -143,7 +143,7 @@ func TestLoadPolicyFileRejectsTrailingDocuments(t *testing.T) {
 
 func TestLoadPolicyFileRejectsUnknownFields(t *testing.T) {
 	path := writePolicyFile(t, `{"version": 1, "filesystem_policy": {"read_onlye": ["/etc"]}}`)
-	_, _, _, err := loadPolicyFile(path)
+	_, _, _, err := LoadPolicyFile(path)
 	if err == nil {
 		t.Fatal("unknown field must be rejected")
 	}
@@ -154,7 +154,7 @@ func TestLoadPolicyFileRejectsUnknownFields(t *testing.T) {
 
 func TestLoadPolicyFileRejectsBadTypesWithoutValues(t *testing.T) {
 	path := writePolicyFile(t, `{"version": 1, "filesystem_policy": {"read_only": ["SUPERSECRETVALUE", 42]}}`)
-	_, _, _, err := loadPolicyFile(path)
+	_, _, _, err := LoadPolicyFile(path)
 	if err == nil {
 		t.Fatal("wrong element type must be rejected")
 	}
@@ -165,7 +165,7 @@ func TestLoadPolicyFileRejectsBadTypesWithoutValues(t *testing.T) {
 
 func TestLoadPolicyFileRejectsWrongVersion(t *testing.T) {
 	path := writePolicyFile(t, `{"version": 7}`)
-	_, _, _, err := loadPolicyFile(path)
+	_, _, _, err := LoadPolicyFile(path)
 	if err == nil || !strings.Contains(err.Error(), "version") {
 		t.Fatalf("version must be rejected, got %v", err)
 	}
@@ -177,7 +177,7 @@ func TestLoadPolicyFileRejectsOversizedFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(big), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, err := loadPolicyFile(path)
+	_, _, _, err := LoadPolicyFile(path)
 	if err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("oversize file must be rejected, got %v", err)
 	}
@@ -185,11 +185,11 @@ func TestLoadPolicyFileRejectsOversizedFile(t *testing.T) {
 
 func TestPolicyFileDigestIsStable(t *testing.T) {
 	path := writePolicyFile(t, validPolicyJSON)
-	_, _, digest1, err := loadPolicyFile(path)
+	_, _, digest1, err := LoadPolicyFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, digest2, err := loadPolicyFile(path)
+	_, _, digest2, err := LoadPolicyFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestRejectDuplicatePolicyKeys(t *testing.T) {
 		"yaml":     "version: 1\nprocess:\n  run_as_user: a\n  run_as_user: b\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, _, err := loadPolicyFile(writePolicyFile(t, raw)); err == nil {
+			if _, _, _, err := LoadPolicyFile(writePolicyFile(t, raw)); err == nil {
 				t.Fatal("duplicate key accepted")
 			}
 		})
@@ -259,7 +259,7 @@ network_policies:
             tool: private
             params: {arguments: {scope: "internal*"}}
 `
-	got, _, _, err := loadPolicyFile(writePolicyFile(t, policy))
+	got, _, _, err := LoadPolicyFile(writePolicyFile(t, policy))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestRejectAmbiguousMatchers(t *testing.T) {
 		`{"tool":"one","params":{"name":"two"}}`,
 	} {
 		raw := `{"version":1,"network_policies":{"r":{"endpoints":[{"deny_rules":[` + rule + `]}]}}}`
-		if _, _, _, err := loadPolicyFile(writePolicyFile(t, raw)); err == nil {
+		if _, _, _, err := LoadPolicyFile(writePolicyFile(t, raw)); err == nil {
 			t.Fatalf("accepted %s", rule)
 		}
 	}

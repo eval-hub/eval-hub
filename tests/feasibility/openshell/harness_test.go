@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -773,18 +774,6 @@ func TestEvidenceCannotReplaceInput(t *testing.T) {
 	}
 }
 
-func TestPolicyFileOversizeRejected(t *testing.T) {
-	dir := t.TempDir()
-	big := dir + "/policy.json"
-	if err := os.WriteFile(big, make([]byte, maxPolicyFileBytes+1), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, _, _, err := loadPolicyFile(big)
-	if err == nil || !strings.Contains(err.Error(), "exceeds") {
-		t.Fatalf("oversize policy file must be rejected, got %v", err)
-	}
-}
-
 func TestAlreadyExistsReconcilesPendingCleanup(t *testing.T) {
 	cfg, stub := fastConfig(), passingStub()
 	cfg.SandboxName = "pending"
@@ -1058,4 +1047,13 @@ func TestCompletedBeforeReady(t *testing.T) {
 	if ev.Overall != "fail" || checkMap(ev)["create"].Status != "fail" || ev.Exec != nil || ev.Policy != nil || !s.deleted || ev.Sandbox.Phase != string(types.SandboxCompleted) {
 		t.Fatalf("unexpected result %+v", ev)
 	}
+}
+
+func writePolicyFile(t *testing.T, contents string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

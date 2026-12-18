@@ -1,4 +1,4 @@
-package main
+package openshellpolicy
 
 import (
 	"encoding/json/jsontext"
@@ -20,12 +20,12 @@ func decodeNativePolicy(raw []byte) (*nativePolicy, error) {
 	var policy nativePolicy
 	if err := json.Unmarshal(raw, &policy, json.RejectUnknownMembers(true)); err != nil {
 		if errors.Is(err, jsontext.ErrDuplicateName) {
-			return nil, checkError("duplicate policy field")
+			return nil, errors.New("duplicate policy field")
 		}
 		if e, ok := errors.AsType[*json.SemanticError](err); ok && errors.Is(err, json.ErrUnknownName) {
 			return nil, fmt.Errorf("unknown field %q", e.JSONPointer.LastToken())
 		}
-		return nil, checkError("invalid policy field or type")
+		return nil, errors.New("invalid policy field or type")
 	}
 	if policy.Version == nil {
 		return nil, fmt.Errorf("field version: required")
@@ -71,13 +71,13 @@ func matcher(value any) (types.L7QueryMatcher, error) {
 	object, _ := value.(map[string]any)
 	alternatives, _ := object["any"].([]any)
 	if len(object) != 1 || len(alternatives) == 0 {
-		return types.L7QueryMatcher{}, checkError("invalid matcher")
+		return types.L7QueryMatcher{}, errors.New("invalid matcher")
 	}
 	patterns := make([]string, len(alternatives))
 	for i, value := range alternatives {
 		pattern, ok := value.(string)
 		if !ok || pattern == "" {
-			return types.L7QueryMatcher{}, checkError("invalid matcher alternative")
+			return types.L7QueryMatcher{}, errors.New("invalid matcher alternative")
 		}
 		patterns[i] = pattern
 	}
@@ -88,7 +88,7 @@ func matcher(value any) (types.L7QueryMatcher, error) {
 // dotted key overwrite an equivalent nested key (or vice versa).
 func flattenParams(out map[string]types.L7QueryMatcher, params map[string]any, prefix string, depth int) error {
 	if depth > 64 {
-		return checkError("parameter nesting exceeds limit")
+		return errors.New("parameter nesting exceeds limit")
 	}
 	for key, value := range params {
 		path := prefix + key
@@ -101,7 +101,7 @@ func flattenParams(out map[string]types.L7QueryMatcher, params map[string]any, p
 			}
 		}
 		if _, duplicate := out[path]; duplicate {
-			return checkError("duplicate parameter matcher")
+			return errors.New("duplicate parameter matcher")
 		}
 		match, err := matcher(value)
 		if err != nil {
@@ -209,10 +209,10 @@ func mapEndpoint(ep nativeNetworkPolicyEndpoint) (*types.PolicyNetworkEndpoint, 
 	// Both native sections use the same SDK body limit.
 	if ep.Mcp != nil {
 		if ep.JSONRPC != nil {
-			return nil, checkError("use only one of mcp and json_rpc")
+			return nil, errors.New("use only one of mcp and json_rpc")
 		}
 		if ep.Mcp.Versions != nil && len(ep.Mcp.Versions) == 0 {
-			return nil, checkError("empty MCP version list")
+			return nil, errors.New("empty MCP version list")
 		}
 		out.JSONRPCMaxBodyBytes = ep.Mcp.MaxBodyBytes
 		out.Mcp = &types.McpOptions{
