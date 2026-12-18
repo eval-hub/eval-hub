@@ -19,7 +19,7 @@ approved policy in a fresh sandbox before executing either benchmark.
 ```sh
 go test -race ./cmd/reference_agent
 go build -o bin/reference-agent ./cmd/reference_agent
-podman build -t localhost/reference-agent:go-dev -f cmd/reference_agent/Containerfile .
+podman build -t localhost/evalhub:dev -f Containerfile .
 ```
 
 Tests use a scripted model and the Go lookup handler on loopback. For a live run,
@@ -34,10 +34,16 @@ unset REFERENCE_AGENT_LOOKUP_URL
 echo '{"benchmark_id":"agent-local-lookup"}' | bin/reference-agent
 ```
 
-For the remote benchmark, run `bin/reference-agent serve` separately. It serves
-only the synthetic fixture over HTTP on port 8080 at `GET /lookup/{key}`.
-Restrict access to the test network and terminate TLS at the approved service
-endpoint. For local testing, use a second terminal with the model binding set.
+For the remote benchmark, start the lookup service separately with
+`bin/reference-agent serve` or run it from the shared EvalHub image.
+
+```sh
+podman run --rm -p 127.0.0.1:8080:8080 localhost/evalhub:dev /app/reference-agent serve
+```
+
+The service returns only the synthetic fixture at `GET /lookup/{key}`. Restrict
+access to the test network and terminate TLS at the approved service endpoint.
+For local testing, use a second terminal with the model binding set.
 
 ```sh
 export REFERENCE_AGENT_LOOKUP_URL=http://127.0.0.1:8080
@@ -68,8 +74,13 @@ complete `evalhub.reference-agent.result/v1` document of at most 16 KiB.
 
 ## Live evidence
 
-Pin the published image by registry digest for both runs. The image starts
-idle. After policy verification, exec `/usr/local/bin/reference-agent` once
-per fresh sandbox. Record the image digest, model revision, sandbox ID,
-benchmark, active policy hash and version, metrics and redacted tool records.
+Pin the same published EvalHub image by registry digest for both runs. The
+image defaults to `/app/eval-hub`. To start each fresh sandbox idle, the
+trusted launcher must set [OpenShell's SandboxSpec.Command](https://github.com/ai-openshell/sdk-go/blob/v0.1.12/openshell/v1/types/sandbox.go#L29-L43)
+to `[]string{"sleep", "infinity"}` at creation.
+
+Wait for the sandbox to be ready and verify the active policy before executing
+`/app/reference-agent` once with the job on stdin. Record the image digest,
+model revision, sandbox ID, benchmark, active policy hash and version, metrics
+and redacted tool records.
 Confirm cleanup between runs. Local tests cannot establish sandbox isolation.

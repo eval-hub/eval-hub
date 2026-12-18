@@ -463,29 +463,14 @@ jobs:
         tags: evalhub:pr-check
     - name: Dry-run Docker image
       run: docker run --rm evalhub:pr-check /app/eval-hub --local --help
-
-  reference-agent-build-check:
-    runs-on: ubuntu-latest
-    # 8: Run in parallel with tests — no needs: [quality-checks] dependency
-    if: github.repository == 'eval-hub/eval-hub' && github.event_name == 'pull_request'
-    steps:
-    - name: Harden the runner (Audit all outbound calls)
-      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
-      with:
-        egress-policy: audit
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
-    - name: Build reference-agent image
-      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-      with:
-        context: .
-        file: cmd/reference_agent/Containerfile
-        push: false
-        load: true
-        tags: reference-agent:pr-check
+    - name: Check idle startup and reference agent execution
+      run: |
+        container=$(docker run -d --rm --network none evalhub:pr-check sleep infinity)
+        trap 'docker rm -f "$container"' EXIT
+        # With no job on stdin the agent must reject the input with exit code 3.
+        status=0
+        docker exec "$container" /app/reference-agent || status=$?
+        test "$status" -eq 3
 
   docker-build-push:
     runs-on: ubuntu-latest
