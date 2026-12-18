@@ -1,0 +1,26 @@
+# Supervisor registration, policy loading and execution streams.
+# Replace the namespace, gateway pod label and gateway backend port.
+# Match the same peer in the admin policy. The runtime-to-supervisor
+# connection is a separate, driver-managed per-sandbox rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-gateway
+  namespace: openshell-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      openshell.ai/boundary-role: supervisor
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshell
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openshell
+      ports:
+        - protocol: TCP
+          port: 8080 # GATEWAY_PORT

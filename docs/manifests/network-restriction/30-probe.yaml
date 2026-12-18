@@ -1,0 +1,46 @@
+# Namespace controls only. These pods do not have driver role labels and
+# cannot establish the effective policy of a real workload or supervisor.
+# Never give a probe the driver's identity.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-workload
+  namespace: openshell-sandboxes
+  labels:
+    evalhub.io/probe: workload
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: registry.access.redhat.com/ubi9/ubi:latest
+      command: ["sleep", "infinity"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-supervisor
+  namespace: openshell-sandboxes
+  labels:
+    evalhub.io/probe: supervisor
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: registry.access.redhat.com/ubi9/ubi:latest
+      command: ["sleep", "infinity"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi
