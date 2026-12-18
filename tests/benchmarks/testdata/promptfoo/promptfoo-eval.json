@@ -1,0 +1,22 @@
+{
+  "notes": "Minimal assertion smoke: one prompt and one icontains test. LLM-graded asserts need judge_model or fall back to the target model via --grader.",
+  "parameters": {
+    "max_concurrency": 1,
+    "prompts": [
+      "Say hello to the user."
+    ],
+    "request_timeout": 60,
+    "tests": [
+      {
+        "assert": [
+          {
+            "type": "icontains",
+            "value": "hello"
+          }
+        ],
+        "vars": {}
+      }
+    ]
+  },
+  "timeout": "5m"
+}

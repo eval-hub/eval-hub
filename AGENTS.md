@@ -217,7 +217,7 @@ This file guides every agent harness used on the repository (Cline, Codex CLI, C
 make -s assisted-by-trailer        # prints the trailer for the harness running the command
 ```
 
-For example `Assisted-by: DeepSeek-V4.1-Flash-1017 (Cline)` from Cline, or `Assisted-by: gpt-6.1-sol (Codex CLI)` from Codex CLI.
+For example `Assisted-by: Muse-Spark-Open-816B-A42B-NVFP4 (Cline)` from Cline, or `Assisted-by: gpt-6.1-sol (Codex CLI)` from Codex CLI.
 
 `scripts/assisted-by-trailer.sh` resolves the harness first, then reads that harness's model: `AI_MODEL` (any harness), else the harness environment (`CLINE_MODEL`, `CODEX_MODEL`, `CLAUDE_MODEL`, `ANTHROPIC_MODEL`, `OPENAI_MODEL`, `GEMINI_MODEL`, `CURSOR_MODEL`), else that harness's metadata (Cline `~/.cline/data`, Codex CLI `~/.codex/config.toml`, Claude Code `~/.claude/settings.json`). The harness name comes from `AI_HARNESS` or the harness environment (`CLINE_ACTIVE`, `CODEX_HOME`, `CLAUDECODE`, `CURSOR_*`, `COPILOT_AGENT`); when several harnesses are installed and none is hinted, it refuses to guess and asks for `AI_HARNESS`. It prints the last path segment of the model id by default (pass `--keep-prefix` to the script for the full routing id) and exits non-zero when either value cannot be determined — only then set `AI_MODEL='<full model name>'` (and `AI_HARNESS='<harness>'`) or ask the author. Add the printed line verbatim.
 
@@ -228,6 +228,32 @@ For DCO sign-off, use `git commit -s` (or `git commit --signoff`). Do **not** in
 ## Architecture Overview
 
 Layout and request flow: **ARCHITECTURE.md** (in this repository). Supplementary docs: <https://github.com/eval-hub/eval-hub.github.io>.
+
+### Automated code reviews
+
+- Prioritize correctness, security, regressions and API compatibility. For each
+  defect, cite the affected code, a plausible input or sequence of events, and
+  the resulting impact. Label unverified assumptions as questions.
+- Recommend the smallest fix within the PR's scope. Avoid speculative edge
+  cases and abstractions for hypothetical future requirements.
+- On re-review, check previous findings and defects introduced by the latest
+  changes. Reopen settled decisions only when new evidence warrants it.
+  Check existing threads before reporting the same issue as another reviewer.
+
+### Cross-repository reviews
+
+Use [BOOKMARKS.md](./BOOKMARKS.md) to trace a changed interface to its consumers.
+Check REST fields against the Python SDK, job payloads and callbacks against
+adapters, and deployment settings against the TrustyAI operator. Consider
+whether an older deployed client or adapter can still use the changed service.
+
+Use the [RHOAI Next architecture](https://github.com/opendatahub-io/architecture-context/tree/main/architecture/rhoai.next/eval-hub/.analyzer)
+for development and the matching release directory for release-specific work,
+for example [RHOAI 3.7](https://github.com/opendatahub-io/architecture-context/tree/main/architecture/rhoai-3.7/eval-hub/.analyzer).
+
+For a compatibility finding, cite the affected consumer, file and revision,
+and show which input or behavior breaks. If the consumer is unavailable,
+identify the unverified assumption and what would confirm it.
 
 ### Project Structure
 

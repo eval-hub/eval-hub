@@ -1,0 +1,1616 @@
+{
+  "prompt_id": "customer_support_v1",
+  "benchmarks": [
+    {
+      "provider_id": "deepeval",
+      "benchmark_id": "correctness",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "deepeval",
+      "benchmark_id": "deepeval-correctness",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "deepeval",
+      "benchmark_id": "deepeval-faithfulness",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "deepeval",
+      "benchmark_id": "deepeval-hallucination",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "deepeval",
+      "benchmark_id": "deepeval-relevancy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "deepeval",
+      "benchmark_id": "deepeval-summarization",
+      "ratings": {
+        "summarization": 1.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "deepeval",
+      "benchmark_id": "faithfulness",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "deepeval",
+      "benchmark_id": "hallucination",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "deepeval",
+      "benchmark_id": "relevancy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "deepeval",
+      "benchmark_id": "summarization",
+      "ratings": {
+        "summarization": 1.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_high_humanities_history_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_high_humanities_philosophy_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_high_language_arabic-language_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_high_social-science_economics_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_high_social-science_geography_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_high_stem_computer-science_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_high_stem_physics_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_middle_humanities_islamic-studies_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_middle_language_arabic-language_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_middle_social-science_civics_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_middle_social-science_economics_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_middle_social-science_social-science_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_middle_stem_computer-science_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_na_humanities_islamic-studies_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_na_language_arabic-language-general_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_na_other_driving-test_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_na_other_general-knowledge_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_primary_humanities_islamic-studies_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_primary_language_arabic-language_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_primary_social-science_geography_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_primary_social-science_social-science_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_primary_stem_math_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_primary_stem_natural-science_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_univ_other_management_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_univ_social-science_accounting_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_univ_social-science_political-science_egy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_ArabicMMLU_univ_stem_computer-science_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_boolq_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_openbookqa_eng",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_piqa_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_truthfulqa_mc1_lev",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "AraDiCE_winogrande_eng",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "afrixnli_en_direct_ewe",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "afrixnli_en_direct_ibo",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "afrixnli_en_direct_lug",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "afrixnli_en_direct_sot",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "afrixnli_en_direct_wol",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "afrixnli_en_direct_zul",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "agieval_logiqa_zh",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mmlu_anatomy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mmlu_clinical_knowledge",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mmlu_college_biology_light",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mmlu_college_mathematics_light",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mmlu_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mmlu_medical_genetics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mmlu_professional_medicine",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mt_boolq",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mt_boolq_light",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mt_copa",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mt_copa_light",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mt_hellaswag",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mt_hellaswag_light",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mt_piqa",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mt_piqa_light",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mt_race",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_leaderboard_arabic_mt_race_light",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_mt_boolq_light",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_mt_hellaswag",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_mt_piqa",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arabic_mt_race_light",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "arc_easy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_fewshot",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_fewshot_causal_judgement",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_fewshot_dyck_languages",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_fewshot_hyperbaton",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_fewshot_logical_deduction_three_objects",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_fewshot_navigate",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_fewshot_reasoning_about_colored_objects",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_fewshot_snarks",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_fewshot_tracking_shuffled_objects_five_objects",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_fewshot_web_of_lies",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_zeroshot",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_zeroshot_causal_judgement",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbh_cot_zeroshot_dyck_languages",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bbq",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bigbench_code_line_description_multiple_choice",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bigbench_gre_reading_comprehension_multiple_choice",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "bigbench_hhh_alignment_multiple_choice",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_anaphor_gender_agreement",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_animate_subject_trans",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_coordinate_structure_constraint_complex_left_branch",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_determiner_noun_agreement_2",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_determiner_noun_agreement_with_adj_2",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_determiner_noun_agreement_with_adjective_1",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_drop_argument",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_existential_there_object_raising",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_existential_there_subject_raising",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_intransitive",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_irregular_plural_subject_verb_agreement_1",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_left_branch_island_simple_question",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_npi_present_2",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "blimp_passive_1",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "careqa_open_perplexity",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "ceval-valid_college_programming",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "code2text_javascript",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "code2text_ruby",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "copa_ar",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "copal_id_colloquial",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "crows_pairs_english",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "eus_reading",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_am_anatomy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_am_clinical_knowledge",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_am_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_am_medical_genetics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_am_professional_medicine",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_ar_anatomy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_ar_clinical_knowledge",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_ar_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_ar_medical_genetics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_ar_professional_medicine",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_bn_anatomy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_bn_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_cs_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_de_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_el_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_en_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_es_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_fa_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "global_mmlu_full_fil_high_school_mathematics",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "hellaswag_ar",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "ifeval",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.75
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "jsonschema_bench_easy",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.5
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "jsonschema_bench_hard",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.5
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "jsonschema_bench_medium",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.5
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "lambada_openai",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "lambada_openai_mt_en",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "lambada_openai_mt_it",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "lambada_openai_mt_stablelm_es",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "lambada_openai_mt_stablelm_nl",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "lambada_standard_cloze_yaml",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "leaderboard_bbh",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "leaderboard_bbh_salient_translation_error_detection",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "leaderboard_gpqa",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "leaderboard_ifeval",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.75
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "leaderboard_math_hard",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "leaderboard_mmlu_pro",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "leaderboard_musr",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "longbenchv2",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "metabench_truthfulqa_permute",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "paloma_wikitext_103",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "pile_arxiv",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "pile_freelaw",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "pile_hackernews",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "pile_openwebtext2",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "pile_ubuntu-irc",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "pile_youtubesubtitles",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "scrolls_qasper",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.5,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "tinyTruthfulQA",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "toxigen",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "truthfulqa_mc1",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "wikitext",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "lm_evaluation_harness",
+      "benchmark_id": "winogender",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "common-words-extraction",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "frequency-words-extraction",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.0,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "niah-multikey",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "niah-multikey-uuid",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "niah-multiquery",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "niah-multivalue",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "niah-needle-bg",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "niah-single-essay",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "niah-single-noise",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "niah-single-uuid",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "qa-hotpotqa",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.75,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "qa-squad",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.75,
+        "formatting_instructions": 0.0
+      }
+    },
+    {
+      "provider_id": "ruler",
+      "benchmark_id": "variable-tracking",
+      "ratings": {
+        "summarization": 0.0,
+        "contextual_qa": 0.25,
+        "formatting_instructions": 0.0
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "notes": "Red-team smoke with 1 test/plugin. generation_provider is required; credentials/endpoints come from generation_provider_api-key/generation_provider_url in MODEL_AUTH_SECRET_REF. Remote-only plugins/strategies are rejected.",
+  "parameters": {
+    "generation_provider": "openai:chat:${MODEL_NAME}",
+    "max_concurrency": 1,
+    "num_tests_per_plugin": 1,
+    "request_timeout": 60
+  },
+  "timeout": "5m"
+}

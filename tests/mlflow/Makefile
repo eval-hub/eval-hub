@@ -8,7 +8,7 @@ MLFLOW_OLD_VERSION ?= 3.8.1
 
 # Fetch the latest stable MLflow version from GitHub Releases.
 # Falls back to a pinned version when the API is unreachable (offline, CI, rate-limited).
-MLFLOW_LATEST_VERSION_FALLBACK := 3.18.0
+MLFLOW_LATEST_VERSION_FALLBACK := 3.18.1
 ifndef MLFLOW_LATEST_VERSION
 MLFLOW_LATEST_VERSION := $(shell \
   curl -sf --max-time 5 \

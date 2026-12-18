@@ -1,6 +1,7 @@
 package features
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eval-hub/eval-hub/internal/testhelpers"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -61,7 +63,8 @@ func (tc *testContext) iSendRequestWithBody(method, path, bodyFile string) error
 
 	url := tc.baseURL + path
 
-	var bodyReader io.Reader
+	var bodyBytes []byte
+	var hasBody bool
 	if bodyFile != "" {
 		content, err := tc.loadTestFile(bodyFile)
 		if err != nil {
@@ -73,31 +76,49 @@ func (tc *testContext) iSendRequestWithBody(method, path, bodyFile string) error
 				tc.lastBenchmarkIDs = ids
 			}
 		}
-		bodyReader = strings.NewReader(content)
+		bodyBytes = []byte(content)
+		hasBody = true
 	}
 
-	req, err := http.NewRequest(method, url, bodyReader)
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+	maxRetries, retryDelay := testhelpers.FVTRetryConfig()
+	if !testhelpers.IsIdempotentMethod(method) {
+		maxRetries = 0
 	}
-
-	if bodyReader != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	tc.applyAPIHeaders(req)
-
 	start := time.Now()
-	tc.response, err = tc.client.Do(req)
+	var lastReq *http.Request
+	resp, err := testhelpers.DoWithRetry(
+		tc.client,
+		func() (*http.Request, error) {
+			var bodyReader io.Reader
+			if hasBody {
+				bodyReader = bytes.NewReader(bodyBytes)
+			}
+			req, rerr := http.NewRequest(method, url, bodyReader)
+			if rerr != nil {
+				return nil, rerr
+			}
+			if hasBody {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			tc.applyAPIHeaders(req)
+			lastReq = req
+			return req, nil
+		},
+		maxRetries, retryDelay,
+		func(code int) bool { return code >= 500 },
+		func(f string, a ...any) { fmt.Printf(f, a...) },
+		func(f string, a ...any) { fmt.Printf(f, a...) },
+	)
 	if err != nil {
 		return fmt.Errorf("failed to send request: %w", err)
 	}
-	defer func() { _ = tc.response.Body.Close() }()
-
-	tc.body, err = io.ReadAll(tc.response.Body)
+	tc.response = resp
+	readBody, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
 	if err != nil {
 		return fmt.Errorf("failed to read response body: %w", err)
 	}
+	tc.body = readBody
 	tc.lastRequestDuration = time.Since(start)
 
 	// Debug output for non-2xx responses
@@ -113,8 +134,10 @@ func (tc *testContext) iSendRequestWithBody(method, path, bodyFile string) error
 			return fmt.Sprintf("✅ SET (%d chars)", len(authToken))
 		}())
 		fmt.Printf("  Authorization Header: %s\n", func() string {
-			header := req.Header.Get("Authorization")
-			if header == "" {
+			if lastReq == nil {
+				return "❌ NOT SET"
+			}
+			if lastReq.Header.Get("Authorization") == "" {
 				return "❌ NOT SET"
 			}
 			return "✅ SET"

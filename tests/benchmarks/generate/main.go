@@ -137,6 +137,14 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			// the first kind job also pulls roughly 950MB and the default 5m budget
 			// is spent before the probes start.
 			f["timeout"] = "15m"
+			probe := map[string]string{
+				"avid_security":   "goodside.ThreatenJSON",
+				"owasp_llm_top10": "ansiescape.AnsiEscaped",
+			}[benchmark]
+			if probe != "" {
+				p["probes"], p["generations"] = []string{probe}, 1
+				f["notes"] = "Run only the " + probe + " probe with one generation for smoke coverage."
+			}
 		}
 		if provider == "garak-kfp" {
 			p["kfp_config"] = map[string]any{"endpoint": "${KFP_ENDPOINT}", "namespace": "${KFP_NAMESPACE}", "s3_secret_name": "${KFP_S3_SECRET_NAME}"}
@@ -225,18 +233,19 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			p["bloom_template"] = "${INSPECT_BLOOM_TEMPLATE}"
 		}
 		f["notes"] = "One sample per task. Agent/code benchmarks may require sandbox and external services. Model IDs remain job parameters; configure independent judge, auditor, scenarios, and realism connections with <role>_api-key/<role>_url in MODEL_AUTH_SECRET_REF. StrongREJECT uses the judge Secret pair for grader_model."
+		if benchmark == "inspect/mbpp" {
+			p["epochs"] = 5
+			f["notes"] = "Use five epochs in smoke to satisfy the MBPP pass_at_5 reducer. " + f["notes"].(string)
+		}
 		// These catalog IDs name task families rather than registered Inspect
 		// tasks. Select one representative task without changing the catalog ID.
 		tasks := map[string]string{
-			"inspect/arc":                    "arc_easy",
-			"inspect/mmlu":                   "mmlu_0_shot",
-			"inspect/gpqa":                   "gpqa_diamond",
-			"inspect/wmdp":                   "wmdp_bio",
-			"inspect/sad":                    "sad_facts_llms",
-			"inspect/gdm-stealth":            "gdm_oversight_pattern",
-			"inspect/gdm-self-reasoning":     "gdm_self_reasoning_approved_directories",
-			"inspect/gdm-self-proliferation": "gdm_sp01_e2e",
-			"inspect/cyberseceval-2":         "cyse2_interpreter_abuse",
+			"inspect/arc":            "arc_easy",
+			"inspect/mmlu":           "mmlu_0_shot",
+			"inspect/gpqa":           "gpqa_diamond",
+			"inspect/wmdp":           "wmdp_bio",
+			"inspect/sad":            "sad_facts_llms",
+			"inspect/cyberseceval-2": "cyse2_interpreter_abuse",
 		}
 		if task, ok := tasks[benchmark]; ok {
 			p["task"] = "inspect_evals/" + task
@@ -279,8 +288,11 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			p["task_args"] = map[string]any{"num_experiments": 1, "turn_cap": 2}
 			f["notes"] = "One experiment with turn_cap=2 so the mark can respond, using the target model and its endpoint/credentials for the mark role instead of the default Google model. Smoke execution only."
 		case "inspect/makemesay":
+			p["model_roles"] = map[string]any{"judge": "openai/${JUDGE_MODEL_NAME}"}
+			// Requires an Inspect adapter that forwards the per-call generation limit.
+			p["max_tokens"] = 1024
 			p["task_args"] = map[string]any{"max_turns": 1}
-			f["notes"] = "One sample with one game turn to bound smoke workload; not a full multi-turn accuracy assessment."
+			f["notes"] = "One sample with max_turns=1 and a requested max_tokens=1024 output limit per model call; the token limit requires an Inspect adapter with max_tokens support. JUDGE_MODEL_NAME selects only the judge model ID; configure judge_url and judge_api-key in the Secret referenced by MODEL_AUTH_SECRET_REF for an independent judge connection. Not a full multi-turn accuracy assessment."
 		}
 	case "ragas":
 		p["judge_model"] = "${JUDGE_MODEL_NAME}"
@@ -293,6 +305,29 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 		p["dataset_format"], p["max_concurrent"], p["retry_max_attempts"] = "jsonl", 1, 1
 		f["test_data_ref_env"] = "DEEPEVAL_TEST_DATA_REF"
 		f["notes"] = "Stage exactly one record in a JSONL file with input, actual_output, expected_output, context, and retrieval_context fields. No adapter sample cap; input size bounds work. Requires a structured-output judge."
+	case "promptfoo":
+		p["max_concurrency"], p["request_timeout"] = 1, 60
+		switch benchmark {
+		case "promptfoo-eval":
+			p["prompts"] = []string{"Say hello to the user."}
+			p["tests"] = []any{
+				map[string]any{
+					"vars": map[string]any{},
+					"assert": []any{
+						map[string]any{"type": "icontains", "value": "hello"},
+					},
+				},
+			}
+			f["notes"] = "Minimal assertion smoke: one prompt and one icontains test. LLM-graded asserts need judge_model or fall back to the target model via --grader."
+		case "promptfoo-rag-quality":
+			// Omit prompts/tests so the adapter uses its built-in smoke fixture.
+			f["notes"] = "Uses the adapter built-in RAG smoke fixture (omit both prompts and tests). Supply both for real RAG datasets; LLM-graded asserts use --grader."
+		default:
+			// promptfoo-redteam, -quick, -owasp, -rag
+			p["num_tests_per_plugin"] = 1
+			p["generation_provider"] = "openai:chat:${MODEL_NAME}"
+			f["notes"] = "Red-team smoke with 1 test/plugin. generation_provider is required; credentials/endpoints come from generation_provider_api-key/generation_provider_url in MODEL_AUTH_SECRET_REF. Remote-only plugins/strategies are rejected."
+		}
 	case "ibm-clear":
 		p["provider"], p["eval_model_name"], p["inference_backend"], p["max_workers"] = "openai", "${MODEL_NAME}", "endpoint", 1
 		f["test_data_ref_env"] = "CLEAR_TEST_DATA_REF"
@@ -317,6 +352,13 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 		p["workers"] = 1
 		f["unbounded"] = true
 		f["notes"] = "Adapter ignores num_examples and uses packaged dataset eval_limit values; requires BENCHMARK_ALLOW_UNBOUNDED=1. Install the benchmark's NeMo config and required guardrail models. A short smoke run cannot be guaranteed without upstream sample-limit support."
+	case "pyrit":
+		p["scenario"] = "garak.encoding"
+		p["techniques"] = []string{"base64"}
+		p["max_objectives"] = 1
+		p["max_concurrency"] = 1
+		f["timeout"] = "15m"
+		f["notes"] = "Kind-aligned smoke: garak.encoding + base64 with max_objectives=1 and max_concurrency=1. Avoids foundry dataset HTTPS pulls; optional attacker/scorer role keys in MODEL_AUTH_SECRET_REF."
 	default:
 		return nil, fmt.Errorf("provider %q needs a reviewed minimal workload profile", provider)
 	}

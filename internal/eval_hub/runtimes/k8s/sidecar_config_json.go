@@ -1,6 +1,8 @@
 package k8s
 
 import (
+	"fmt"
+
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/shared"
 	"github.com/eval-hub/eval-hub/internal/otel"
@@ -65,8 +67,16 @@ func sidecarForJobPod(cfg *config.Config, jc *jobConfig) (*config.SidecarConfig,
 			if jc.modelAuthSecretRef != "" {
 				mc.AuthSecretMountPath = modelAuthMountPath
 			}
-			if export.Model != nil && export.Model.HTTPTimeout > 0 {
-				mc.HTTPTimeout = export.Model.HTTPTimeout
+			if export.Model != nil {
+				if export.Model.HTTPTimeout > 0 {
+					mc.HTTPTimeout = export.Model.HTTPTimeout
+				}
+				// Retry settings are operator configuration, not per-job:
+				// preserve them so an explicit retry_max_attempts: 0
+				// (disable) or a custom backoff survives the per-job model
+				// config rebuild.
+				mc.RetryMaxAttempts = export.Model.RetryMaxAttempts
+				mc.RetryBackoffSeconds = export.Model.RetryBackoffSeconds
 			}
 			export.Model = mc
 		}
@@ -76,6 +86,9 @@ func sidecarForJobPod(cfg *config.Config, jc *jobConfig) (*config.SidecarConfig,
 		export.OTEL = otelCfg
 	}
 
+	if _, _, err := export.Model.ModelRetrySettings(); err != nil {
+		return nil, fmt.Errorf("invalid sidecar model retry config: %w", err)
+	}
 	return export, nil
 }
 

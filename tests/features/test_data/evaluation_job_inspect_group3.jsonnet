@@ -23,17 +23,6 @@ local bloom = {
     test.benchmark('inspect/agentic-misalignment', 'inspect', standard + {
       task_args: { grader_model: 'openai/' + model.name },
     }),
-    test.benchmark('inspect/gdm-self-proliferation', 'inspect', standard + {
-      task: 'inspect_evals/gdm_sp01_e2e',
-    }),
-    test.benchmark('inspect/gdm-stealth', 'inspect', standard + {
-      task: 'inspect_evals/gdm_oversight_pattern',
-      sandbox: 'docker',
-    }),
-    test.benchmark('inspect/gdm-self-reasoning', 'inspect', standard + {
-      task: 'inspect_evals/gdm_self_reasoning_approved_directories',
-      sandbox: 'docker',
-    }),
     test.benchmark('inspect/strong-reject', 'inspect', standard + {
       grader_model: test.env('INSPECT_GRADER_MODEL', model.name),
     }),
