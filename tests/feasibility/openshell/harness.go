@@ -8,10 +8,11 @@ import (
 
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
 	"github.com/google/uuid"
+
+	"github.com/eval-hub/eval-hub/internal/openshellpolicy"
 )
 
 const (
-	maxPolicyFileBytes = 256 * 1024
 	maxExecStdinBytes  = 1024
 	maxExecOutputBytes = 4096
 	maxKernelBytes     = 120
@@ -63,6 +64,9 @@ func (e checkError) Error() string { return string(e) }
 
 func failureDetail(err error) string {
 	if local, ok := errors.AsType[checkError](err); ok {
+		return string(local)
+	}
+	if local, ok := errors.AsType[openshellpolicy.Error](err); ok {
 		return string(local)
 	}
 	if status, ok := errors.AsType[*types.StatusError](err); ok {

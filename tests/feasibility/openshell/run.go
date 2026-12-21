@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
+
+	"github.com/eval-hub/eval-hub/internal/openshellpolicy"
 )
 
 // runIDLabel is the per-run ownership marker attached to every sandbox the
@@ -143,7 +145,7 @@ func (h *harness) stageCreate(ctx context.Context, st *runState) {
 		Command:  []string{"sleep", "infinity"},
 	}
 	if h.cfg.PolicyFile != "" {
-		policy, path, digest, err := loadPolicyFile(h.cfg.PolicyFile)
+		policy, path, digest, err := openshellpolicy.LoadPolicyFile(h.cfg.PolicyFile)
 		if err != nil {
 			st.evidence.Checks = append(st.evidence.Checks, h.record("create", start, err, "policy file rejected"))
 			return
