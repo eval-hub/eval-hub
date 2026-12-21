@@ -51,7 +51,7 @@ func newHTTPClient(timeout time.Duration, tlsConfig *tls.Config, isOTELEnabled b
 // would not affect trust and skipping avoids failing on missing paths in local/test environments.
 // When caCertPath is empty and insecureSkipVerify is false, system roots are used (default *tls.Config).
 // MLflow and OCI callers always pass insecureSkipVerify=false; skip-verify is not supported for those TLS paths.
-func buildTLSConfig(caCertPath string, insecureSkipVerify bool, logger *slog.Logger, certLabel string) (*tls.Config, error) {
+func buildTLSConfig(caCertPath string, insecureSkipVerify bool, logger *slog.Logger, certLabel string, additionalCAPaths ...string) (*tls.Config, error) {
 	if insecureSkipVerify && (platform.IsFIPS() || fips140.Enabled()) {
 		return nil, fmt.Errorf("%s: TLS certificate verification cannot be disabled in FIPS mode", certLabel)
 	}
@@ -59,20 +59,24 @@ func buildTLSConfig(caCertPath string, insecureSkipVerify bool, logger *slog.Log
 		MinVersion: tls.VersionTLS12,
 		MaxVersion: tls.VersionTLS13,
 	}
-	if caCertPath != "" && !insecureSkipVerify {
-		caCert, err := safefile.ReadFile(filepath.Dir(caCertPath), filepath.Base(caCertPath))
+	for _, path := range append([]string{caCertPath}, additionalCAPaths...) {
+		if path == "" || insecureSkipVerify {
+			continue
+		}
+		caCert, err := safefile.ReadFile(filepath.Dir(path), filepath.Base(path))
 		if err != nil {
-			return nil, fmt.Errorf("failed to read %s CA certificate at %s: %w", certLabel, caCertPath, err)
+			return nil, fmt.Errorf("failed to read %s CA certificate at %s: %w", certLabel, path, err)
 		}
-		caCertPool, err := x509.SystemCertPool()
-		if err != nil {
-			return nil, fmt.Errorf("failed to load system CA certificates for %s: %w", certLabel, err)
+		if tlsConfig.RootCAs == nil {
+			tlsConfig.RootCAs, err = x509.SystemCertPool()
+			if err != nil {
+				return nil, fmt.Errorf("failed to load system CA certificates for %s: %w", certLabel, err)
+			}
 		}
-		if !caCertPool.AppendCertsFromPEM(caCert) {
-			return nil, fmt.Errorf("failed to parse %s CA certificate at %s: file contains no valid PEM certificates", certLabel, caCertPath)
+		if !tlsConfig.RootCAs.AppendCertsFromPEM(caCert) {
+			return nil, fmt.Errorf("failed to parse %s CA certificate at %s: file contains no valid PEM certificates", certLabel, path)
 		}
-		tlsConfig.RootCAs = caCertPool
-		logger.Info("Loaded CA certificate", "label", certLabel, "path", caCertPath)
+		logger.Info("Loaded CA certificate", "label", certLabel, "path", path)
 	}
 	if insecureSkipVerify {
 		tlsConfig.InsecureSkipVerify = true
@@ -159,16 +163,9 @@ func NewMLFlowHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logge
 }
 
 // NewModelHTTPClient creates an HTTP client for the model credential-injection proxy.
-// When Sidecar.Model is nil, system defaults are used (no custom CA, standard timeout).
-// CACertPath is always set to the potential ca_cert file in the real secret mount; if the
-// file does not exist (secret has no ca_cert key) the client falls back to system roots
-// rather than failing startup.
-//
-// TLS config is built when the primary model URL uses HTTPS or when a CA cert is present.
-// The CA-cert condition is essential because the model proxy is a multi-destination proxy:
-// *_url ref tokens (e.g. kfp_url) may route requests to HTTPS endpoints even when the
-// primary model endpoint is plain HTTP. Without loading the CA cert, those HTTPS
-// connections fail with "x509: certificate signed by unknown authority".
+// The client trusts system roots plus the mounted service CA and any CA
+// supplied in the model Secret. Role endpoints can use HTTPS even when the
+// primary model endpoint uses HTTP.
 func NewModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger *slog.Logger) (*http.Client, error) {
 	if serviceConfig == nil || serviceConfig.Sidecar == nil {
 		return nil, nil
@@ -195,10 +192,16 @@ func NewModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger
 	if mc != nil {
 		targetURL = mc.URL
 	}
+	serviceCAPath := ""
+	if _, err := os.Stat(DefaultCACertPath); err == nil {
+		serviceCAPath = DefaultCACertPath
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("inspect model proxy service CA: %w", err)
+	}
 	var tlsConfig *tls.Config
-	if caCertPath != "" || schemeRequiresTLS(targetURL) {
+	if caCertPath != "" || serviceCAPath != "" || schemeRequiresTLS(targetURL) {
 		var err error
-		tlsConfig, err = buildTLSConfig(caCertPath, insecureSkipVerify, logger, "Model")
+		tlsConfig, err = buildTLSConfig(caCertPath, insecureSkipVerify, logger, "Model", serviceCAPath)
 		if err != nil {
 			return nil, err
 		}
