@@ -14,7 +14,13 @@ func (l *launcher) stageExec(ctx context.Context, st *runState) {
 	start := time.Now()
 	resultEv, execErr := l.checkExec(ctx, st)
 	policy := st.evidence.Policy
-	if policyErr := l.verifyEffectivePolicy(ctx, st.sandboxName, policy.ActiveVersion, policy.PolicyHash); policyErr != nil {
+	// Fresh bounded context: the run context may be expired when the agent
+	// itself consumed the deadline; cleanup-grade verification must not
+	// inherit that.
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), l.cfg.PolicyTimeout)
+	policyErr := l.verifyEffectivePolicy(verifyCtx, st.sandboxName, policy.ActiveVersion, policy.PolicyHash)
+	verifyCancel()
+	if policyErr != nil {
 		policy.PolicyHash, policy.Provenance = "", nil
 		if execErr == nil {
 			execErr = checkError("effective policy could not be confirmed after exec")

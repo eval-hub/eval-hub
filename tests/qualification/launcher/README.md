@@ -17,16 +17,23 @@ stories.
 1. **versions** — gateway health, version, drivers/extensions and the caller's
    identity. Any failure stops the run before a sandbox is created.
 2. **create** — an *idle* sandbox (`sleep infinity`, never agent code) from the
-   digest-pinned image, with an optional native OpenShell policy attached at
-   creation (`--policy-file`; the path and SHA-256 are recorded, never the
-   contents). Waits for `Ready` (deadline `--ready-timeout`) and checks
-   ownership before proceeding.
+   digest-pinned image, with the approved native OpenShell policy attached at
+   creation. Waits for `Ready` (deadline `--ready-timeout`) and verifies the
+   sandbox identity and ownership marker before proceeding.
+   `--policy-file` is **required** for qualification;
+   `--allow-no-policy` exists for development only, marks the run
+   `non_qualifying` in the evidence and can never pass. The path and SHA-256
+   are recorded, never the contents.
 3. **policy** — polls `Policy.GetStatus` until the active revision equals the
    loaded revision (`active_version == revision_version >= 1`, `status ==
    Loaded`) with a nonempty hash (`--policy-timeout`). `Config.GetSandbox`
    must report a sandbox policy with that version and hash — a global override
    or mismatch fails the run and **execution never happens**. The effective
-   policy is re-verified after the exec.
+   policy is re-verified after the exec (post-exec re-verification uses a
+   fresh bounded context). Note the launcher verifies **consistency** between
+   the gateway state and the attached policy file — that the attached document
+   is the approved revision for the benchmark remains the administrator's
+   responsibility (pin the expected SHA-256 when publishing it).
 4. **exec** — one `/app/reference-agent` exec with `REFERENCE_AGENT_MODEL_URL`
    (and `REFERENCE_AGENT_LOOKUP_URL` for `agent-remote-lookup`) in the
    environment and `{"benchmark_id":"…"}` on stdin. `agent-local-lookup`
@@ -53,7 +60,8 @@ go build -o bin/reference-agent-launcher ./tests/qualification/launcher
 bin/reference-agent-launcher --dry-run \
   --benchmark agent-local-lookup \
   --image registry.example.test/evalhub/evalhub@sha256:… \
-  --model-url https://model.example.test/v1
+  --model-url https://model.example.test/v1 \
+  --policy-file /etc/openshell/policies/model-only.yaml
 
 bin/reference-agent-launcher \
   --benchmark agent-local-lookup \
@@ -71,7 +79,9 @@ For `agent-remote-lookup`, add `--lookup-url https://lookup.example.test` and
 the `model-and-lookup` policy file. Model and lookup endpoints must be HTTPS
 (or HTTP on loopback for development). The image must be digest-pinned;
 `--allow-mutable-image` exists for development and is recorded in the
-evidence.
+evidence. `--policy-file` is required; `--allow-no-policy` exists for
+development only and marks the run `non_qualifying`. The default overall
+deadline is 11m (`--timeout`); `--exec-timeout` must be shorter than it.
 
 Requires: OpenShell v0.1.12 gateway, a workspace-member token with `User`
 role, the target installation, and a published EvalHub image containing
@@ -86,7 +96,8 @@ metrics, score, per-task `lookup` records (task number, name, OK — never
 keys, answers or raw model output), exit code and byte counts — deletion
 outcome with absence confirmation, and `overall: pass|fail`. All fields are
 safe to store in the engagement evidence store. Tokens, policy contents and
-dignostics are never included.
+dignostics are never included. Runs launched with `--allow-no-policy`
+carry `non_qualifying: true` and `overall: fail` by construction.
 
 ## Qualification blockers
 

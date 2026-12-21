@@ -141,7 +141,11 @@ func Main() int {
 	clientCfg := v1.Config{
 		Address: cfg.Endpoint,
 		Auth:    auth,
-		Timeout: cfg.ReadyTimeout,
+		// The SDK applies Timeout only to unary RPCs without their own
+		// deadline (an interceptor on each unary call). Exec is a stream and
+		// uses the context passed to it, so Timeout backstops unary calls
+		// without capping the agent's execution budget.
+		Timeout: cfg.Timeout,
 	}
 	if cfg.Transport != "plaintext" {
 		clientCfg.TLS = &v1.TLSConfig{CAFile: cfg.CACert}

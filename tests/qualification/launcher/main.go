@@ -67,7 +67,8 @@ func parseFlags(args []string) (cliConfig, error) {
 	fs.StringVar(&cfg.ModelURL, "model-url", envOr("REFERENCE_AGENT_MODEL_URL", ""), "approved model endpoint, HTTPS (env REFERENCE_AGENT_MODEL_URL); required")
 	fs.StringVar(&cfg.LookupURL, "lookup-url", envOr("REFERENCE_AGENT_LOOKUP_URL", ""), "approved lookup service endpoint, HTTPS (env REFERENCE_AGENT_LOOKUP_URL); required for agent-remote-lookup, forbidden for agent-local-lookup")
 	fs.StringVar(&cfg.SandboxName, "sandbox-name", envOr("LAUNCHER_SANDBOX_NAME", ""), "sandbox name; default launch-<random>")
-	fs.StringVar(&cfg.PolicyFile, "policy-file", envOr("LAUNCHER_POLICY_FILE", ""), "optional JSON or YAML policy attached at creation; evidence records path and SHA-256 only")
+	fs.StringVar(&cfg.PolicyFile, "policy-file", envOr("LAUNCHER_POLICY_FILE", ""), "native JSON or YAML policy attached at creation; evidence records path and SHA-256 only; required unless --allow-no-policy is set")
+	fs.BoolVar(&cfg.AllowNoPolicy, "allow-no-policy", false, "development only: run without attaching a policy; the run is marked non_qualifying in evidence and can never pass")
 	fs.DurationVar(&cfg.Timeout, "timeout", cfg.Timeout, "overall deadline for the run (e.g. 5m)")
 	fs.DurationVar(&cfg.PolicyTimeout, "policy-timeout", cfg.PolicyTimeout, "deadline for the policy to become active (e.g. 2m)")
 	fs.DurationVar(&cfg.PollInterval, "poll-interval", cfg.PollInterval, "poll interval for waits (e.g. 2s)")
@@ -142,8 +143,17 @@ func parseFlags(args []string) (cliConfig, error) {
 		}
 		checkInput("--token-file", cfg.TokenFile)
 	}
-	if cfg.Timeout <= 0 || cfg.PolicyTimeout <= 0 || cfg.ReadyTimeout <= 0 || cfg.PollInterval <= 0 || cfg.ExecTimeout <= 0 {
+	if cfg.PolicyFile == "" && !cfg.AllowNoPolicy {
+		problems = append(problems, "--policy-file (or LAUNCHER_POLICY_FILE) is required for qualification; pass --allow-no-policy only for development runs (the run is then marked non_qualifying and can never pass)")
+	}
+	if cfg.Timeout <= 0 || cfg.ExecTimeout <= 0 {
+		problems = append(problems, "timeouts must be positive")
+	}
+	if cfg.PolicyTimeout <= 0 || cfg.ReadyTimeout <= 0 || cfg.PollInterval <= 0 {
 		problems = append(problems, "durations must be positive")
+	}
+	if cfg.ExecTimeout >= cfg.Timeout {
+		problems = append(problems, "--exec-timeout must be shorter than --timeout (the exec shares the run deadline)")
 	}
 	if len(problems) > 0 {
 		return cli, errors.New(strings.Join(problems, "; "))

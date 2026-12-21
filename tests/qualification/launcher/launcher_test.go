@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -199,7 +200,7 @@ func (s *stubGateway) ListSandboxes(workspace string) (*v1.Pager[*types.Sandbox]
 
 func runLauncher(t *testing.T, stub *stubGateway) evidence {
 	t.Helper()
-	l := newLauncher(fastConfig(), stub)
+	l := newLauncher(fastConfig(t), stub)
 	return l.Run(context.Background())
 }
 
@@ -213,7 +214,15 @@ func checkMap(ev evidence) map[string]checkResult {
 
 const pinnedImage = "registry.example.test/evalhub/evalhub@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 
-func fastConfig() config {
+// fastConfig returns a minimal valid qualification config. The policy file
+// is a minimal (valid but permissive) native policy — enough to attach at
+// creation; the target run supplies the approved document.
+func fastConfig(t *testing.T) config {
+	t.Helper()
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(policy, []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cfg := defaultConfig()
 	cfg.Endpoint = "gateway.example.test:443"
 	cfg.Workspace = "tenant-ws"
@@ -221,6 +230,7 @@ func fastConfig() config {
 	cfg.Image = pinnedImage
 	cfg.ModelURL = "https://model.example.test/v1"
 	cfg.LookupURL = "https://lookup.example.test"
+	cfg.PolicyFile = policy
 	cfg.Timeout = 10 * time.Second
 	cfg.PolicyTimeout = 500 * time.Millisecond
 	cfg.ReadyTimeout = 500 * time.Millisecond
@@ -282,7 +292,7 @@ func TestHappyPathLocalPasses(t *testing.T) {
 
 func TestHappyPathRemotePasses(t *testing.T) {
 	stub := passingStub(benchmarkRemote)
-	cfg := fastConfig()
+	cfg := fastConfig(t)
 	cfg.Benchmark = benchmarkRemote
 	ev := newLauncher(cfg, stub).Run(context.Background())
 	if ev.Overall != "pass" {
@@ -377,5 +387,191 @@ func TestEffectivePolicyChangesAfterExecFailsRun(t *testing.T) {
 	ev := runLauncher(t, stub)
 	if ev.Overall != "fail" || checkMap(ev)["exec"].Status != "fail" || ev.Policy.PolicyHash != "" {
 		t.Fatalf("post-exec policy drift must fail the run: %+v", ev)
+	}
+}
+func TestRunWithoutPolicyFileDoesNotPass(t *testing.T) {
+	stub := passingStub(benchmarkLocal)
+	cfg := fastConfig(t)
+	cfg.PolicyFile = ""
+	cfg.AllowNoPolicy = true
+	ev := newLauncher(cfg, stub).Run(context.Background())
+	checks := checkMap(ev)
+	if ev.Overall != "fail" {
+		t.Fatalf("overall = %q, want fail", ev.Overall)
+	}
+	if checks["policy"].Status != "fail" || stub.execCalls != 0 {
+		t.Fatalf("policy must fail and block exec: %+v", checks)
+	}
+	if !ev.NonQualifying {
+		t.Fatal("evidence must be marked non_qualifying")
+	}
+}
+
+func TestParseFlagsRequiresPolicyFileUnlessAllowed(t *testing.T) {
+	clearConnectionEnv(t)
+	tokenFile := writeTempFile(t, "token", []byte("ok"))
+	caCert := writeTempFile(t, "ca", []byte("ca"))
+	base := []string{
+		"--endpoint", "gw.example.test:443", "--workspace", "ws",
+		"--ca-cert", caCert, "--token-file", tokenFile,
+		"--image", pinnedImage, "--model-url", "https://model.example.test/v1",
+		"--benchmark", benchmarkLocal,
+		"--evidence", t.TempDir() + "/evidence.json",
+	}
+	if _, err := parseFlags(base); err == nil || !strings.Contains(err.Error(), "--policy-file") {
+		t.Fatalf("missing policy file must fail flag parsing, got %v", err)
+	}
+	if _, err := parseFlags(append(base, "--allow-no-policy")); err != nil {
+		t.Fatalf("--allow-no-policy must be accepted explicitly, got %v", err)
+	}
+}
+
+func TestCreateInvalidArgumentRejected(t *testing.T) {
+	stub := passingStub(benchmarkLocal)
+	stub.createErr = &types.StatusError{Code: types.ErrorInvalidArgument, Message: "gateway rejected create"}
+	ev := runLauncher(t, stub)
+	checks := checkMap(ev)
+	if ev.Overall != "fail" || checks["create"].Status != "fail" {
+		t.Fatalf("create should fail: %+v", checks)
+	}
+	if checks["policy"].Status != "skipped" || checks["exec"].Status != "skipped" || checks["delete"].Status != "skipped" {
+		t.Fatalf("downstream checks should be skipped: %+v", checks)
+	}
+	if stub.deleted {
+		t.Fatal("no sandbox exists to delete")
+	}
+}
+
+func TestAmbiguousCreateAdoptsOwnedSandboxForCleanup(t *testing.T) {
+	stub := passingStub(benchmarkLocal)
+	stub.createErr = &types.StatusError{Code: types.ErrorAlreadyExists}
+	stub.getFn = func(_ context.Context, _, name string) (*types.Sandbox, error) {
+		if stub.deleted {
+			return nil, errNotFound
+		}
+		return &types.Sandbox{Name: name, ID: "sbx-0123456789abcdef", Labels: stub.createLabels}, nil
+	}
+	ev := runLauncher(t, stub)
+	checks := checkMap(ev)
+	if ev.Overall != "fail" || checks["create"].Status != "fail" {
+		t.Fatalf("ambiguous create must fail the create check: %+v", checks)
+	}
+	if !stub.deleted || ev.Delete == nil || !ev.Delete.AbsenceConfirmed {
+		t.Fatal("the adopted sandbox must still be deleted and confirmed absent")
+	}
+}
+
+func TestAmbiguousCreateForeignSandboxNeverAdopted(t *testing.T) {
+	stub := passingStub(benchmarkLocal)
+	stub.createErr = &types.StatusError{Code: types.ErrorAlreadyExists}
+	stub.getFn = func(_ context.Context, _, name string) (*types.Sandbox, error) {
+		return &types.Sandbox{Name: name, ID: "sbx-foreign", Labels: map[string]string{"other": "run"}}, nil
+	}
+	ev := runLauncher(t, stub)
+	if stub.execCalls != 0 || stub.deleted {
+		t.Fatal("a foreign sandbox must never be exec'd or deleted")
+	}
+	if checkMap(ev)["delete"].Status != "skipped" {
+		t.Fatal("delete must be skipped without a verified sandbox identity")
+	}
+}
+
+func TestWaitReadyNonReadyPhaseFails(t *testing.T) {
+	stub := passingStub(benchmarkLocal)
+	stub.waitPhase = types.SandboxCompleted
+	ev := runLauncher(t, stub)
+	checks := checkMap(ev)
+	if checks["create"].Status != "fail" || checks["exec"].Status != "skipped" {
+		t.Fatalf("a non-Ready phase must fail create and skip exec: %+v", checks)
+	}
+	if !stub.deleted {
+		t.Fatal("the created sandbox must still be deleted")
+	}
+}
+
+func TestEffectivePolicyGlobalOverrideFailsBeforeExec(t *testing.T) {
+	stub := passingStub(benchmarkLocal)
+	stub.effective.PolicySource = types.PolicySourceGlobal
+	ev := runLauncher(t, stub)
+	checks := checkMap(ev)
+	if checks["policy"].Status != "fail" || stub.execCalls != 0 {
+		t.Fatalf("a global policy override must block exec: %+v", checks)
+	}
+	if !stub.deleted {
+		t.Fatal("the sandbox must be deleted even when the policy check fails")
+	}
+}
+
+func TestPolicyNeverActiveFailsWithinDeadline(t *testing.T) {
+	stub := healthyStub()
+	stub.execResult = &types.ExecResult{ExitCode: 0}
+	stub.policies = []*types.PolicyStatusResult{{
+		ActiveVersion: 0,
+		Revision:      types.SandboxPolicyRevision{Version: 1, Status: types.PolicyLoadStatusPending},
+	}}
+	ev := runLauncher(t, stub)
+	checks := checkMap(ev)
+	if checks["policy"].Status != "fail" || stub.execCalls != 0 {
+		t.Fatalf("a pending policy must fail within the deadline without exec: %+v", checks)
+	}
+}
+
+func TestDeleteOwnershipRefusalFailsCleanup(t *testing.T) {
+	stub := passingStub(benchmarkLocal)
+	created := false
+	stub.getFn = func(ctx context.Context, _, name string) (*types.Sandbox, error) {
+		if created {
+			return &types.Sandbox{Name: name, ID: "sbx-foreign", Labels: map[string]string{"other": "run"}}, nil
+		}
+		return &types.Sandbox{Name: name, ID: "sbx-0123456789abcdef", Labels: stub.createLabels}, nil
+	}
+	stub.afterExec = func() { created = true }
+	ev := runLauncher(t, stub)
+	if ev.Delete == nil || ev.Delete.AbsenceConfirmed {
+		t.Fatalf("foreign ownership must block the delete: %+v", ev.Delete)
+	}
+	if ev.Overall != "fail" {
+		t.Fatal("cleanup failure must fail the run")
+	}
+}
+
+func TestSandboxStillListedAfterDeleteFailsAbsence(t *testing.T) {
+	stub := passingStub(benchmarkLocal)
+	stub.listed = []*types.Sandbox{{ID: "sbx-0123456789abcdef"}}
+	ev := runLauncher(t, stub)
+	if ev.Delete == nil || ev.Delete.AbsenceConfirmed {
+		t.Fatalf("a still-listed sandbox must not confirm absence: %+v", ev.Delete)
+	}
+	if checkMap(ev)["cleanup"].Status != "fail" {
+		t.Fatal("the cleanup retry must also fail")
+	}
+}
+
+func TestInconsistentScoreAppearsInExecDetail(t *testing.T) {
+	stub := passingStub(benchmarkLocal)
+	doc := strings.Replace(string(stub.execResult.Stdout), `"overall_score":1`, `"overall_score":0.5`, 1)
+	stub.execResult = &types.ExecResult{ExitCode: 0, Stdout: []byte(doc)}
+	ev := runLauncher(t, stub)
+	execCheck := checkMap(ev)["exec"]
+	if execCheck.Status != "fail" || !strings.Contains(execCheck.Detail, "overall_score") {
+		t.Fatalf("exec detail must identify the violated constraint: %+v", execCheck)
+	}
+}
+
+func TestDuplicateKeyPolicyFileSurfacesSafeDiagnostic(t *testing.T) {
+	stub := passingStub(benchmarkLocal)
+	cfg := fastConfig(t)
+	bad := filepath.Join(t.TempDir(), "dupe.json")
+	if err := os.WriteFile(bad, []byte(`{"version":2,"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.PolicyFile = bad
+	ev := newLauncher(cfg, stub).Run(context.Background())
+	createCheck := checkMap(ev)["create"]
+	if createCheck.Status != "fail" || !strings.Contains(createCheck.Detail, "duplicate policy field") {
+		t.Fatalf("create detail must carry the safe diagnostic: %+v", createCheck)
+	}
+	if stub.execCalls != 0 {
+		t.Fatal("exec must not run when the policy file is rejected")
 	}
 }

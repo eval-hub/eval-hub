@@ -4,7 +4,6 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
-	"fmt"
 	"math"
 )
 
@@ -54,48 +53,48 @@ func parseAgentResult(raw []byte, benchmark string) (*resultEvidence, error) {
 	var document agentResult
 	if err := json.Unmarshal(raw, &document, json.RejectUnknownMembers(true)); err != nil {
 		if errors.Is(err, jsontext.ErrDuplicateName) {
-			return nil, errors.New("result document contains a duplicate field")
+			return nil, checkError("result document contains a duplicate field")
 		}
-		return nil, errors.New("result document is not the expected schema")
+		return nil, checkError("result document is not the expected schema")
 	}
 	if document.Schema != agentResultSchema {
-		return nil, fmt.Errorf("result schema %q is not supported", agentResultSchema)
+		return nil, checkError("result schema is not evalhub.reference-agent.result/v1")
 	}
 	if document.Benchmark != benchmark {
-		return nil, errors.New("result benchmark does not match the requested benchmark")
+		return nil, checkError("result benchmark does not match the requested benchmark")
 	}
 	if document.Model != "reference-model" {
-		return nil, errors.New("result model is not the fixed reference-model alias")
+		return nil, checkError("result model is not the fixed reference-model alias")
 	}
 	if document.Count != 3 {
-		return nil, errors.New("result must report exactly 3 evaluated examples")
+		return nil, checkError("result must report exactly 3 evaluated examples")
 	}
 	accuracy, ok := metricByName(document.Metrics, "accuracy")
 	if !ok || !scoreInRange(accuracy) {
-		return nil, errors.New("result accuracy metric is missing or out of range")
+		return nil, checkError("result accuracy metric is missing or out of range")
 	}
 	toolUse, ok := metricByName(document.Metrics, "tool_use_rate")
 	if !ok || !scoreInRange(toolUse) {
-		return nil, errors.New("result tool_use_rate metric is missing or out of range")
+		return nil, checkError("result tool_use_rate metric is missing or out of range")
 	}
 	if !scoreInRange(document.Score) {
-		return nil, errors.New("result overall_score is out of range")
+		return nil, checkError("result overall_score is out of range")
 	}
 	// The deterministic scorer sets overall_score equal to accuracy.
 	if math.Abs(document.Score-accuracy) > 1e-9 {
-		return nil, errors.New("result overall_score does not match the accuracy metric")
+		return nil, checkError("result overall_score does not match the accuracy metric")
 	}
 	seen := map[int]struct{}{}
 	calls := make([]toolCallEvidence, 0, len(document.Calls))
 	for _, call := range document.Calls {
 		if call.Task < 1 || call.Task > 3 {
-			return nil, errors.New("result tool call task is out of range")
+			return nil, checkError("result tool call task is out of range")
 		}
 		if call.Name != "lookup" {
-			return nil, errors.New("result tool call is not a lookup call")
+			return nil, checkError("result tool call is not a lookup call")
 		}
 		if _, duplicate := seen[call.Task]; duplicate {
-			return nil, errors.New("result contains a duplicate tool call task")
+			return nil, checkError("result contains a duplicate tool call task")
 		}
 		seen[call.Task] = struct{}{}
 		calls = append(calls, toolCallEvidence{Task: call.Task, Name: call.Name, OK: call.OK})

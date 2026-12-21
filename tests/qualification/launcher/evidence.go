@@ -114,5 +114,6 @@ type evidence struct {
 	Delete          *deleteEvidence   `json:"delete,omitempty"`
 	Cleanup         *deleteEvidence   `json:"cleanup,omitempty"`
 	RequestIDs      requestIDEvidence `json:"request_ids"`
+	NonQualifying   bool              `json:"non_qualifying,omitempty"`
 	Overall         string            `json:"overall"` // pass, fail
 }

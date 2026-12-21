@@ -10,12 +10,14 @@ func TestParseFlagsValidation(t *testing.T) {
 	clearConnectionEnv(t)
 	tokenFile := writeTempFile(t, "token", []byte("ok"))
 	caCert := writeTempFile(t, "ca", []byte("ca"))
+	policyFile := writeTempFile(t, "policy.json", []byte(`{"version":1}`))
 	evidence := t.TempDir() + "/evidence.json"
 
 	base := []string{
 		"--endpoint", "gw.example.test:443", "--workspace", "ws",
 		"--ca-cert", caCert, "--token-file", tokenFile,
 		"--image", pinnedImage, "--model-url", "https://model.example.test/v1",
+		"--policy-file", policyFile,
 		"--evidence", evidence,
 	}
 

@@ -84,6 +84,12 @@ func (l *launcher) verifyEffectivePolicy(ctx context.Context, name string, versi
 
 func (l *launcher) stagePolicy(ctx context.Context, st *runState) bool {
 	start := time.Now()
+	if l.cfg.PolicyFile == "" {
+		// --allow-no-policy development runs never qualify: the gateway's
+		// default policy is not the approved policy for the benchmark.
+		st.evidence.Checks = append(st.evidence.Checks, l.record("policy", start, checkError("no policy file attached; non-qualifying run"), "no policy attached"))
+		return false
+	}
 	status, err := l.waitForActivePolicy(ctx, st.sandboxName)
 	if st.evidence.Policy == nil {
 		st.evidence.Policy = &policyEvidence{}

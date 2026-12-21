@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
+
+	"github.com/eval-hub/eval-hub/internal/openshellpolicy"
 )
 
 type config struct {
@@ -32,11 +34,12 @@ type config struct {
 	ExecTimeout   time.Duration
 	Transport     string // "tls" (default) or "plaintext" (development gateways only)
 	NoAuth        bool
+	AllowNoPolicy bool // development only; the run is marked non-qualifying
 }
 
 func defaultConfig() config {
 	return config{
-		Timeout:       5 * time.Minute,
+		Timeout:       11 * time.Minute,
 		PolicyTimeout: 2 * time.Minute,
 		PollInterval:  2 * time.Second,
 		ReadyTimeout:  3 * time.Minute,
@@ -51,6 +54,9 @@ func (e checkError) Error() string { return string(e) }
 
 func failureDetail(err error) string {
 	if local, ok := errors.AsType[checkError](err); ok {
+		return string(local)
+	}
+	if local, ok := errors.AsType[openshellpolicy.Error](err); ok {
 		return string(local)
 	}
 	if status, ok := errors.AsType[*types.StatusError](err); ok {
@@ -159,6 +165,7 @@ func (l *launcher) Run(ctx context.Context) evidence {
 			Auth:            auth,
 			StartedAt:       time.Now().UTC(),
 			RequestIDs:      requestIDEvidence{Create: createID, Mode: requestIDMode},
+			NonQualifying:   l.cfg.PolicyFile == "",
 		},
 	}
 	st.sandboxName = l.cfg.SandboxName
