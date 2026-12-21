@@ -293,3 +293,117 @@ func TestRejectAmbiguousMatchers(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadPolicyFileMissingVersion(t *testing.T) {
+	_, _, _, err := LoadPolicyFile(writePolicyFile(t, `{"filesystem_policy":{"read_only":["/usr"]}}`))
+	if err == nil || !strings.Contains(err.Error(), "version") {
+		t.Fatalf("missing version must be rejected, got %v", err)
+	}
+}
+
+func TestLoadPolicyFilePathIsDirectory(t *testing.T) {
+	if _, _, _, err := LoadPolicyFile(t.TempDir()); err == nil {
+		t.Fatal("a directory path must not read as a policy")
+	}
+}
+
+func TestLoadPolicyFileRejectsBadEnums(t *testing.T) {
+	for name, fragment := range map[string]string{
+		"tls":           `{"version":1,"network_policies":{"r":{"endpoints":[{"host":"h","port":443,"tls":"bogus"}]}}}`,
+		"enforcement":   `{"version":1,"network_policies":{"r":{"endpoints":[{"host":"h","port":443,"enforcement":"bogus"}]}}}`,
+		"access":        `{"version":1,"network_policies":{"r":{"endpoints":[{"host":"h","port":443,"access":"bogus"}]}}}`,
+		"allow missing": `{"version":1,"network_policies":{"r":{"endpoints":[{"host":"h","port":443,"rules":[{}]}]}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, _, err := LoadPolicyFile(writePolicyFile(t, fragment)); err == nil {
+				t.Fatal("invalid endpoint must be rejected")
+			} else if strings.Contains(err.Error(), "SUPERSECRETVALUE") {
+				t.Fatalf("error must not echo policy values: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadPolicyFileRejectsNestedParamMatcher(t *testing.T) {
+	doc := `{"version":1,"network_policies":{"r":{"endpoints":[{"host":"h","port":443,"deny_rules":[{"params":{"arguments":{"scope":{"any":"not-an-array"}}}}]}]}}}`
+	_, _, _, err := LoadPolicyFile(writePolicyFile(t, doc))
+	if err == nil {
+		t.Fatal("invalid nested matcher must be rejected")
+	}
+}
+
+func TestLoadPolicyFileRejectsDeepParameterNesting(t *testing.T) {
+	// Build 65 levels of nesting programmatically.
+	value := `"leaf":"x"`
+	for i := 0; i < 65; i++ {
+		value = `"nest":{` + value + `}`
+	}
+	doc := `{"version":1,"network_policies":{"r":{"endpoints":[{"host":"h","port":443,"deny_rules":[{"params":{` + value + `}}]}]}}}`
+	_, _, _, err := LoadPolicyFile(writePolicyFile(t, doc))
+	if err == nil || !strings.Contains(err.Error(), "nesting exceeds") {
+		t.Fatalf("deep nesting must be rejected, got %v", err)
+	}
+}
+
+func TestLoadPolicyFileMapsAdvancedEndpointFields(t *testing.T) {
+	doc := `{"version":1,"network_policies":{"r":{"endpoints":[{
+		"host":"h","port":443,"protocol":"graphql",
+		"graphql_max_body_bytes":8192,
+		"graphql_persisted_queries":{"q":{"operation_type":"query","operation_name":"GetThing","fields":["id"]}},
+		"credential_binding":{"provider":"example-provider"},
+		"json_rpc":{"max_body_bytes":4096}
+	}]}}}`
+	policy, _, _, err := LoadPolicyFile(writePolicyFile(t, doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := policy.NetworkPolicies["r"].Endpoints[0]
+	if ep.GraphqlMaxBodyBytes != 8192 || ep.GraphqlPersistedQueries["q"].OperationName != "GetThing" {
+		t.Fatalf("graphql fields not mapped: %+v", ep)
+	}
+	if ep.CredentialBinding == nil || ep.CredentialBinding.Provider != "example-provider" {
+		t.Fatalf("credential binding not mapped: %+v", ep.CredentialBinding)
+	}
+	if ep.JSONRPCMaxBodyBytes != 4096 {
+		t.Fatalf("json_rpc body limit not mapped: %+v", ep)
+	}
+}
+
+func TestLoadPolicyFileRejectsMCPWithJSONRPC(t *testing.T) {
+	doc := `{"version":1,"network_policies":{"r":{"endpoints":[{"host":"h","port":443,"protocol":"mcp","mcp":{"max_body_bytes":8192},"json_rpc":{"max_body_bytes":4096}}]}}}`
+	_, _, _, err := LoadPolicyFile(writePolicyFile(t, doc))
+	if err == nil || !strings.Contains(err.Error(), "mcp and json_rpc") {
+		t.Fatalf("mcp with json_rpc must be rejected, got %v", err)
+	}
+}
+
+func TestLoadPolicyFileRejectsEmptyMCPVersions(t *testing.T) {
+	doc := `{"version":1,"network_policies":{"r":{"endpoints":[{"host":"h","port":443,"protocol":"mcp","mcp":{"max_body_bytes":8192,"versions":[]}}]}}}`
+	_, _, _, err := LoadPolicyFile(writePolicyFile(t, doc))
+	if err == nil || !strings.Contains(err.Error(), "empty MCP version list") {
+		t.Fatalf("empty MCP versions must be rejected, got %v", err)
+	}
+}
+
+func TestLoadPolicyFileRejectsInvalidToolMatcher(t *testing.T) {
+	doc := `{"version":1,"network_policies":{"r":{"endpoints":[{"host":"h","port":443,"deny_rules":[{"tool":{"any":[1]}}]}]}}}`
+	_, _, _, err := LoadPolicyFile(writePolicyFile(t, doc))
+	if err == nil {
+		t.Fatal("invalid tool matcher must be rejected")
+	}
+}
+
+func TestLoadPolicyFileUnreadablePath(t *testing.T) {
+	_, _, _, err := LoadPolicyFile(filepath.Join(t.TempDir(), "missing", "nope.json"))
+	if err == nil {
+		t.Fatal("a missing policy file must be rejected")
+	}
+}
+
+func TestLoadPolicyFileRejectsInvalidAllowMatcher(t *testing.T) {
+	doc := `{"version":1,"network_policies":{"r":{"endpoints":[{"host":"h","port":443,"rules":[{"allow":{"query":{"repo":{"any":[1]}}}}]}]}}}`
+	_, _, _, err := LoadPolicyFile(writePolicyFile(t, doc))
+	if err == nil {
+		t.Fatal("invalid allow matcher must be rejected")
+	}
+}
