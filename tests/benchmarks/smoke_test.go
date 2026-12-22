@@ -677,7 +677,7 @@ func retryableSmokePoll(ctx context.Context, err error) bool {
 		}
 	}
 	var transportErr *url.Error
-	return errors.As(err, &transportErr) && testhelpers.IsRetryableTransportError(transportErr, ctx)
+	return errors.As(err, &transportErr) && transportErr.Timeout() && testhelpers.IsRetryableTransportError(transportErr, ctx)
 }
 
 type identityTransport struct {

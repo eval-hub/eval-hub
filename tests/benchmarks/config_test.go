@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -604,6 +606,25 @@ func TestDiscover(t *testing.T) {
 			}
 			if err != nil || len(providers) != 2 || strings.Join(offsets, ",") != "0,1" {
 				t.Fatalf("pagination providers=%v offsets=%v err=%v", providers, offsets, err)
+			}
+		})
+	}
+}
+
+func TestRetryableSmokePollTransportErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"request timeout", context.DeadlineExceeded, true},
+		{"DNS failure", &net.DNSError{Err: "no such host", IsNotFound: true}, false},
+		{"connection refused", errors.New("connection refused"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &url.Error{Op: "Get", URL: "http://evalhub.test", Err: tc.err}
+			if got := retryableSmokePoll(t.Context(), err); got != tc.want {
+				t.Errorf("retryableSmokePoll = %t, want %t", got, tc.want)
 			}
 		})
 	}
