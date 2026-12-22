@@ -379,6 +379,41 @@ func writeFixture(t *testing.T, root, provider, benchmark, body string) string {
 	return path
 }
 
+func TestFixtureOfflineEnvironmentExpansion(t *testing.T) {
+	root := t.TempDir()
+	plain := writeFixture(t, root, "provider", "plain", `{"parameters":{},"timeout":"5m"}`)
+	if _, err := loadFixture(plain, func(key string) (string, bool) {
+		t.Fatalf("unexpected environment lookup %q for fixture without offline settings", key)
+		return "", false
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	path := writeFixture(t, root, "provider", "offline", `{"parameters":{},"timeout":"5m","offline":{"parameters":{"tokenizer":"${OFFLINE_TOKENIZER}"}}}`)
+	if f, err := loadFixture(path, func(string) (string, bool) { return "", false }); err != nil || len(f.Parameters) != 0 {
+		t.Fatalf("connected fixture should ignore offline parameters: parameters=%v, err=%v", f.Parameters, err)
+	}
+	for _, tokenizer := range []string{"", "/test_data/tokenizer"} {
+		f, err := loadFixture(path, func(key string) (string, bool) {
+			switch key {
+			case "OFFLINE_TEST_MODE":
+				return "true", true
+			case "OFFLINE_TOKENIZER":
+				return tokenizer, tokenizer != ""
+			default:
+				return "", false
+			}
+		})
+		if tokenizer == "" {
+			if !errors.Is(err, errMissingInput) {
+				t.Fatalf("expected missing offline tokenizer input, got %v", err)
+			}
+		} else if err != nil || f.Parameters["tokenizer"] != tokenizer {
+			t.Fatalf("expected expanded offline tokenizer: parameters=%v, err=%v", f.Parameters, err)
+		}
+	}
+}
+
 func TestGuideLLMOfflineFixtures(t *testing.T) {
 	t.Setenv("ENVIRONMENT_ID", "atris-disconnected")
 	t.Setenv("GUIDELLM_TEST_DATA_REF", "")

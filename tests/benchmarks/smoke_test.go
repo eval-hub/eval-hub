@@ -421,8 +421,25 @@ func loadFixture(path string, lookup func(string) (string, bool)) (fixture, erro
 	if raw == nil {
 		return fixture{}, errors.New("fixture root must be a JSON object")
 	}
+	offline, hasOffline := raw["offline"]
+	delete(raw, "offline")
 	if _, err := expandValues(raw, lookup); err != nil {
 		return fixture{}, err
+	}
+	offlineActive := false
+	if hasOffline {
+		if offline != nil {
+			environment, _ := lookup("ENVIRONMENT_ID")
+			offlineMode, _ := lookup("OFFLINE_TEST_MODE")
+			offlineActive = offlineMode == "true" || strings.Contains(strings.ToLower(environment), "disconnected")
+			if offlineActive {
+				offline, err = expandValues(offline, lookup)
+				if err != nil {
+					return fixture{}, err
+				}
+			}
+		}
+		raw["offline"] = offline
 	}
 	data, err = json.Marshal(raw)
 	if err != nil {
@@ -491,9 +508,7 @@ func loadFixture(path string, lookup func(string) (string, bool)) (fixture, erro
 	if _, err := positiveDuration(f.Timeout); err != nil {
 		return f, fmt.Errorf("timeout: %w", err)
 	}
-	environment, _ := lookup("ENVIRONMENT_ID")
-	offlineMode, _ := lookup("OFFLINE_TEST_MODE")
-	if f.Offline != nil && (offlineMode == "true" || strings.Contains(strings.ToLower(environment), "disconnected")) {
+	if offlineActive {
 		for key, value := range f.Offline.Parameters {
 			f.Parameters[key] = value
 		}
