@@ -379,6 +379,183 @@ func writeFixture(t *testing.T, root, provider, benchmark, body string) string {
 	return path
 }
 
+func TestFixtureOfflineEnvironmentExpansion(t *testing.T) {
+	root := t.TempDir()
+	plain := writeFixture(t, root, "provider", "plain", `{"parameters":{},"timeout":"5m"}`)
+	if _, err := loadFixture(plain, func(key string) (string, bool) {
+		t.Fatalf("unexpected environment lookup %q for fixture without offline settings", key)
+		return "", false
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	path := writeFixture(t, root, "provider", "offline", `{"parameters":{},"timeout":"5m","offline":{"parameters":{"tokenizer":"${OFFLINE_TOKENIZER}"}}}`)
+	if f, err := loadFixture(path, func(string) (string, bool) { return "", false }); err != nil || len(f.Parameters) != 0 {
+		t.Fatalf("connected fixture should ignore offline parameters: parameters=%v, err=%v", f.Parameters, err)
+	}
+	for _, tokenizer := range []string{"", "/test_data/tokenizer"} {
+		f, err := loadFixture(path, func(key string) (string, bool) {
+			switch key {
+			case "OFFLINE_TEST_MODE":
+				return "true", true
+			case "OFFLINE_TOKENIZER":
+				return tokenizer, tokenizer != ""
+			default:
+				return "", false
+			}
+		})
+		if tokenizer == "" {
+			if !errors.Is(err, errMissingInput) {
+				t.Fatalf("expected missing offline tokenizer input, got %v", err)
+			}
+		} else if err != nil || f.Parameters["tokenizer"] != tokenizer {
+			t.Fatalf("expected expanded offline tokenizer: parameters=%v, err=%v", f.Parameters, err)
+		}
+	}
+}
+
+func TestOfflineParameterOverrides(t *testing.T) {
+	root := t.TempDir()
+	path := writeFixture(t, root, "provider", "offline", `{
+		"parameters":{"tokenizer":"${CONNECTED_TOKENIZER}","max_length":32},
+		"max_length_env":"MAX_LENGTH","timeout":"5m",
+		"offline":{"parameters":{"tokenizer":"/test_data/tokenizer","max_length":64}}
+	}`)
+	if _, err := loadFixture(path, func(string) (string, bool) { return "", false }); !errors.Is(err, errMissingInput) {
+		t.Fatalf("expected the connected tokenizer to be required, got %v", err)
+	}
+	offlineEnv := func(key string) (string, bool) {
+		if key == "OFFLINE_TEST_MODE" {
+			return "true", true
+		}
+		if key == "MAX_LENGTH" {
+			return "128", true
+		}
+		return "", false
+	}
+	f, err := loadFixture(path, offlineEnv)
+	if err != nil || f.Parameters["tokenizer"] != "/test_data/tokenizer" || f.Parameters["max_length"] != float64(64) {
+		t.Fatalf("expected offline parameters to take precedence: parameters=%v, err=%v", f.Parameters, err)
+	}
+
+	invalid := writeFixture(t, root, "provider", "invalid", `{
+		"parameters":{"max_length":32},"max_length_env":"MAX_LENGTH","timeout":"5m",
+		"offline":{"parameters":{"max_length":1}}
+	}`)
+	if _, err := loadFixture(invalid, offlineEnv); err == nil || !strings.Contains(err.Error(), "greater than one") {
+		t.Fatalf("expected invalid offline max_length to fail validation, got %v", err)
+	}
+}
+
+func TestOfflineTestDataRefReplacesConnectedInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, offline, wantKey string
+	}{
+		{"environment reference", `{"test_data_ref_env":"OFFLINE_REF"}`, "custom/"},
+		{"scoped S3", `{"benchmark_scoped_s3":true}`, "offline/fvt/benchmarks/provider/benchmark/"},
+		{"keep base reference", `{"parameters":{"num_examples":1}}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeFixture(t, t.TempDir(), "provider", "benchmark",
+				`{"parameters":{},"timeout":"5m","test_data_ref":{"hf":{"repo_id":"${CONNECTED_REPO}"}},"offline":`+tc.offline+`}`)
+			if _, err := loadFixture(path, func(string) (string, bool) { return "", false }); !errors.Is(err, errMissingInput) {
+				t.Fatalf("expected connected reference to require CONNECTED_REPO, got %v", err)
+			}
+			env := map[string]string{
+				"OFFLINE_TEST_MODE": "true",
+				"OFFLINE_REF":       `{"s3":{"bucket":"data","key":"custom/","secret_ref":"storage"}}`,
+			}
+			f, err := loadBenchmarkFixture(path, "provider", "benchmark", func(key string) (string, bool) {
+				value, ok := env[key]
+				return value, ok
+			})
+			if tc.wantKey == "" {
+				if !errors.Is(err, errMissingInput) {
+					t.Fatalf("expected retained reference to require CONNECTED_REPO, got %v", err)
+				}
+				return
+			}
+			if err != nil || f.TestDataRef == nil || f.TestDataRef.S3 == nil || f.TestDataRef.S3.Key != tc.wantKey {
+				t.Fatalf("expected offline S3 key %q, got ref=%+v, err=%v", tc.wantKey, f.TestDataRef, err)
+			}
+		})
+	}
+}
+
+func TestBenchmarkScopedS3OptIn(t *testing.T) {
+	path := writeFixture(t, t.TempDir(), "example-provider", "example-benchmark",
+		`{"parameters":{},"timeout":"5m","offline":{"benchmark_scoped_s3":true}}`)
+	env := map[string]string{
+		"OFFLINE_TEST_MODE":       "true",
+		"TEST_DATA_S3_BUCKET":     "custom-bucket",
+		"TEST_DATA_S3_SECRET_REF": "custom-secret",
+	}
+	f, err := loadBenchmarkFixture(path, "example-provider", "example-benchmark", func(key string) (string, bool) {
+		value, ok := env[key]
+		return value, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := api.S3TestDataRef{
+		Bucket: "custom-bucket", Key: "offline/fvt/benchmarks/example-provider/example-benchmark/", SecretRef: "custom-secret",
+	}
+	if f.TestDataRef == nil || f.TestDataRef.S3 == nil || *f.TestDataRef.S3 != want {
+		t.Fatalf("unexpected benchmark-scoped test data reference: %+v", f.TestDataRef)
+	}
+}
+
+func TestGuideLLMOfflineFixtures(t *testing.T) {
+	t.Setenv("ENVIRONMENT_ID", "atris-disconnected")
+	t.Setenv("GUIDELLM_TEST_DATA_REF", "")
+	t.Setenv("TEST_DATA_S3_BUCKET", "")
+	t.Setenv("TEST_DATA_S3_SECRET_REF", "")
+	for _, id := range []string{"quick_perf_test", "comprehensive_perf_test", "sweep", "concurrent", "constant", "poisson", "throughput"} {
+		t.Run(id, func(t *testing.T) {
+			path := fixturePath("testdata", "guidellm", id)
+			connected, err := loadBenchmarkFixture(path, "guidellm", id, fixtureEnv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := connected.Parameters["tokenizer"]; ok || connected.TestDataRef != nil {
+				t.Fatal("connected fixture must retain its default processor and data source")
+			}
+
+			fallback, err := loadBenchmarkFixture(path, "guidellm", id, smokeEnv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := api.S3TestDataRef{
+				Bucket: "mlpipeline", Key: "offline/fvt/benchmarks/guidellm/" + id + "/", SecretRef: "minio-test",
+			}
+			if fallback.Parameters["tokenizer"] != "/test_data/tokenizer" ||
+				fallback.TestDataRef == nil || fallback.TestDataRef.S3 == nil || *fallback.TestDataRef.S3 != want {
+				t.Fatalf("unexpected default tokenizer configuration: %+v", fallback)
+			}
+
+			env := map[string]string{
+				"ENVIRONMENT_ID":         "atris-disconnected",
+				"GUIDELLM_TEST_DATA_REF": `{"s3":{"bucket":"custom-bucket","key":"bundles/tokenizer/","secret_ref":"custom-secret"}}`,
+			}
+			offline, err := loadBenchmarkFixture(path, "guidellm", id, func(key string) (string, bool) {
+				value, ok := env[key]
+				return value, ok
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if offline.Parameters["tokenizer"] != "/test_data/tokenizer" || offline.TestDataRef == nil || offline.TestDataRef.S3 == nil {
+				t.Fatal("disconnected fixture must stage and use the local tokenizer")
+			}
+			ref := offline.TestDataRef.S3
+			if ref.Bucket != "custom-bucket" || ref.SecretRef != "custom-secret" ||
+				ref.Key != "bundles/tokenizer/" {
+				t.Fatalf("unexpected tokenizer bundle reference: %+v", ref)
+			}
+		})
+	}
+}
+
 func TestCatalogFixtures(t *testing.T) {
 	if _, err := os.Stat("testdata"); errors.Is(err, os.ErrNotExist) {
 		t.Skip("catalog fixtures are optional; add the fixture PR or run make generate-benchmark-configs")

@@ -311,6 +311,14 @@ Supported fixture fields:
 - `test_data_ref`: optional API `TestDataRef` object for staged test input.
 - `test_data_ref_env`: alternatively, the name of an environment variable containing
   a complete JSON `TestDataRef` object. It must be set when the fixture is used.
+- `offline`: optional overrides for `parameters` and `test_data_ref_env` when
+  `ENVIRONMENT_ID` contains `disconnected` or `OFFLINE_TEST_MODE=true`.
+  Set `offline.benchmark_scoped_s3` to use the staged S3 bundle under
+  `offline/fvt/benchmarks/<provider-id>/<benchmark-id>/` when the fixture's
+  offline `test_data_ref_env` is unset or blank. The bucket and Secret default
+  to `mlpipeline` and `minio-test` and can be set with `TEST_DATA_S3_BUCKET`
+  and `TEST_DATA_S3_SECRET_REF`. GuideLLM uses `GUIDELLM_TEST_DATA_REF` as its
+  optional full-reference override.
 - `hardware_config`: optional per-benchmark hardware profile, queue, or resources.
 - `model`: optional complete replacement of the shared model reference.
 - `experiment`: create a unique MLflow experiment reference (needed by ATIF).
