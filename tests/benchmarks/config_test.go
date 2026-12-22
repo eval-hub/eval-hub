@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -609,15 +610,20 @@ func TestDiscover(t *testing.T) {
 }
 
 func TestWaitForCompletion(t *testing.T) {
-	for _, mode := range []string{"completed", "failed", "partially_failed", "cancelled", "timeout", "wrong-status", "wrong-result", "no-results", "http-error"} {
+	for _, mode := range []string{"completed", "failed", "partially_failed", "cancelled", "timeout", "wrong-status", "wrong-result", "no-results", "http-error", "transient-408"} {
 		t.Run(mode, func(t *testing.T) {
+			var polls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if mode == "transient-408" && polls.Add(1) == 1 {
+					w.WriteHeader(http.StatusRequestTimeout)
+					return
+				}
 				if mode == "http-error" {
 					w.WriteHeader(500)
 					return
 				}
 				state := mode
-				if strings.HasPrefix(mode, "wrong-") || mode == "no-results" {
+				if strings.HasPrefix(mode, "wrong-") || mode == "no-results" || mode == "transient-408" {
 					state = "completed"
 				}
 				if mode == "timeout" {
@@ -639,13 +645,18 @@ func TestWaitForCompletion(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(job)
 			}))
 			defer server.Close()
-			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			timeout := time.Second
+			if mode == "timeout" {
+				timeout = 50 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
 			err := waitForCompletion(ctx, evalhubclient.NewClient(server.URL).WithMaxRetries(0), "job", "p", "b", time.Millisecond)
-			if mode == "completed" && err != nil {
+			wantSuccess := mode == "completed" || mode == "transient-408"
+			if wantSuccess && err != nil {
 				t.Fatal(err)
 			}
-			if mode != "completed" && err == nil {
+			if !wantSuccess && err == nil {
 				t.Fatal("expected failure")
 			}
 			if mode == "timeout" && !errors.Is(err, context.DeadlineExceeded) {
