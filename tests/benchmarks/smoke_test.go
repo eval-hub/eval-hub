@@ -621,12 +621,17 @@ func waitForCompletion(ctx context.Context, client *evalhubclient.Client, id, pr
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	last := "no status received"
-	for {
+	var lastPollErr error
+	for ctx.Err() == nil {
 		job, err := client.WithContext(ctx).GetJob(id)
-		if err != nil {
+		if err != nil && ctx.Err() != nil {
+			break
+		}
+		lastPollErr = err
+		if err != nil && !retryableSmokePoll(ctx, err) {
 			return fmt.Errorf("poll: %w; last status: %s", err, last)
 		}
-		if job.Status != nil {
+		if err == nil && job.Status != nil {
 			diagnostic, _ := json.Marshal(job.Status)
 			last = string(diagnostic)
 			if job.Status.State.IsTerminalState() {
@@ -654,10 +659,28 @@ func waitForCompletion(ctx context.Context, client *evalhubclient.Client, id, pr
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("%w; last status: %s", ctx.Err(), last)
 		case <-ticker.C:
 		}
 	}
+	if lastPollErr != nil {
+		return fmt.Errorf("%w; last poll error: %v; last status: %s", ctx.Err(), lastPollErr, last)
+	}
+	return fmt.Errorf("%w; last status: %s", ctx.Err(), last)
+}
+
+func retryableSmokePoll(ctx context.Context, err error) bool {
+	var apiErr *evalhubclient.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.StatusCode {
+		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusBadGateway,
+			http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		default:
+			return false
+		}
+	}
+	var transportErr *url.Error
+	return errors.As(err, &transportErr) && transportErr.Timeout() && testhelpers.IsRetryableTransportError(transportErr, ctx)
 }
 
 type identityTransport struct {

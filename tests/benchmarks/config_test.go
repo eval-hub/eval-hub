@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -608,16 +611,59 @@ func TestDiscover(t *testing.T) {
 	}
 }
 
+func TestRetryableSmokePollTransportErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"request timeout", context.DeadlineExceeded, true},
+		{"DNS failure", &net.DNSError{Err: "no such host", IsNotFound: true}, false},
+		{"connection refused", errors.New("connection refused"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &url.Error{Op: "Get", URL: "http://evalhub.test", Err: tc.err}
+			if got := retryableSmokePoll(t.Context(), err); got != tc.want {
+				t.Errorf("retryableSmokePoll = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRetryableSmokePollHTTPStatuses(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   bool
+	}{
+		{408, true}, {429, true}, {502, true}, {503, true}, {504, true},
+		{400, false}, {401, false}, {404, false}, {500, false},
+	} {
+		if got := retryableSmokePoll(t.Context(), &evalhubclient.APIError{StatusCode: tc.status}); got != tc.want {
+			t.Errorf("HTTP %d: retryableSmokePoll = %t, want %t", tc.status, got, tc.want)
+		}
+	}
+}
+
 func TestWaitForCompletion(t *testing.T) {
-	for _, mode := range []string{"completed", "failed", "partially_failed", "cancelled", "timeout", "wrong-status", "wrong-result", "no-results", "http-error"} {
+	for _, mode := range []string{"completed", "failed", "partially_failed", "cancelled", "timeout", "wrong-status", "wrong-result", "no-results", "http-error", "transient-408", "persistent-503"} {
 		t.Run(mode, func(t *testing.T) {
+			var polls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempt := polls.Add(1)
+				if mode == "transient-408" && attempt == 1 {
+					w.WriteHeader(http.StatusRequestTimeout)
+					return
+				}
+				if mode == "persistent-503" {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
 				if mode == "http-error" {
-					w.WriteHeader(500)
+					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
 				state := mode
-				if strings.HasPrefix(mode, "wrong-") || mode == "no-results" {
+				if strings.HasPrefix(mode, "wrong-") || mode == "no-results" || mode == "transient-408" {
 					state = "completed"
 				}
 				if mode == "timeout" {
@@ -639,17 +685,37 @@ func TestWaitForCompletion(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(job)
 			}))
 			defer server.Close()
-			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			timeout := time.Second
+			if mode == "timeout" || mode == "persistent-503" {
+				timeout = 50 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
 			err := waitForCompletion(ctx, evalhubclient.NewClient(server.URL).WithMaxRetries(0), "job", "p", "b", time.Millisecond)
-			if mode == "completed" && err != nil {
+			wantSuccess := mode == "completed" || mode == "transient-408"
+			if wantSuccess && err != nil {
 				t.Fatal(err)
 			}
-			if mode != "completed" && err == nil {
+			if !wantSuccess && err == nil {
 				t.Fatal("expected failure")
 			}
-			if mode == "timeout" && !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("expected timeout: %v", err)
+			wantDeadline := mode == "timeout" || mode == "persistent-503"
+			if errors.Is(err, context.DeadlineExceeded) != wantDeadline {
+				t.Fatalf("deadline error = %v, want deadline: %t", err, wantDeadline)
+			}
+			switch mode {
+			case "http-error":
+				if got := polls.Load(); got != 1 {
+					t.Errorf("polls = %d, want 1", got)
+				}
+			case "transient-408":
+				if got := polls.Load(); got != 2 {
+					t.Errorf("polls = %d, want 2", got)
+				}
+			case "persistent-503":
+				if !strings.Contains(err.Error(), "last poll error") || !strings.Contains(err.Error(), "HTTP 503") {
+					t.Errorf("expected last HTTP 503 poll error in deadline diagnostic: %v", err)
+				}
 			}
 		})
 	}
