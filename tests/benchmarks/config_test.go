@@ -447,6 +447,41 @@ func TestOfflineParameterOverrides(t *testing.T) {
 	}
 }
 
+func TestOfflineTestDataRefReplacesConnectedInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, offline, wantKey string
+	}{
+		{"environment reference", `{"test_data_ref_env":"OFFLINE_REF"}`, "custom/"},
+		{"scoped S3", `{"benchmark_scoped_s3":true}`, "offline/fvt/benchmarks/provider/benchmark/"},
+		{"keep base reference", `{"parameters":{"num_examples":1}}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeFixture(t, t.TempDir(), "provider", "benchmark",
+				`{"parameters":{},"timeout":"5m","test_data_ref":{"hf":{"repo_id":"${CONNECTED_REPO}"}},"offline":`+tc.offline+`}`)
+			if _, err := loadFixture(path, func(string) (string, bool) { return "", false }); !errors.Is(err, errMissingInput) {
+				t.Fatalf("expected connected reference to require CONNECTED_REPO, got %v", err)
+			}
+			env := map[string]string{
+				"OFFLINE_TEST_MODE": "true",
+				"OFFLINE_REF":       `{"s3":{"bucket":"data","key":"custom/","secret_ref":"storage"}}`,
+			}
+			f, err := loadBenchmarkFixture(path, "provider", "benchmark", func(key string) (string, bool) {
+				value, ok := env[key]
+				return value, ok
+			})
+			if tc.wantKey == "" {
+				if !errors.Is(err, errMissingInput) {
+					t.Fatalf("expected retained reference to require CONNECTED_REPO, got %v", err)
+				}
+				return
+			}
+			if err != nil || f.TestDataRef == nil || f.TestDataRef.S3 == nil || f.TestDataRef.S3.Key != tc.wantKey {
+				t.Fatalf("expected offline S3 key %q, got ref=%+v, err=%v", tc.wantKey, f.TestDataRef, err)
+			}
+		})
+	}
+}
+
 func TestBenchmarkScopedS3OptIn(t *testing.T) {
 	path := writeFixture(t, t.TempDir(), "example-provider", "example-benchmark",
 		`{"parameters":{},"timeout":"5m","offline":{"benchmark_scoped_s3":true}}`)

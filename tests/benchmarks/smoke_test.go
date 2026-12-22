@@ -412,6 +412,12 @@ func loadBenchmarkFixture(path, provider, benchmark string, lookup func(string) 
 				for key := range offlineParams {
 					delete(params, key)
 				}
+				refEnv, _ := overrides["test_data_ref_env"].(string)
+				scopedS3, _ := overrides["benchmark_scoped_s3"].(bool)
+				if refEnv != "" || scopedS3 {
+					delete(raw, "test_data_ref")
+					delete(raw, "test_data_ref_env")
+				}
 			}
 		}
 	}
