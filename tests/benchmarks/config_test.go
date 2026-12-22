@@ -630,17 +630,36 @@ func TestRetryableSmokePollTransportErrors(t *testing.T) {
 	}
 }
 
+func TestRetryableSmokePollHTTPStatuses(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   bool
+	}{
+		{408, true}, {429, true}, {502, true}, {503, true}, {504, true},
+		{400, false}, {401, false}, {404, false}, {500, false},
+	} {
+		if got := retryableSmokePoll(t.Context(), &evalhubclient.APIError{StatusCode: tc.status}); got != tc.want {
+			t.Errorf("HTTP %d: retryableSmokePoll = %t, want %t", tc.status, got, tc.want)
+		}
+	}
+}
+
 func TestWaitForCompletion(t *testing.T) {
-	for _, mode := range []string{"completed", "failed", "partially_failed", "cancelled", "timeout", "wrong-status", "wrong-result", "no-results", "http-error", "transient-408"} {
+	for _, mode := range []string{"completed", "failed", "partially_failed", "cancelled", "timeout", "wrong-status", "wrong-result", "no-results", "http-error", "transient-408", "persistent-503"} {
 		t.Run(mode, func(t *testing.T) {
 			var polls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if mode == "transient-408" && polls.Add(1) == 1 {
+				attempt := polls.Add(1)
+				if mode == "transient-408" && attempt == 1 {
 					w.WriteHeader(http.StatusRequestTimeout)
 					return
 				}
+				if mode == "persistent-503" {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
 				if mode == "http-error" {
-					w.WriteHeader(500)
+					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
 				state := mode
@@ -667,7 +686,7 @@ func TestWaitForCompletion(t *testing.T) {
 			}))
 			defer server.Close()
 			timeout := time.Second
-			if mode == "timeout" {
+			if mode == "timeout" || mode == "persistent-503" {
 				timeout = 50 * time.Millisecond
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
@@ -680,8 +699,23 @@ func TestWaitForCompletion(t *testing.T) {
 			if !wantSuccess && err == nil {
 				t.Fatal("expected failure")
 			}
-			if mode == "timeout" && !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("expected timeout: %v", err)
+			wantDeadline := mode == "timeout" || mode == "persistent-503"
+			if errors.Is(err, context.DeadlineExceeded) != wantDeadline {
+				t.Fatalf("deadline error = %v, want deadline: %t", err, wantDeadline)
+			}
+			switch mode {
+			case "http-error":
+				if got := polls.Load(); got != 1 {
+					t.Errorf("polls = %d, want 1", got)
+				}
+			case "transient-408":
+				if got := polls.Load(); got != 2 {
+					t.Errorf("polls = %d, want 2", got)
+				}
+			case "persistent-503":
+				if !strings.Contains(err.Error(), "last poll error") || !strings.Contains(err.Error(), "HTTP 503") {
+					t.Errorf("expected last HTTP 503 poll error in deadline diagnostic: %v", err)
+				}
 			}
 		})
 	}
