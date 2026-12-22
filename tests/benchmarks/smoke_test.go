@@ -393,24 +393,32 @@ func loadBenchmarkFixture(path, provider, benchmark string, lookup func(string) 
 	if raw == nil {
 		return fixture{}, errors.New("fixture root must be a JSON object")
 	}
-	offline, hasOffline := raw["offline"]
+	offline := raw["offline"]
 	delete(raw, "offline")
-	if _, err := expandValues(raw, lookup); err != nil {
-		return fixture{}, err
-	}
 	offlineActive := false
-	if hasOffline {
-		if offline != nil {
-			environment, _ := lookup("ENVIRONMENT_ID")
-			offlineMode, _ := lookup("OFFLINE_TEST_MODE")
-			offlineActive = offlineMode == "true" || strings.Contains(strings.ToLower(environment), "disconnected")
-			if offlineActive {
-				offline, err = expandValues(offline, lookup)
-				if err != nil {
-					return fixture{}, err
+	if offline != nil {
+		environment, _ := lookup("ENVIRONMENT_ID")
+		offlineMode, _ := lookup("OFFLINE_TEST_MODE")
+		offlineActive = offlineMode == "true" || strings.Contains(strings.ToLower(environment), "disconnected")
+		if offlineActive {
+			offline, err = expandValues(offline, lookup)
+			if err != nil {
+				return fixture{}, err
+			}
+			// Superseded base parameters may refer to connected-only inputs.
+			if overrides, ok := offline.(map[string]any); ok {
+				params, _ := raw["parameters"].(map[string]any)
+				offlineParams, _ := overrides["parameters"].(map[string]any)
+				for key := range offlineParams {
+					delete(params, key)
 				}
 			}
 		}
+	}
+	if _, err := expandValues(raw, lookup); err != nil {
+		return fixture{}, err
+	}
+	if offline != nil {
 		raw["offline"] = offline
 	}
 	data, err = json.Marshal(raw)
@@ -427,8 +435,15 @@ func loadBenchmarkFixture(path, provider, benchmark string, lookup func(string) 
 	if f.Parameters == nil {
 		return f, errors.New("parameters must be a JSON object")
 	}
+	offlineMaxLength := false
+	if offlineActive {
+		for key, value := range f.Offline.Parameters {
+			f.Parameters[key] = value
+		}
+		_, offlineMaxLength = f.Offline.Parameters["max_length"]
+	}
 	if f.MaxLengthEnv != "" {
-		if value, ok := lookup(f.MaxLengthEnv); ok && strings.TrimSpace(value) != "" {
+		if value, ok := lookup(f.MaxLengthEnv); !offlineMaxLength && ok && strings.TrimSpace(value) != "" {
 			maxLength, err := strconv.Atoi(strings.TrimSpace(value))
 			if err != nil || maxLength < 2 {
 				return f, fmt.Errorf("%s must be an integer greater than one", f.MaxLengthEnv)
@@ -481,9 +496,6 @@ func loadBenchmarkFixture(path, provider, benchmark string, lookup func(string) 
 		return f, fmt.Errorf("timeout: %w", err)
 	}
 	if offlineActive {
-		for key, value := range f.Offline.Parameters {
-			f.Parameters[key] = value
-		}
 		if f.Offline.TestDataRefEnv != "" {
 			f.TestDataRef = nil
 			f.TestDataRefEnv = f.Offline.TestDataRefEnv

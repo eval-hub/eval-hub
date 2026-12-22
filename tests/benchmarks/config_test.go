@@ -414,6 +414,39 @@ func TestFixtureOfflineEnvironmentExpansion(t *testing.T) {
 	}
 }
 
+func TestOfflineParameterOverrides(t *testing.T) {
+	root := t.TempDir()
+	path := writeFixture(t, root, "provider", "offline", `{
+		"parameters":{"tokenizer":"${CONNECTED_TOKENIZER}","max_length":32},
+		"max_length_env":"MAX_LENGTH","timeout":"5m",
+		"offline":{"parameters":{"tokenizer":"/test_data/tokenizer","max_length":64}}
+	}`)
+	if _, err := loadFixture(path, func(string) (string, bool) { return "", false }); !errors.Is(err, errMissingInput) {
+		t.Fatalf("expected the connected tokenizer to be required, got %v", err)
+	}
+	offlineEnv := func(key string) (string, bool) {
+		if key == "OFFLINE_TEST_MODE" {
+			return "true", true
+		}
+		if key == "MAX_LENGTH" {
+			return "128", true
+		}
+		return "", false
+	}
+	f, err := loadFixture(path, offlineEnv)
+	if err != nil || f.Parameters["tokenizer"] != "/test_data/tokenizer" || f.Parameters["max_length"] != float64(64) {
+		t.Fatalf("expected offline parameters to take precedence: parameters=%v, err=%v", f.Parameters, err)
+	}
+
+	invalid := writeFixture(t, root, "provider", "invalid", `{
+		"parameters":{"max_length":32},"max_length_env":"MAX_LENGTH","timeout":"5m",
+		"offline":{"parameters":{"max_length":1}}
+	}`)
+	if _, err := loadFixture(invalid, offlineEnv); err == nil || !strings.Contains(err.Error(), "greater than one") {
+		t.Fatalf("expected invalid offline max_length to fail validation, got %v", err)
+	}
+}
+
 func TestBenchmarkScopedS3OptIn(t *testing.T) {
 	path := writeFixture(t, t.TempDir(), "example-provider", "example-benchmark",
 		`{"parameters":{},"timeout":"5m","offline":{"benchmark_scoped_s3":true}}`)
@@ -440,6 +473,8 @@ func TestBenchmarkScopedS3OptIn(t *testing.T) {
 func TestGuideLLMOfflineFixtures(t *testing.T) {
 	t.Setenv("ENVIRONMENT_ID", "atris-disconnected")
 	t.Setenv("GUIDELLM_TEST_DATA_REF", "")
+	t.Setenv("TEST_DATA_S3_BUCKET", "")
+	t.Setenv("TEST_DATA_S3_SECRET_REF", "")
 	for _, id := range []string{"quick_perf_test", "comprehensive_perf_test", "sweep", "concurrent", "constant", "poisson", "throughput"} {
 		t.Run(id, func(t *testing.T) {
 			path := fixturePath("testdata", "guidellm", id)
