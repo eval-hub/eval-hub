@@ -414,6 +414,29 @@ func TestFixtureOfflineEnvironmentExpansion(t *testing.T) {
 	}
 }
 
+func TestBenchmarkScopedS3OptIn(t *testing.T) {
+	path := writeFixture(t, t.TempDir(), "example-provider", "example-benchmark",
+		`{"parameters":{},"timeout":"5m","offline":{"benchmark_scoped_s3":true}}`)
+	env := map[string]string{
+		"OFFLINE_TEST_MODE":       "true",
+		"TEST_DATA_S3_BUCKET":     "custom-bucket",
+		"TEST_DATA_S3_SECRET_REF": "custom-secret",
+	}
+	f, err := loadBenchmarkFixture(path, "example-provider", "example-benchmark", func(key string) (string, bool) {
+		value, ok := env[key]
+		return value, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := api.S3TestDataRef{
+		Bucket: "custom-bucket", Key: "offline/fvt/benchmarks/example-provider/example-benchmark/", SecretRef: "custom-secret",
+	}
+	if f.TestDataRef == nil || f.TestDataRef.S3 == nil || *f.TestDataRef.S3 != want {
+		t.Fatalf("unexpected benchmark-scoped test data reference: %+v", f.TestDataRef)
+	}
+}
+
 func TestGuideLLMOfflineFixtures(t *testing.T) {
 	t.Setenv("ENVIRONMENT_ID", "atris-disconnected")
 	t.Setenv("GUIDELLM_TEST_DATA_REF", "")

@@ -17,6 +17,7 @@
     "parameters": {
       "tokenizer": "/test_data/tokenizer"
     },
+    "benchmark_scoped_s3": true,
     "test_data_ref_env": "GUIDELLM_TEST_DATA_REF"
   }
 }

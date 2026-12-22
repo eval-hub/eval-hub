@@ -302,8 +302,9 @@ type fixture struct {
 	TestDataRef      *api.TestDataRef `json:"test_data_ref,omitempty"`
 	TestDataRefEnv   string           `json:"test_data_ref_env,omitempty"`
 	Offline          *struct {
-		Parameters     map[string]any `json:"parameters,omitempty"`
-		TestDataRefEnv string         `json:"test_data_ref_env,omitempty"`
+		Parameters        map[string]any `json:"parameters,omitempty"`
+		TestDataRefEnv    string         `json:"test_data_ref_env,omitempty"`
+		BenchmarkScopedS3 bool           `json:"benchmark_scoped_s3,omitempty"`
 	} `json:"offline,omitempty"`
 	HardwareConfig *api.BenchmarkHardwareConfig `json:"hardware_config,omitempty"`
 	Model          *api.ModelRef                `json:"model,omitempty"`
@@ -376,40 +377,11 @@ func decodeStrict(data []byte, target any) error {
 	return nil
 }
 
-func loadBenchmarkFixture(path, provider, benchmark string, lookup func(string) (string, bool)) (fixture, error) {
-	if provider != "guidellm" {
-		return loadFixture(path, lookup)
-	}
-	const refEnv = "GUIDELLM_TEST_DATA_REF"
-	if override, _ := lookup(refEnv); strings.TrimSpace(override) != "" {
-		return loadFixture(path, lookup)
-	}
-	valueOrDefault := func(name, fallback string) string {
-		value, _ := lookup(name)
-		if value = strings.TrimSpace(value); value != "" {
-			return value
-		}
-		return fallback
-	}
-	ref, err := json.Marshal(api.TestDataRef{
-		S3: &api.S3TestDataRef{
-			Bucket:    valueOrDefault("TEST_DATA_S3_BUCKET", "mlpipeline"),
-			Key:       "offline/fvt/benchmarks/" + provider + "/" + benchmark + "/",
-			SecretRef: valueOrDefault("TEST_DATA_S3_SECRET_REF", "minio-test"),
-		},
-	})
-	if err != nil {
-		return fixture{}, fmt.Errorf("encode benchmark test data reference: %w", err)
-	}
-	return loadFixture(path, func(key string) (string, bool) {
-		if key == refEnv {
-			return string(ref), true
-		}
-		return lookup(key)
-	})
+func loadFixture(path string, lookup func(string) (string, bool)) (fixture, error) {
+	return loadBenchmarkFixture(path, "", "", lookup)
 }
 
-func loadFixture(path string, lookup func(string) (string, bool)) (fixture, error) {
+func loadBenchmarkFixture(path, provider, benchmark string, lookup func(string) (string, bool)) (fixture, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fixture{}, err
@@ -516,6 +488,19 @@ func loadFixture(path string, lookup func(string) (string, bool)) (fixture, erro
 			f.TestDataRef = nil
 			f.TestDataRefEnv = f.Offline.TestDataRefEnv
 		}
+		if f.Offline.BenchmarkScopedS3 {
+			var override string
+			if f.Offline.TestDataRefEnv != "" {
+				override, _ = lookup(f.Offline.TestDataRefEnv)
+			}
+			if strings.TrimSpace(override) == "" {
+				if provider == "" || benchmark == "" {
+					return f, errors.New("benchmark_scoped_s3 requires provider and benchmark IDs")
+				}
+				f.TestDataRef = benchmarkTestDataRef(provider, benchmark, lookup)
+				f.TestDataRefEnv = ""
+			}
+		}
 	}
 	if f.TestDataRefEnv != "" {
 		if f.TestDataRef != nil {
@@ -533,6 +518,24 @@ func loadFixture(path string, lookup func(string) (string, bool)) (fixture, erro
 		}
 	}
 	return f, nil
+}
+
+// Keep this layout aligned with benchmarkTestDataKey in the provider FVT helper.
+func benchmarkTestDataRef(provider, benchmark string, lookup func(string) (string, bool)) *api.TestDataRef {
+	valueOrDefault := func(name, fallback string) string {
+		value, _ := lookup(name)
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+		return fallback
+	}
+	return &api.TestDataRef{
+		S3: &api.S3TestDataRef{
+			Bucket:    valueOrDefault("TEST_DATA_S3_BUCKET", "mlpipeline"),
+			Key:       "offline/fvt/benchmarks/" + provider + "/" + benchmark + "/",
+			SecretRef: valueOrDefault("TEST_DATA_S3_SECRET_REF", "minio-test"),
+		},
+	}
 }
 
 func positiveDuration(value string) (time.Duration, error) {
