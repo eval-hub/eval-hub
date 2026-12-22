@@ -12,5 +12,11 @@
     "rate": 1,
     "warmup": 0
   },
-  "timeout": "5m"
+  "timeout": "5m",
+  "offline": {
+    "parameters": {
+      "tokenizer": "/test_data/tokenizer"
+    },
+    "test_data_ref_env": "GUIDELLM_TEST_DATA_REF"
+  }
 }

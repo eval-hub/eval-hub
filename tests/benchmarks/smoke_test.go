@@ -100,7 +100,7 @@ func TestBenchmarkSmoke(t *testing.T) {
 				// cleanups such as cleanupJob, which a defer would precede.
 				t.Cleanup(func() { progress.finish(t) })
 				path := fixturePath(fixtureRoot, provider.Resource.ID, benchmark.ID)
-				fixture, err := loadFixture(path, smokeEnv)
+				fixture, err := loadBenchmarkFixture(path, provider.Resource.ID, benchmark.ID, smokeEnv)
 				if errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("missing JSON fixture for provider %q benchmark %q: expected %s; run make generate-benchmark-configs from the repository root or add a reviewed fixture at this path", provider.Resource.ID, benchmark.ID, path)
 				}
@@ -294,19 +294,23 @@ func requiredEnv(t *testing.T, key string) string {
 }
 
 type fixture struct {
-	Parameters       map[string]any               `json:"parameters"`
-	MaxLengthEnv     string                       `json:"max_length_env,omitempty"`
-	TokenizerEnv     string                       `json:"tokenizer_env,omitempty"`
-	TokenizerPathEnv string                       `json:"tokenizer_path_env,omitempty"`
-	Timeout          string                       `json:"timeout"`
-	TestDataRef      *api.TestDataRef             `json:"test_data_ref,omitempty"`
-	TestDataRefEnv   string                       `json:"test_data_ref_env,omitempty"`
-	HardwareConfig   *api.BenchmarkHardwareConfig `json:"hardware_config,omitempty"`
-	Model            *api.ModelRef                `json:"model,omitempty"`
-	Experiment       bool                         `json:"experiment,omitempty"`
-	ExperimentName   string                       `json:"experiment_name,omitempty"`
-	Unbounded        bool                         `json:"unbounded,omitempty"`
-	Notes            string                       `json:"notes,omitempty"`
+	Parameters       map[string]any   `json:"parameters"`
+	MaxLengthEnv     string           `json:"max_length_env,omitempty"`
+	TokenizerEnv     string           `json:"tokenizer_env,omitempty"`
+	TokenizerPathEnv string           `json:"tokenizer_path_env,omitempty"`
+	Timeout          string           `json:"timeout"`
+	TestDataRef      *api.TestDataRef `json:"test_data_ref,omitempty"`
+	TestDataRefEnv   string           `json:"test_data_ref_env,omitempty"`
+	Offline          *struct {
+		Parameters     map[string]any `json:"parameters,omitempty"`
+		TestDataRefEnv string         `json:"test_data_ref_env,omitempty"`
+	} `json:"offline,omitempty"`
+	HardwareConfig *api.BenchmarkHardwareConfig `json:"hardware_config,omitempty"`
+	Model          *api.ModelRef                `json:"model,omitempty"`
+	Experiment     bool                         `json:"experiment,omitempty"`
+	ExperimentName string                       `json:"experiment_name,omitempty"`
+	Unbounded      bool                         `json:"unbounded,omitempty"`
+	Notes          string                       `json:"notes,omitempty"`
 }
 
 // PathEscape encodes '/' and '%' so IDs cannot create directory traversals.
@@ -370,6 +374,39 @@ func decodeStrict(data []byte, target any) error {
 		return fmt.Errorf("expected exactly one JSON document")
 	}
 	return nil
+}
+
+func loadBenchmarkFixture(path, provider, benchmark string, lookup func(string) (string, bool)) (fixture, error) {
+	if provider != "guidellm" {
+		return loadFixture(path, lookup)
+	}
+	const refEnv = "GUIDELLM_TEST_DATA_REF"
+	if override, _ := lookup(refEnv); strings.TrimSpace(override) != "" {
+		return loadFixture(path, lookup)
+	}
+	valueOrDefault := func(name, fallback string) string {
+		value, _ := lookup(name)
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+		return fallback
+	}
+	ref, err := json.Marshal(api.TestDataRef{
+		S3: &api.S3TestDataRef{
+			Bucket:    valueOrDefault("TEST_DATA_S3_BUCKET", "mlpipeline"),
+			Key:       "offline/fvt/benchmarks/" + provider + "/" + benchmark + "/",
+			SecretRef: valueOrDefault("TEST_DATA_S3_SECRET_REF", "minio-test"),
+		},
+	})
+	if err != nil {
+		return fixture{}, fmt.Errorf("encode benchmark test data reference: %w", err)
+	}
+	return loadFixture(path, func(key string) (string, bool) {
+		if key == refEnv {
+			return string(ref), true
+		}
+		return lookup(key)
+	})
 }
 
 func loadFixture(path string, lookup func(string) (string, bool)) (fixture, error) {
@@ -453,6 +490,17 @@ func loadFixture(path string, lookup func(string) (string, bool)) (fixture, erro
 	}
 	if _, err := positiveDuration(f.Timeout); err != nil {
 		return f, fmt.Errorf("timeout: %w", err)
+	}
+	environment, _ := lookup("ENVIRONMENT_ID")
+	offlineMode, _ := lookup("OFFLINE_TEST_MODE")
+	if f.Offline != nil && (offlineMode == "true" || strings.Contains(strings.ToLower(environment), "disconnected")) {
+		for key, value := range f.Offline.Parameters {
+			f.Parameters[key] = value
+		}
+		if f.Offline.TestDataRefEnv != "" {
+			f.TestDataRef = nil
+			f.TestDataRefEnv = f.Offline.TestDataRefEnv
+		}
 	}
 	if f.TestDataRefEnv != "" {
 		if f.TestDataRef != nil {

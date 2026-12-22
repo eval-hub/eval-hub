@@ -379,6 +379,55 @@ func writeFixture(t *testing.T, root, provider, benchmark, body string) string {
 	return path
 }
 
+func TestGuideLLMOfflineFixtures(t *testing.T) {
+	t.Setenv("ENVIRONMENT_ID", "atris-disconnected")
+	t.Setenv("GUIDELLM_TEST_DATA_REF", "")
+	for _, id := range []string{"quick_perf_test", "comprehensive_perf_test", "sweep", "concurrent", "constant", "poisson", "throughput"} {
+		t.Run(id, func(t *testing.T) {
+			path := fixturePath("testdata", "guidellm", id)
+			connected, err := loadBenchmarkFixture(path, "guidellm", id, fixtureEnv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := connected.Parameters["tokenizer"]; ok || connected.TestDataRef != nil {
+				t.Fatal("connected fixture must retain its default processor and data source")
+			}
+
+			fallback, err := loadBenchmarkFixture(path, "guidellm", id, smokeEnv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := api.S3TestDataRef{
+				Bucket: "mlpipeline", Key: "offline/fvt/benchmarks/guidellm/" + id + "/", SecretRef: "minio-test",
+			}
+			if fallback.Parameters["tokenizer"] != "/test_data/tokenizer" ||
+				fallback.TestDataRef == nil || fallback.TestDataRef.S3 == nil || *fallback.TestDataRef.S3 != want {
+				t.Fatalf("unexpected default tokenizer configuration: %+v", fallback)
+			}
+
+			env := map[string]string{
+				"ENVIRONMENT_ID":         "atris-disconnected",
+				"GUIDELLM_TEST_DATA_REF": `{"s3":{"bucket":"custom-bucket","key":"bundles/tokenizer/","secret_ref":"custom-secret"}}`,
+			}
+			offline, err := loadBenchmarkFixture(path, "guidellm", id, func(key string) (string, bool) {
+				value, ok := env[key]
+				return value, ok
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if offline.Parameters["tokenizer"] != "/test_data/tokenizer" || offline.TestDataRef == nil || offline.TestDataRef.S3 == nil {
+				t.Fatal("disconnected fixture must stage and use the local tokenizer")
+			}
+			ref := offline.TestDataRef.S3
+			if ref.Bucket != "custom-bucket" || ref.SecretRef != "custom-secret" ||
+				ref.Key != "bundles/tokenizer/" {
+				t.Fatalf("unexpected tokenizer bundle reference: %+v", ref)
+			}
+		})
+	}
+}
+
 func TestCatalogFixtures(t *testing.T) {
 	if _, err := os.Stat("testdata"); errors.Is(err, os.ErrNotExist) {
 		t.Skip("catalog fixtures are optional; add the fixture PR or run make generate-benchmark-configs")
