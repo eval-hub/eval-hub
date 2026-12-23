@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/cucumber/godog"
+	messages "github.com/cucumber/messages/go/v34"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/server"
 	"github.com/google/uuid"
 )
@@ -42,6 +44,7 @@ var (
 		nodeLabelsAdded:    make(map[string]map[string]string),
 	}
 	gpuResourcesSetup  = false
+	gpuScenarioSetup   godog.BeforeScenarioHook
 	gpuTestProviderIDs = make(map[string]string)
 
 	gpuFTSuiteRequestID     string
@@ -1326,26 +1329,59 @@ func (tc *scenarioConfig) gpuTestProviderIsLoaded() error {
 	return nil
 }
 
-// InitializeGPUTestSuite registers GPU test suite-level hooks
+// setupForGPUScenarios runs setup once, when Godog actually selects a GPU scenario.
+func setupForGPUScenarios(setup func() error) godog.BeforeScenarioHook {
+	setupOnce := sync.OnceValue(setup)
+	return func(ctx context.Context, scenario *godog.Scenario) (context.Context, error) {
+		for _, tag := range scenario.Tags {
+			if tag.Name == "@gpu" {
+				return ctx, setupOnce()
+			}
+		}
+		return ctx, nil
+	}
+}
+
+func TestGPUSetupRequiresSelectedGPUScenario(t *testing.T) {
+	calls := 0
+	hook := setupForGPUScenarios(func() error {
+		calls++
+		return nil
+	})
+	for range 2 {
+		if _, err := hook(t.Context(), &godog.Scenario{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("non-GPU scenarios ran GPU setup %d times", calls)
+	}
+	gpuScenario := &godog.Scenario{Tags: []*messages.PickleTag{{Name: "@gpu"}}}
+	for range 2 {
+		if _, err := hook(t.Context(), gpuScenario); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("GPU setup ran %d times, want once", calls)
+	}
+}
+
 func InitializeGPUTestSuite(ctx *godog.TestSuiteContext) {
 	ctx.BeforeSuite(func() {
-		// Check if we're running GPU tests by looking at tags
-		// This will be called for all test runs, but we only setup if needed
-		namespace := os.Getenv("X_TENANT")
-		if namespace == "" {
-			namespace = "test-tenant"
-		}
-
-		logDebug("Setting up GPU test resources for test suite\n")
-		if err := setupGPUTestEnvironment(namespace); err != nil {
-			logDebug("WARNING: Failed to setup GPU test environment: %v\n", err)
-			logDebug("GPU tests may be skipped or will fail if they run\n")
-		} else {
+		gpuScenarioSetup = setupForGPUScenarios(func() error {
+			namespace := os.Getenv("X_TENANT")
+			if namespace == "" {
+				namespace = "test-tenant"
+			}
+			// Cleanup must also run if setup creates resources before failing.
 			gpuResourcesSetup = true
-		}
+			return setupGPUTestEnvironment(namespace)
+		})
 	})
 
 	ctx.AfterSuite(func() {
+		gpuScenarioSetup = nil
 		namespace := os.Getenv("X_TENANT")
 		if namespace == "" {
 			namespace = "test-tenant"
@@ -1368,6 +1404,12 @@ func InitializeGPUTestSuite(ctx *godog.TestSuiteContext) {
 
 // InitializeGPUSteps registers GPU-specific step definitions
 func InitializeGPUSteps(ctx *godog.ScenarioContext, tc *scenarioConfig) {
+	ctx.Before(func(ctx context.Context, scenario *godog.Scenario) (context.Context, error) {
+		if gpuScenarioSetup == nil {
+			return ctx, nil
+		}
+		return gpuScenarioSetup(ctx, scenario)
+	})
 
 	ctx.Step(`^I wait for the Kubernetes Job to be created for evaluation job "([^"]*)"$`, tc.iWaitForKubernetesJobToBeCreated)
 	ctx.Step(`^I wait for the Kubernetes Job to complete for evaluation job "([^"]*)"$`, tc.iWaitForKubernetesJobToComplete)
