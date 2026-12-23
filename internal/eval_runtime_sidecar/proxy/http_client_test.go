@@ -385,7 +385,7 @@ func TestNewModelHTTPClient(t *testing.T) {
 	})
 }
 
-func TestModelHTTPClientRejectsInvalidServiceCA(t *testing.T) {
+func TestModelHTTPClientToleratesUnavailableServiceCA(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	invalid := filepath.Join(dir, "invalid.pem")
@@ -396,15 +396,45 @@ func TestModelHTTPClientRejectsInvalidServiceCA(t *testing.T) {
 	if err := os.Symlink(loop, loop); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{Sidecar: &config.SidecarConfig{Model: &config.SidecarModelConfig{URL: "http://model.example"}}}
-	for _, tc := range []struct{ path, want string }{
-		{invalid, "failed to parse Model CA certificate"},
-		{dir, "failed to read Model CA certificate"},
-		{loop, "inspect model proxy service CA"},
-	} {
-		if _, err := newModelHTTPClient(cfg, false, slog.Default(), tc.path); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("service CA %q: expected %q, got %v", tc.path, tc.want, err)
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	secretDir := t.TempDir()
+	modelCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	if err := os.WriteFile(filepath.Join(secretDir, "ca_cert"), modelCA, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Sidecar: &config.SidecarConfig{Model: &config.SidecarModelConfig{
+		URL: server.URL, AuthSecretMountPath: secretDir,
+	}}}
+	for _, path := range []string{invalid, dir, loop} {
+		client, err := newModelHTTPClient(cfg, false, slog.Default(), path)
+		if err != nil {
+			t.Fatalf("optional service CA %q prevented startup: %v", path, err)
 		}
+		t.Cleanup(client.CloseIdleConnections)
+		if client.Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify {
+			t.Fatal("TLS verification must remain enabled")
+		}
+		resp, err := client.Get(server.URL)
+		if err != nil {
+			t.Fatalf("configured model CA stopped working with service CA %q: %v", path, err)
+		}
+		if err := resp.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("model response status = %d, want %d", resp.StatusCode, http.StatusNoContent)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(secretDir, "ca_cert"), []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newModelHTTPClient(cfg, false, slog.Default(), invalid); err == nil || !strings.Contains(err.Error(), "failed to parse Model CA certificate") {
+		t.Fatalf("expected explicitly configured model CA to fail, got %v", err)
 	}
 }
 

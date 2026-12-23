@@ -63,26 +63,35 @@ func buildTLSConfig(caCertPath string, insecureSkipVerify bool, logger *slog.Log
 		if path == "" || insecureSkipVerify {
 			continue
 		}
-		caCert, err := safefile.ReadFile(filepath.Dir(path), filepath.Base(path))
-		if err != nil {
-			return nil, fmt.Errorf("failed to read %s CA certificate at %s: %w", certLabel, path, err)
+		if err := appendTLSRootCA(tlsConfig, path, certLabel, logger); err != nil {
+			return nil, err
 		}
-		if tlsConfig.RootCAs == nil {
-			tlsConfig.RootCAs, err = x509.SystemCertPool()
-			if err != nil {
-				return nil, fmt.Errorf("failed to load system CA certificates for %s: %w", certLabel, err)
-			}
-		}
-		if !tlsConfig.RootCAs.AppendCertsFromPEM(caCert) {
-			return nil, fmt.Errorf("failed to parse %s CA certificate at %s: file contains no valid PEM certificates", certLabel, path)
-		}
-		logger.Info("Loaded CA certificate", "label", certLabel, "path", path)
 	}
 	if insecureSkipVerify {
 		tlsConfig.InsecureSkipVerify = true
 		logger.Warn("TLS certificate verification is disabled", "label", certLabel)
 	}
 	return tlsConfig, nil
+}
+
+func appendTLSRootCA(tlsConfig *tls.Config, path, label string, logger *slog.Logger) error {
+	caCert, err := safefile.ReadFile(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
+		return fmt.Errorf("failed to read %s CA certificate at %s: %w", label, path, err)
+	}
+	pool := tlsConfig.RootCAs
+	if pool == nil {
+		pool, err = x509.SystemCertPool()
+		if err != nil {
+			return fmt.Errorf("failed to load system CA certificates for %s: %w", label, err)
+		}
+	}
+	if !pool.AppendCertsFromPEM(caCert) {
+		return fmt.Errorf("failed to parse %s CA certificate at %s: file contains no valid PEM certificates", label, path)
+	}
+	tlsConfig.RootCAs = pool
+	logger.Info("Loaded CA certificate", "label", label, "path", path)
+	return nil
 }
 
 // schemeRequiresTLS returns false only for an explicit "http" scheme;
@@ -201,15 +210,20 @@ func newModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger
 		if _, err := os.Stat(mountedServiceCAPath); err == nil {
 			serviceCAPath = mountedServiceCAPath
 		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("inspect model proxy service CA: %w", err)
+			logger.Warn("Could not inspect optional model proxy service CA", "path", mountedServiceCAPath, "error", err)
 		}
 	}
 	var tlsConfig *tls.Config
 	if caCertPath != "" || serviceCAPath != "" || schemeRequiresTLS(targetURL) {
 		var err error
-		tlsConfig, err = buildTLSConfig(caCertPath, insecureSkipVerify, logger, "Model", serviceCAPath)
+		tlsConfig, err = buildTLSConfig(caCertPath, insecureSkipVerify, logger, "Model")
 		if err != nil {
 			return nil, err
+		}
+	}
+	if serviceCAPath != "" {
+		if err := appendTLSRootCA(tlsConfig, serviceCAPath, "OpenShift service", logger); err != nil {
+			logger.Warn("Could not load optional model proxy service CA", "path", serviceCAPath, "error", err)
 		}
 	}
 	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "Model")
