@@ -160,8 +160,9 @@ Feature: Providers Endpoint
     And the response should not contain the value "next" at path "$.next"
     When I send a GET request to "/api/v1/evaluations/providers?limit=5&offset=0"
     Then the response code should be 200
-    And the response should contain at least the value "5" at path "$.limit"
-    And the array at path "items" in the response should have length at least 4
+    And the response should contain the value "5" at path "$.limit"
+    And the response should contain at least the value "2" at path "$.total_count"
+    And the first page should contain all available items up to the limit
     When I send a GET request to "/api/v1/evaluations/providers?limit=2&offset=1&scope=tenant"
     Then the response code should be 200
     And the response should contain at least the value "2" at path "$.limit"

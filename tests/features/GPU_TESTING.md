@@ -51,6 +51,15 @@ cd "$(git rev-parse --show-toplevel)"   # or: cd <path-to-eval-hub-repo>
 GODOG_TAGS="@gpu" go test -v ./tests/features/
 ```
 
+### Run the local setup regression
+
+This focused test checks that selecting GPU scenarios triggers setup once and
+that selecting only non-GPU scenarios leaves GPU setup untouched.
+
+```bash
+go test ./tests/features -run '^TestGPUSetupRequiresSelectedGPUScenario$' -count=1
+```
+
 ### Run Specific Scenarios
 
 ```bash
@@ -66,7 +75,7 @@ GODOG_TAGS="@kueue" go test -v ./tests/features/
 
 ### Cleanup
 
-GPU test resources are automatically cleaned up after each scenario tagged with `@gpu`. Optional cleanup if needed:
+The suite cleans up GPU test providers at teardown. It also cleans up Kueue fixtures if GPU setup succeeded. If cleanup is needed, confirm that no active suite is using the shared queues before running:
 
 ```bash
 oc delete localqueue test-local-queue cpu-local-queue -n ${X_TENANT}
@@ -78,7 +87,7 @@ oc delete resourceflavor gpu-detected test-default-flavor
 
 ### Provider Configuration
 
-GPU test providers are created in suite `BeforeSuite` via `POST /api/v1/evaluations/providers` using:
+The suite sets up GPU test providers and Kueue fixtures once, before the first selected `@gpu` scenario. A run that selects no `@gpu` scenarios skips this setup. The setup creates providers via `POST /api/v1/evaluations/providers` using:
 
 - `tests/features/test_data/gpu_provider_test.json` — GPU without `node_selector`
 - `tests/features/test_data/gpu_provider_a100.json` — GPU with A100 `node_selector`
@@ -103,7 +112,7 @@ These `{{env:...}}` placeholders resolve from suite state (not process environme
 - `gpu_job_with_queue_with_selector_conflicting.json` - Scenario 2b (uses conflicting provider)
 - `gpu_job_with_queue_no_gpu_in_cq.json` - Scenario 2c
 
-When `GPU_PRODUCT` is set, suite setup creates Kueue `ResourceFlavor` `gpu-detected` with `nodeLabels.nvidia.com/gpu.product` set to that value. Scenario 2b verifies that flavor and asserts eval-hub strips the provider's conflicting nodeSelector when a queue is used.
+When `GPU_PRODUCT` is set, setup before the first selected `@gpu` scenario creates the Kueue `ResourceFlavor` `gpu-detected` with `nodeLabels.nvidia.com/gpu.product` set to that value. Scenario 2b verifies that flavor and asserts eval-hub strips the provider's conflicting nodeSelector when a queue is used.
 
 ## Troubleshooting
 
@@ -116,7 +125,7 @@ When `GPU_PRODUCT` is set, suite setup creates Kueue `ResourceFlavor` `gpu-detec
 - **Solution**: The test setup labels nodes with fake GPU types for testing. Real GPU hardware is not required for testing the job spec creation.
 
 **Issue**: Provider not found / GPU test provider ID is not set
-- **Solution**: Ensure suite setup completed (`BeforeSuite` creates providers via API). For cluster runs, set `SERVER_URL` and `AUTH_TOKEN` (or ensure `oc create token` works for `evalhub-service` in `X_TENANT`).
+- **Solution**: Check the debug log for `Failed to set up GPU test environment` or a GPU provider creation warning. For cluster runs, set `SERVER_URL` and `AUTH_TOKEN` (or ensure `oc create token` works for `evalhub-service` in `X_TENANT`).
 
 ## Expected Results
 
