@@ -15,11 +15,15 @@ import (
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
 )
 
+func newModelClientWithoutServiceCA(cfg *config.Config, otel bool, logger *slog.Logger) (*http.Client, error) {
+	return newModelHTTPClient(cfg, otel, logger, "")
+}
+
 func TestClientConstructorsVerifyCertificates(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer server.Close()
 	for name, constructor := range map[string]func(*config.Config, bool, *slog.Logger) (*http.Client, error){
-		"EvalHub": NewEvalHubHTTPClient, "Model": NewModelHTTPClient, "MLflow": NewMLFlowHTTPClient, "OCI": NewOCIHTTPClient,
+		"EvalHub": NewEvalHubHTTPClient, "Model": newModelClientWithoutServiceCA, "MLflow": NewMLFlowHTTPClient, "OCI": NewOCIHTTPClient,
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, trusted := range []bool{true, false} {
@@ -78,7 +82,7 @@ func TestFIPSClientConstructorsRejectVerificationBypass(t *testing.T) {
 		EvalHub: &config.EvalHubClientConfig{BaseURL: "https://eval-hub.example", InsecureSkipVerify: true},
 		Model:   &config.SidecarModelConfig{URL: "https://model.example", InsecureSkipVerify: true},
 	}}
-	for name, constructor := range map[string]func(*config.Config, bool, *slog.Logger) (*http.Client, error){"EvalHub": NewEvalHubHTTPClient, "Model": NewModelHTTPClient} {
+	for name, constructor := range map[string]func(*config.Config, bool, *slog.Logger) (*http.Client, error){"EvalHub": NewEvalHubHTTPClient, "Model": newModelClientWithoutServiceCA} {
 		t.Run(name, func(t *testing.T) {
 			client, err := constructor(cfg, false, slog.Default())
 			if err == nil || client != nil || !strings.Contains(err.Error(), "FIPS") {

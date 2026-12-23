@@ -167,6 +167,10 @@ func NewMLFlowHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logge
 // supplied in the model Secret. Role endpoints can use HTTPS even when the
 // primary model endpoint uses HTTP.
 func NewModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger *slog.Logger) (*http.Client, error) {
+	return newModelHTTPClient(serviceConfig, isOTELEnabled, logger, DefaultCACertPath)
+}
+
+func newModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger *slog.Logger, mountedServiceCAPath string) (*http.Client, error) {
 	if serviceConfig == nil || serviceConfig.Sidecar == nil {
 		return nil, nil
 	}
@@ -193,10 +197,12 @@ func NewModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger
 		targetURL = mc.URL
 	}
 	serviceCAPath := ""
-	if _, err := os.Stat(DefaultCACertPath); err == nil {
-		serviceCAPath = DefaultCACertPath
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("inspect model proxy service CA: %w", err)
+	if mountedServiceCAPath != "" && !insecureSkipVerify {
+		if _, err := os.Stat(mountedServiceCAPath); err == nil {
+			serviceCAPath = mountedServiceCAPath
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("inspect model proxy service CA: %w", err)
+		}
 	}
 	var tlsConfig *tls.Config
 	if caCertPath != "" || serviceCAPath != "" || schemeRequiresTLS(targetURL) {

@@ -8,7 +8,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -216,7 +215,7 @@ func TestNewModelHTTPClient(t *testing.T) {
 	logger := slog.Default()
 
 	t.Run("returns nil when config is nil", func(t *testing.T) {
-		client, err := NewModelHTTPClient(nil, false, logger)
+		client, err := newModelHTTPClient(nil, false, logger, "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -227,7 +226,7 @@ func TestNewModelHTTPClient(t *testing.T) {
 
 	t.Run("returns nil when Sidecar is nil", func(t *testing.T) {
 		cfg := &config.Config{}
-		client, err := NewModelHTTPClient(cfg, false, logger)
+		client, err := newModelHTTPClient(cfg, false, logger, "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -238,7 +237,7 @@ func TestNewModelHTTPClient(t *testing.T) {
 
 	t.Run("returns client with defaults when Model is nil", func(t *testing.T) {
 		cfg := &config.Config{Sidecar: &config.SidecarConfig{}}
-		client, err := NewModelHTTPClient(cfg, false, logger)
+		client, err := newModelHTTPClient(cfg, false, logger, "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -258,7 +257,7 @@ func TestNewModelHTTPClient(t *testing.T) {
 				},
 			},
 		}
-		client, err := NewModelHTTPClient(cfg, false, logger)
+		client, err := newModelHTTPClient(cfg, false, logger, "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -282,15 +281,29 @@ func TestNewModelHTTPClient(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 		}))
 		defer kfp.Close()
-		for _, withCA := range []bool{true, false} {
-			t.Run(fmt.Sprintf("with_CA=%t", withCA), func(t *testing.T) {
+		for _, caSource := range []string{"secret", "service", "both", "absent"} {
+			t.Run(caSource, func(t *testing.T) {
 				secretDir := t.TempDir()
 				files := map[string][]byte{
 					"kfp_url":      []byte(kfp.URL),
 					"kfp_sa_token": {},
 				}
-				if withCA {
-					files["ca_cert"] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: kfp.Certificate().Raw})
+				kfpCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: kfp.Certificate().Raw})
+				serviceCAPath := filepath.Join(t.TempDir(), "service-ca.crt")
+				switch caSource {
+				case "secret":
+					files["ca_cert"] = kfpCA
+				case "both":
+					modelCA, err := os.ReadFile(writeProxyTestCACert(t))
+					if err != nil {
+						t.Fatal(err)
+					}
+					files["ca_cert"] = modelCA
+				}
+				if caSource == "service" || caSource == "both" {
+					if err := os.WriteFile(serviceCAPath, kfpCA, 0o600); err != nil {
+						t.Fatal(err)
+					}
 				}
 				for name, data := range files {
 					if err := os.WriteFile(filepath.Join(secretDir, name), data, 0o600); err != nil {
@@ -304,11 +317,24 @@ func TestNewModelHTTPClient(t *testing.T) {
 				cfg := &config.Config{Sidecar: &config.SidecarConfig{Model: &config.SidecarModelConfig{
 					URL: model.URL, AuthSecretMountPath: secretDir,
 				}}}
-				client, err := NewModelHTTPClient(cfg, false, logger)
+				client, err := newModelHTTPClient(cfg, false, logger, serviceCAPath)
 				if err != nil {
 					t.Fatalf("NewModelHTTPClient: %v", err)
 				}
 				t.Cleanup(client.CloseIdleConnections)
+				if caSource == "both" {
+					wantRoots, err := x509.SystemCertPool()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !wantRoots.AppendCertsFromPEM(kfpCA) || !wantRoots.AppendCertsFromPEM(files["ca_cert"]) {
+						t.Fatal("failed to load test certificates")
+					}
+					got := client.Transport.(*http.Transport).TLSClientConfig.RootCAs
+					if !got.Equal(wantRoots) {
+						t.Fatal("model client must trust both configured CAs and system roots")
+					}
+				}
 				target, err := url.Parse(model.URL)
 				if err != nil {
 					t.Fatal(err)
@@ -320,7 +346,7 @@ func TestNewModelHTTPClient(t *testing.T) {
 					if useRef {
 						req.Header.Set("Authorization", "Bearer kfp_sa_token:ref")
 						wantStatus = http.StatusBadGateway
-						if withCA {
+						if caSource != "absent" {
 							wantStatus = http.StatusAccepted
 						}
 					}
@@ -343,7 +369,7 @@ func TestNewModelHTTPClient(t *testing.T) {
 				},
 			},
 		}
-		client, err := NewModelHTTPClient(cfg, false, logger)
+		client, err := newModelHTTPClient(cfg, false, logger, "")
 		if platform.IsFIPS() || fips140.Enabled() {
 			if err == nil || client != nil || !strings.Contains(err.Error(), "FIPS") {
 				t.Fatalf("expected FIPS rejection, got client %v and error %v", client, err)
@@ -357,6 +383,29 @@ func TestNewModelHTTPClient(t *testing.T) {
 			t.Fatal("expected non-nil client")
 		}
 	})
+}
+
+func TestModelHTTPClientRejectsInvalidServiceCA(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	invalid := filepath.Join(dir, "invalid.pem")
+	if err := os.WriteFile(invalid, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loop := filepath.Join(dir, "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Sidecar: &config.SidecarConfig{Model: &config.SidecarModelConfig{URL: "http://model.example"}}}
+	for _, tc := range []struct{ path, want string }{
+		{invalid, "failed to parse Model CA certificate"},
+		{dir, "failed to read Model CA certificate"},
+		{loop, "inspect model proxy service CA"},
+	} {
+		if _, err := newModelHTTPClient(cfg, false, slog.Default(), tc.path); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("service CA %q: expected %q, got %v", tc.path, tc.want, err)
+		}
+	}
 }
 
 func TestNewOCIHTTPClient(t *testing.T) {
@@ -429,19 +478,21 @@ func TestBuildTLSConfig_LoadsCACert(t *testing.T) {
 
 func TestBuildTLSConfig_PreservesSystemRoots(t *testing.T) {
 	t.Parallel()
-	caPath := writeProxyTestCACert(t)
+	caPath, additionalCA := writeProxyTestCACert(t), writeProxyTestCACert(t)
 	wantRoots, err := x509.SystemCertPool()
 	if err != nil {
 		t.Fatalf("SystemCertPool: %v", err)
 	}
-	caPEM, err := os.ReadFile(caPath)
-	if err != nil {
-		t.Fatal(err)
+	for _, path := range []string{caPath, additionalCA} {
+		caPEM, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !wantRoots.AppendCertsFromPEM(caPEM) {
+			t.Fatal("failed to parse test CA")
+		}
 	}
-	if !wantRoots.AppendCertsFromPEM(caPEM) {
-		t.Fatal("failed to parse test CA")
-	}
-	tlsCfg, err := buildTLSConfig(caPath, false, slog.Default(), "test")
+	tlsCfg, err := buildTLSConfig(caPath, false, slog.Default(), "test", additionalCA)
 	if err != nil {
 		t.Fatalf("buildTLSConfig: %v", err)
 	}
