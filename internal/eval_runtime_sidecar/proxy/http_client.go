@@ -25,11 +25,7 @@ const DefaultHTTPTimeout = 30 * time.Second
 
 // NewHTTPClient creates an HTTP client with the given timeout and TLS config.
 // If isOTELEnabled is true, the transport is wrapped with OTEL instrumentation.
-func newHTTPClient(timeout time.Duration, tlsConfig *tls.Config, isOTELEnabled bool, logger *slog.Logger, transportLabel string) *http.Client {
-	transport := &http.Transport{}
-	if tlsConfig != nil {
-		transport.TLSClientConfig = tlsConfig
-	}
+func newHTTPClient(timeout time.Duration, transport *http.Transport, isOTELEnabled bool, logger *slog.Logger, transportLabel string) *http.Client {
 	client := &http.Client{
 		Timeout:   timeout,
 		Transport: transport,
@@ -51,7 +47,7 @@ func newHTTPClient(timeout time.Duration, tlsConfig *tls.Config, isOTELEnabled b
 // would not affect trust and skipping avoids failing on missing paths in local/test environments.
 // When caCertPath is empty and insecureSkipVerify is false, system roots are used (default *tls.Config).
 // MLflow and OCI callers always pass insecureSkipVerify=false; skip-verify is not supported for those TLS paths.
-func buildTLSConfig(caCertPath string, insecureSkipVerify bool, logger *slog.Logger, certLabel string) (*tls.Config, error) {
+func buildTLSConfig(caCertPath string, insecureSkipVerify bool, logger *slog.Logger, certLabel string, additionalCAPaths ...string) (*tls.Config, error) {
 	if insecureSkipVerify && (platform.IsFIPS() || fips140.Enabled()) {
 		return nil, fmt.Errorf("%s: TLS certificate verification cannot be disabled in FIPS mode", certLabel)
 	}
@@ -59,26 +55,39 @@ func buildTLSConfig(caCertPath string, insecureSkipVerify bool, logger *slog.Log
 		MinVersion: tls.VersionTLS12,
 		MaxVersion: tls.VersionTLS13,
 	}
-	if caCertPath != "" && !insecureSkipVerify {
-		caCert, err := safefile.ReadFile(filepath.Dir(caCertPath), filepath.Base(caCertPath))
-		if err != nil {
-			return nil, fmt.Errorf("failed to read %s CA certificate at %s: %w", certLabel, caCertPath, err)
+	for _, path := range append([]string{caCertPath}, additionalCAPaths...) {
+		if path == "" || insecureSkipVerify {
+			continue
 		}
-		caCertPool, err := x509.SystemCertPool()
-		if err != nil {
-			return nil, fmt.Errorf("failed to load system CA certificates for %s: %w", certLabel, err)
+		if err := appendTLSRootCA(tlsConfig, path, certLabel, logger); err != nil {
+			return nil, err
 		}
-		if !caCertPool.AppendCertsFromPEM(caCert) {
-			return nil, fmt.Errorf("failed to parse %s CA certificate at %s: file contains no valid PEM certificates", certLabel, caCertPath)
-		}
-		tlsConfig.RootCAs = caCertPool
-		logger.Info("Loaded CA certificate", "label", certLabel, "path", caCertPath)
 	}
 	if insecureSkipVerify {
 		tlsConfig.InsecureSkipVerify = true
 		logger.Warn("TLS certificate verification is disabled", "label", certLabel)
 	}
 	return tlsConfig, nil
+}
+
+func appendTLSRootCA(tlsConfig *tls.Config, path, label string, logger *slog.Logger) error {
+	caCert, err := safefile.ReadFile(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
+		return fmt.Errorf("failed to read %s CA certificate at %s: %w", label, path, err)
+	}
+	pool := tlsConfig.RootCAs
+	if pool == nil {
+		pool, err = x509.SystemCertPool()
+		if err != nil {
+			return fmt.Errorf("failed to load system CA certificates for %s: %w", label, err)
+		}
+	}
+	if !pool.AppendCertsFromPEM(caCert) {
+		return fmt.Errorf("failed to parse %s CA certificate at %s: file contains no valid PEM certificates", label, path)
+	}
+	tlsConfig.RootCAs = pool
+	logger.Info("Loaded CA certificate", "label", label, "path", path)
+	return nil
 }
 
 // schemeRequiresTLS returns false only for an explicit "http" scheme;
@@ -125,7 +134,7 @@ func NewEvalHubHTTPClient(config *config.Config, isOTELEnabled bool, logger *slo
 		}
 	}
 
-	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "EvalHub")
+	client := newHTTPClient(timeout, &http.Transport{TLSClientConfig: tlsConfig}, isOTELEnabled, logger, "EvalHub")
 	return client, nil
 }
 
@@ -154,22 +163,19 @@ func NewMLFlowHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logge
 		}
 	}
 
-	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "MLflow")
+	client := newHTTPClient(timeout, &http.Transport{TLSClientConfig: tlsConfig}, isOTELEnabled, logger, "MLflow")
 	return client, nil
 }
 
 // NewModelHTTPClient creates an HTTP client for the model credential-injection proxy.
-// When Sidecar.Model is nil, system defaults are used (no custom CA, standard timeout).
-// CACertPath is always set to the potential ca_cert file in the real secret mount; if the
-// file does not exist (secret has no ca_cert key) the client falls back to system roots
-// rather than failing startup.
-//
-// TLS config is built when the primary model URL uses HTTPS or when a CA cert is present.
-// The CA-cert condition is essential because the model proxy is a multi-destination proxy:
-// *_url ref tokens (e.g. kfp_url) may route requests to HTTPS endpoints even when the
-// primary model endpoint is plain HTTP. Without loading the CA cert, those HTTPS
-// connections fail with "x509: certificate signed by unknown authority".
+// The client trusts system roots plus the mounted service CA and any CA
+// supplied in the model Secret. Role endpoints can use HTTPS even when the
+// primary model endpoint uses HTTP.
 func NewModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger *slog.Logger) (*http.Client, error) {
+	return newModelHTTPClient(serviceConfig, isOTELEnabled, logger, DefaultCACertPath)
+}
+
+func newModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger *slog.Logger, mountedServiceCAPath string) (*http.Client, error) {
 	if serviceConfig == nil || serviceConfig.Sidecar == nil {
 		return nil, nil
 	}
@@ -195,15 +201,32 @@ func NewModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger
 	if mc != nil {
 		targetURL = mc.URL
 	}
+	serviceCAPath := ""
+	if mountedServiceCAPath != "" && !insecureSkipVerify {
+		if _, err := os.Stat(mountedServiceCAPath); err == nil {
+			serviceCAPath = mountedServiceCAPath
+		} else if !os.IsNotExist(err) {
+			logger.Warn("Could not inspect optional model proxy service CA", "path", mountedServiceCAPath, "error", err)
+		}
+	}
 	var tlsConfig *tls.Config
-	if caCertPath != "" || schemeRequiresTLS(targetURL) {
+	if caCertPath != "" || serviceCAPath != "" || schemeRequiresTLS(targetURL) {
 		var err error
 		tlsConfig, err = buildTLSConfig(caCertPath, insecureSkipVerify, logger, "Model")
 		if err != nil {
 			return nil, err
 		}
 	}
-	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "Model")
+	if serviceCAPath != "" {
+		if err := appendTLSRootCA(tlsConfig, serviceCAPath, "OpenShift service", logger); err != nil {
+			logger.Warn("Could not load optional model proxy service CA", "path", serviceCAPath, "error", err)
+		}
+	}
+	// A custom TLS config otherwise disables automatic HTTP/2 negotiation.
+	client := newHTTPClient(timeout, &http.Transport{
+		TLSClientConfig:   tlsConfig,
+		ForceAttemptHTTP2: true,
+	}, isOTELEnabled, logger, "Model")
 	return client, nil
 }
 
@@ -229,7 +252,7 @@ func NewOCIHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger *
 	if err != nil {
 		return nil, err
 	}
-	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "OCI")
+	client := newHTTPClient(timeout, &http.Transport{TLSClientConfig: tlsConfig}, isOTELEnabled, logger, "OCI")
 	return client, nil
 }
 

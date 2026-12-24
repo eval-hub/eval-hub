@@ -168,7 +168,7 @@ func (c *JobInfoCache) loadEntry(jobID string) (*jobCacheEntry, error) {
 			return nil, fmt.Errorf("TLS config for job %q: %w", jobID, tlsErr)
 		}
 	}
-	httpClient := newHTTPClient(timeout, tlsCfg, false, c.logger, label)
+	httpClient := newHTTPClient(timeout, &http.Transport{TLSClientConfig: tlsCfg}, false, c.logger, label)
 
 	// Apply the job's retry settings to the model endpoint, mirroring the
 	// non-local sidecar path (handlers newModelProxy): unset fields default

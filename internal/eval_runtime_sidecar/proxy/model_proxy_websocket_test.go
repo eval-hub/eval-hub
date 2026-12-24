@@ -217,7 +217,7 @@ func newWebSocketTestProxy(t *testing.T, localMode bool, upstreamURL string) (ht
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := NewModelHTTPClient(&config.Config{Sidecar: &config.SidecarConfig{Model: model}}, false, logger)
+	client, err := newModelClientWithoutServiceCA(&config.Config{Sidecar: &config.SidecarConfig{Model: model}}, false, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
