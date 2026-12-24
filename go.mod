@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/Jeffail/gabs/v2 v2.7.0
 	github.com/PaesslerAG/jsonpath v0.1.1
-	github.com/ai-openshell/sdk-go v0.1.12
+	github.com/ai-openshell/sdk-go v0.1.13
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.2
@@ -16,7 +16,7 @@ require (
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/go-logr/logr v1.4.4
 	github.com/go-playground/validator/v10 v10.30.6
-	github.com/go-viper/mapstructure/v2 v2.5.0
+	github.com/go-viper/mapstructure/v2 v2.6.0
 	github.com/gomlx/go-huggingface v0.4.53
 	github.com/google/go-jsonnet v0.22.0
 	github.com/google/jsonschema-go v0.4.4
