@@ -400,6 +400,21 @@ func (tc *scenarioConfig) theResponseShouldNotEqualAtJSONPath(expectedValue stri
 	return nil
 }
 
+func (tc *scenarioConfig) theFirstPageShouldContainAllAvailableItems() error {
+	var page struct {
+		Items      []json.RawMessage `json:"items"`
+		Limit      int               `json:"limit"`
+		TotalCount int               `json:"total_count"`
+	}
+	if err := json.Unmarshal(tc.body, &page); err != nil {
+		return tc.logError(fmt.Errorf("decode first page: %w", err))
+	}
+	if want := min(page.Limit, page.TotalCount); len(page.Items) != want {
+		return tc.logError(fmt.Errorf("expected %d items on the first page with limit %d and total count %d, got %d", want, page.Limit, page.TotalCount, len(page.Items)))
+	}
+	return nil
+}
+
 func (tc *scenarioConfig) theArrayAtPathInResponseShouldHaveLength(jsonPath string, lengthStr string) error {
 	value, add, err := tc.getValueExpression(lengthStr)
 	if err != nil {
