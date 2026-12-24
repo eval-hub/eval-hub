@@ -25,11 +25,7 @@ const DefaultHTTPTimeout = 30 * time.Second
 
 // NewHTTPClient creates an HTTP client with the given timeout and TLS config.
 // If isOTELEnabled is true, the transport is wrapped with OTEL instrumentation.
-func newHTTPClient(timeout time.Duration, tlsConfig *tls.Config, isOTELEnabled bool, logger *slog.Logger, transportLabel string) *http.Client {
-	transport := &http.Transport{}
-	if tlsConfig != nil {
-		transport.TLSClientConfig = tlsConfig
-	}
+func newHTTPClient(timeout time.Duration, transport *http.Transport, isOTELEnabled bool, logger *slog.Logger, transportLabel string) *http.Client {
 	client := &http.Client{
 		Timeout:   timeout,
 		Transport: transport,
@@ -138,7 +134,7 @@ func NewEvalHubHTTPClient(config *config.Config, isOTELEnabled bool, logger *slo
 		}
 	}
 
-	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "EvalHub")
+	client := newHTTPClient(timeout, &http.Transport{TLSClientConfig: tlsConfig}, isOTELEnabled, logger, "EvalHub")
 	return client, nil
 }
 
@@ -167,7 +163,7 @@ func NewMLFlowHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logge
 		}
 	}
 
-	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "MLflow")
+	client := newHTTPClient(timeout, &http.Transport{TLSClientConfig: tlsConfig}, isOTELEnabled, logger, "MLflow")
 	return client, nil
 }
 
@@ -226,7 +222,11 @@ func newModelHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger
 			logger.Warn("Could not load optional model proxy service CA", "path", serviceCAPath, "error", err)
 		}
 	}
-	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "Model")
+	// A custom TLS config otherwise disables automatic HTTP/2 negotiation.
+	client := newHTTPClient(timeout, &http.Transport{
+		TLSClientConfig:   tlsConfig,
+		ForceAttemptHTTP2: true,
+	}, isOTELEnabled, logger, "Model")
 	return client, nil
 }
 
@@ -252,7 +252,7 @@ func NewOCIHTTPClient(serviceConfig *config.Config, isOTELEnabled bool, logger *
 	if err != nil {
 		return nil, err
 	}
-	client := newHTTPClient(timeout, tlsConfig, isOTELEnabled, logger, "OCI")
+	client := newHTTPClient(timeout, &http.Transport{TLSClientConfig: tlsConfig}, isOTELEnabled, logger, "OCI")
 	return client, nil
 }
 

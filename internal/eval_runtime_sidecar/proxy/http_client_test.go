@@ -273,13 +273,19 @@ func TestNewModelHTTPClient(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		}))
 		defer model.Close()
-		kfp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		kfp := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.ProtoMajor != 2 {
+				w.WriteHeader(http.StatusHTTPVersionNotSupported)
+				return
+			}
 			if r.Header.Get("Authorization") != "Bearer test-sa-token" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
 			w.WriteHeader(http.StatusAccepted)
 		}))
+		kfp.EnableHTTP2 = true
+		kfp.StartTLS()
 		defer kfp.Close()
 		for _, caSource := range []string{"secret", "service", "both", "absent"} {
 			t.Run(caSource, func(t *testing.T) {
